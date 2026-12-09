@@ -89,3 +89,8 @@ type Timings struct {
 	GenerationMillis float64
 	GenerationPerSec float64
 }
+
+// Delta carries a fragment of assistant prose.
+type Delta struct {
+	Content string
+}

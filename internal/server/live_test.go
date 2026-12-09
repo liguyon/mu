@@ -1,0 +1,58 @@
+package server_test
+
+import (
+	"context"
+	"errors"
+	"net"
+	"testing"
+	"time"
+
+	"github.com/liguyon/mu/internal/config"
+	"github.com/liguyon/mu/internal/core"
+	"github.com/liguyon/mu/internal/server"
+)
+
+func TestLiveLlamaServer(t *testing.T) {
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := server.New(cfg.ServerURL)
+	connect, cancelConnect := context.WithTimeout(t.Context(), 3*time.Second)
+	props, err := client.Props(connect)
+	cancelConnect()
+	var connErr *net.OpError
+	if errors.As(err, &connErr) && connErr.Op == "dial" {
+		t.Skipf("cannot connect to llama-server at %s: %v", cfg.ServerURL, err)
+	}
+	if err != nil {
+		t.Fatalf("Props() at %s: %v", cfg.ServerURL, err)
+	}
+	if props.Window < config.MinimumWindow {
+		t.Fatalf("unexpected server props: %+v", props)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	req := toolRequest()
+	req.MaxTokens = 1
+	_, err = client.CheckStartup(ctx, config.MinimumWindow, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prompt, err := client.Render(ctx, req)
+	if err != nil || prompt == "" {
+		t.Fatalf("Render() = %q, %v; want a prompt", prompt, err)
+	}
+	pieces, err := client.Tokenize(ctx, prompt)
+	if err != nil || len(pieces) == 0 {
+		t.Fatalf("Tokenize() returned %d pieces, %v; want a nonempty result", len(pieces), err)
+	}
+	completion, err := client.Stream(ctx, req, func(core.Delta) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if completion.FinishReason == "" || completion.Usage.PromptTokens <= 0 {
+		t.Fatalf("Stream() = %+v; want a finish reason and prompt usage", completion)
+	}
+}

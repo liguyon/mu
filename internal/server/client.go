@@ -1,0 +1,159 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json/v2"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+
+	"github.com/liguyon/mu/internal/core"
+)
+
+// Client communicates with a llama-server instance.
+type Client struct {
+	baseURL string
+}
+
+// New creates a client for the given server URL.
+func New(baseURL string) *Client {
+	return &Client{baseURL: strings.TrimRight(baseURL, "/")}
+}
+
+// Props describes the loaded model and its per-slot context window.
+type Props struct {
+	Model  string
+	Quant  string
+	Window int
+}
+
+// Props fetches the server's model and context settings.
+func (c *Client) Props(ctx context.Context) (Props, error) {
+	var result struct {
+		Model    string `json:"model_alias"`
+		Quant    string `json:"model_ftype"`
+		Defaults struct {
+			Window int `json:"n_ctx"`
+		} `json:"default_generation_settings"`
+	}
+	err := c.readJSON(ctx, http.MethodGet, "/props", nil, &result)
+	return Props{Model: result.Model, Quant: result.Quant, Window: result.Defaults.Window}, err
+}
+
+// CheckStartup verifies the window and that the server accepts the supplied probe.
+func (c *Client) CheckStartup(ctx context.Context, minWindow int, req core.Request) (Props, error) {
+	props, err := c.Props(ctx)
+	if err != nil {
+		return Props{}, err
+	}
+	if props.Window < minWindow {
+		return Props{}, fmt.Errorf("per-slot context window %d is below %d; increase --ctx-size or use fewer slots", props.Window, minWindow)
+	}
+	if _, err := c.Stream(ctx, req, nil); err != nil {
+		return Props{}, fmt.Errorf("startup probe: %w", err)
+	}
+	return props, nil
+}
+
+// Render returns the prompt produced by the server's chat template.
+func (c *Client) Render(ctx context.Context, req core.Request) (string, error) {
+	var result struct {
+		Prompt string `json:"prompt"`
+	}
+	err := c.readJSON(ctx, http.MethodPost, "/apply-template", requestBody(req), &result)
+	return result.Prompt, err
+}
+
+// Tokenize returns the ordered token IDs and their pieces.
+func (c *Client) Tokenize(ctx context.Context, text string) ([]core.Piece, error) {
+	var result struct {
+		Tokens []struct {
+			Piece string `json:"piece"`
+			ID    int    `json:"id"`
+		} `json:"tokens"`
+	}
+	body := map[string]any{"content": text, "add_special": true, "parse_special": true, "with_pieces": true}
+	if err := c.readJSON(ctx, http.MethodPost, "/tokenize", body, &result); err != nil {
+		return nil, err
+	}
+	pieces := make([]core.Piece, 0, len(result.Tokens))
+	for _, token := range result.Tokens {
+		pieces = append(pieces, core.Piece{ID: token.ID, Text: token.Piece})
+	}
+	return pieces, nil
+}
+
+func (c *Client) readJSON(ctx context.Context, method, path string, body any, dst any) error {
+	response, err := c.open(ctx, method, path, body)
+	if err != nil {
+		return err
+	}
+	defer closeBody(response.Body)
+	if err := json.UnmarshalRead(response.Body, dst); err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	return nil
+}
+
+func (c *Client) open(ctx context.Context, method, path string, body any) (*http.Response, error) {
+	var payload io.Reader
+	if body != nil {
+		data, err := json.Marshal(body)
+		if err != nil {
+			return nil, fmt.Errorf("%s: encode request: %w", path, err)
+		}
+		payload = bytes.NewReader(data)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, payload)
+	if err != nil {
+		return nil, err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	response, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if response.StatusCode >= 200 && response.StatusCode < 300 {
+		return response, nil
+	}
+	defer closeBody(response.Body)
+	detail, err := io.ReadAll(io.LimitReader(response.Body, 8192))
+	if err != nil {
+		return nil, fmt.Errorf("%s: %s: %w", path, response.Status, err)
+	}
+	return nil, fmt.Errorf("%s: %s: %s", path, response.Status, strings.TrimSpace(string(detail)))
+}
+
+func closeBody(body io.Closer) {
+	// Closing a read-only response has no result to propagate.
+	_ = body.Close() //nolint:errcheck // The response body is read-only.
+}
+
+type counter struct {
+	client *Client
+}
+
+// Counter adapts the client to the context manager's synchronous interface.
+func (c *Client) Counter() interface {
+	Count(core.Request) (int, error)
+	Pieces(string) ([]core.Piece, error)
+} {
+	return counter{client: c}
+}
+
+func (c counter) Count(req core.Request) (int, error) {
+	prompt, err := c.client.Render(context.Background(), req)
+	if err != nil {
+		return 0, err
+	}
+	pieces, err := c.Pieces(prompt)
+	return len(pieces), err
+}
+
+func (c counter) Pieces(text string) ([]core.Piece, error) {
+	return c.client.Tokenize(context.Background(), text)
+}

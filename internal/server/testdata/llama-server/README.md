@@ -38,7 +38,7 @@ token counts on another server, use the `prompt` returned by that server in
 `tokenize.request.json` instead.
 
 ```sh
-server=http://127.0.0.1:9931
+server=http://192.168.122.1:9931
 curl -fsS "$server/props"
 curl -fsS -H 'Content-Type: application/json' --data-binary @apply-template.request.json "$server/apply-template"
 curl -fsS -H 'Content-Type: application/json' --data-binary @tokenize.request.json "$server/tokenize"

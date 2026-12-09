@@ -34,12 +34,12 @@ M2 to M6 are largely independent after M1 and can be reordered by what hurts mos
 Target: start the binary, chat with the model, it reads and edits files and runs commands with your approval, everything is logged, and it never silently blows the context.
 
 ### M1.1 `server`
-- [ ] `Props()` returning W, model name and quant; startup failure if W < 16,384 naming the value and `--ctx-size` (spec §7.2).
-- [ ] One private function building the wire body, used by both `Render` and `Stream` (D10, enforces the "same object" rule). `cache_prompt` on and `id_slot` pinned.
-- [ ] `Render(req)` (`/apply-template`) and `Tokenize(text)` (`/tokenize`, returns `[]Piece`).
-- [ ] `Stream(ctx, req, onDelta)`: parse SSE, accumulate content and tool calls, return `Completion` (finish reason, usage, timings). Context cancellation aborts promptly.
-- [ ] Counter adapter: `Count(req) = len(Tokenize(Render(req)))` and `Pieces(text)`.
-- [ ] Startup probe that a tool-bearing request is accepted (spec §5.2).
+- [x] `Props()` returning W, model name and quant; startup failure if W < 16,384 naming the value and `--ctx-size` (spec §7.2).
+- [x] One private function building the wire body, used by both `Render` and `Stream` (D10, enforces the "same object" rule). `cache_prompt` on and `id_slot` pinned.
+- [x] `Render(req)` (`/apply-template`) and `Tokenize(text)` (`/tokenize`, returns `[]Piece`).
+- [x] `Stream(ctx, req, onDelta)`: parse SSE, accumulate content and tool calls, return `Completion` (finish reason, usage, timings). Context cancellation aborts promptly.
+- [x] Counter adapter: `Count(req) = len(Tokenize(Render(req)))` and `Pieces(text)`.
+- [x] Startup probe that a tool-bearing request is accepted (spec §5.2).
 - Done when: integration test against the real server (skipped if unreachable) plus replay tests against the M0 fixtures.
 
 ### M1.2 `session` (minimal)
