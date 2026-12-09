@@ -1,0 +1,102 @@
+version: "2"
+
+run:
+  tests: true
+
+linters:
+  default: none
+
+  enable:
+    # Core correctness
+    - govet
+    - staticcheck
+    - unused
+    - ineffassign
+    - gocritic
+    - wastedassign
+    - unparam
+    - unconvert
+    - durationcheck
+    - makezero
+    - reassign
+
+    # Error handling
+    - errcheck
+    - errorlint
+    - errname
+    - nilerr
+    - nilnesserr
+    - nilnil
+    - errchkjson
+
+    # Security and resource lifecycle
+    # - gosec
+    - bodyclose
+    - sqlclosecheck
+    - rowserrcheck
+    - contextcheck
+    - noctx
+    - containedctx
+    - fatcontext
+
+    # API and behavior
+    - exhaustive
+    - musttag
+    - forcetypeassert
+    - nosprintfhostport
+    - recvcheck
+
+    # Maintainability
+    - revive
+    - gocognit
+    - cyclop
+    - nestif
+    - goconst
+    - predeclared
+    - nolintlint
+
+    # Modern Go and efficiency
+    - modernize
+    - usestdlibvars
+    - perfsprint
+    - prealloc
+
+    # Tests
+    - usetesting
+    - thelper
+    - tparallel
+
+    # Code hygiene
+    - misspell
+    - dupword
+    - whitespace
+    - nakedret
+
+  settings:
+    errcheck:
+      check-type-assertions: true
+      check-blank: true
+
+    exhaustive:
+      default-signifies-exhaustive: false
+
+    gocognit:
+      min-complexity: 20
+
+    cyclop:
+      max-complexity: 15
+
+    nestif:
+      min-complexity: 5
+
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+      allow-unused: false
+
+    govet:
+      enable-all: true
+
+formatters:
+  enable:
+    - goimports
