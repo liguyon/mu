@@ -1,0 +1,744 @@
+{
+  "tokens": [
+    {
+      "id": 248045,
+      "piece": "<|im_start|>"
+    },
+    {
+      "id": 8678,
+      "piece": "system"
+    },
+    {
+      "id": 198,
+      "piece": "\n"
+    },
+    {
+      "id": 24342,
+      "piece": "Reason"
+    },
+    {
+      "id": 286,
+      "piece": "ing"
+    },
+    {
+      "id": 4879,
+      "piece": " effort"
+    },
+    {
+      "id": 369,
+      "piece": " is"
+    },
+    {
+      "id": 716,
+      "piece": " set"
+    },
+    {
+      "id": 310,
+      "piece": " to"
+    },
+    {
+      "id": 974,
+      "piece": " off"
+    },
+    {
+      "id": 13,
+      "piece": "."
+    },
+    {
+      "id": 271,
+      "piece": "\n\n"
+    },
+    {
+      "id": 2,
+      "piece": "#"
+    },
+    {
+      "id": 13455,
+      "piece": " Tools"
+    },
+    {
+      "id": 271,
+      "piece": "\n\n"
+    },
+    {
+      "id": 2523,
+      "piece": "You"
+    },
+    {
+      "id": 1189,
+      "piece": " may"
+    },
+    {
+      "id": 1562,
+      "piece": " call"
+    },
+    {
+      "id": 799,
+      "piece": " one"
+    },
+    {
+      "id": 466,
+      "piece": " or"
+    },
+    {
+      "id": 777,
+      "piece": " more"
+    },
+    {
+      "id": 5568,
+      "piece": " functions"
+    },
+    {
+      "id": 310,
+      "piece": " to"
+    },
+    {
+      "id": 7543,
+      "piece": " assist"
+    },
+    {
+      "id": 440,
+      "piece": " with"
+    },
+    {
+      "id": 279,
+      "piece": " the"
+    },
+    {
+      "id": 1156,
+      "piece": " user"
+    },
+    {
+      "id": 3134,
+      "piece": " query"
+    },
+    {
+      "id": 13,
+      "piece": "."
+    },
+    {
+      "id": 271,
+      "piece": "\n\n"
+    },
+    {
+      "id": 2523,
+      "piece": "You"
+    },
+    {
+      "id": 513,
+      "piece": " are"
+    },
+    {
+      "id": 3766,
+      "piece": " provided"
+    },
+    {
+      "id": 440,
+      "piece": " with"
+    },
+    {
+      "id": 709,
+      "piece": " function"
+    },
+    {
+      "id": 31548,
+      "piece": " signatures"
+    },
+    {
+      "id": 2785,
+      "piece": " within"
+    },
+    {
+      "id": 361,
+      "piece": " <"
+    },
+    {
+      "id": 15449,
+      "piece": "tools"
+    },
+    {
+      "id": 1419,
+      "piece": "></"
+    },
+    {
+      "id": 15449,
+      "piece": "tools"
+    },
+    {
+      "id": 29,
+      "piece": ">"
+    },
+    {
+      "id": 11535,
+      "piece": " XML"
+    },
+    {
+      "id": 9212,
+      "piece": " tags"
+    },
+    {
+      "id": 25,
+      "piece": ":"
+    },
+    {
+      "id": 198,
+      "piece": "\n"
+    },
+    {
+      "id": 27,
+      "piece": "<"
+    },
+    {
+      "id": 15449,
+      "piece": "tools"
+    },
+    {
+      "id": 29,
+      "piece": ">"
+    },
+    {
+      "id": 198,
+      "piece": "\n"
+    },
+    {
+      "id": 4754,
+      "piece": "{\""
+    },
+    {
+      "id": 1267,
+      "piece": "type"
+    },
+    {
+      "id": 763,
+      "piece": "\":"
+    },
+    {
+      "id": 328,
+      "piece": " \""
+    },
+    {
+      "id": 1628,
+      "piece": "function"
+    },
+    {
+      "id": 487,
+      "piece": "\","
+    },
+    {
+      "id": 328,
+      "piece": " \""
+    },
+    {
+      "id": 1628,
+      "piece": "function"
+    },
+    {
+      "id": 763,
+      "piece": "\":"
+    },
+    {
+      "id": 5046,
+      "piece": " {\""
+    },
+    {
+      "id": 591,
+      "piece": "name"
+    },
+    {
+      "id": 763,
+      "piece": "\":"
+    },
+    {
+      "id": 328,
+      "piece": " \""
+    },
+    {
+      "id": 20377,
+      "piece": "lookup"
+    },
+    {
+      "id": 6504,
+      "piece": "_color"
+    },
+    {
+      "id": 487,
+      "piece": "\","
+    },
+    {
+      "id": 328,
+      "piece": " \""
+    },
+    {
+      "id": 4532,
+      "piece": "description"
+    },
+    {
+      "id": 763,
+      "piece": "\":"
+    },
+    {
+      "id": 328,
+      "piece": " \""
+    },
+    {
+      "id": 10071,
+      "piece": "Look"
+    },
+    {
+      "id": 685,
+      "piece": " up"
+    },
+    {
+      "id": 279,
+      "piece": " the"
+    },
+    {
+      "id": 1829,
+      "piece": " color"
+    },
+    {
+      "id": 5634,
+      "piece": " associated"
+    },
+    {
+      "id": 440,
+      "piece": " with"
+    },
+    {
+      "id": 264,
+      "piece": " a"
+    },
+    {
+      "id": 6725,
+      "piece": " named"
+    },
+    {
+      "id": 1576,
+      "piece": " object"
+    },
+    {
+      "id": 10152,
+      "piece": ".\","
+    },
+    {
+      "id": 328,
+      "piece": " \""
+    },
+    {
+      "id": 13390,
+      "piece": "parameters"
+    },
+    {
+      "id": 763,
+      "piece": "\":"
+    },
+    {
+      "id": 5046,
+      "piece": " {\""
+    },
+    {
+      "id": 1267,
+      "piece": "type"
+    },
+    {
+      "id": 763,
+      "piece": "\":"
+    },
+    {
+      "id": 328,
+      "piece": " \""
+    },
+    {
+      "id": 1640,
+      "piece": "object"
+    },
+    {
+      "id": 487,
+      "piece": "\","
+    },
+    {
+      "id": 328,
+      "piece": " \""
+    },
+    {
+      "id": 12811,
+      "piece": "properties"
+    },
+    {
+      "id": 763,
+      "piece": "\":"
+    },
+    {
+      "id": 5046,
+      "piece": " {\""
+    },
+    {
+      "id": 1640,
+      "piece": "object"
+    },
+    {
+      "id": 763,
+      "piece": "\":"
+    },
+    {
+      "id": 5046,
+      "piece": " {\""
+    },
+    {
+      "id": 1267,
+      "piece": "type"
+    },
+    {
+      "id": 763,
+      "piece": "\":"
+    },
+    {
+      "id": 328,
+      "piece": " \""
+    },
+    {
+      "id": 889,
+      "piece": "string"
+    },
+    {
+      "id": 8934,
+      "piece": "\"}"
+    },
+    {
+      "id": 2069,
+      "piece": "},"
+    },
+    {
+      "id": 328,
+      "piece": " \""
+    },
+    {
+      "id": 6081,
+      "piece": "required"
+    },
+    {
+      "id": 763,
+      "piece": "\":"
+    },
+    {
+      "id": 4241,
+      "piece": " [\""
+    },
+    {
+      "id": 1640,
+      "piece": "object"
+    },
+    {
+      "id": 1293,
+      "piece": "\"]"
+    },
+    {
+      "id": 72964,
+      "piece": "}}}"
+    },
+    {
+      "id": 198,
+      "piece": "\n"
+    },
+    {
+      "id": 510,
+      "piece": "</"
+    },
+    {
+      "id": 15449,
+      "piece": "tools"
+    },
+    {
+      "id": 29,
+      "piece": ">"
+    },
+    {
+      "id": 271,
+      "piece": "\n\n"
+    },
+    {
+      "id": 2592,
+      "piece": "If"
+    },
+    {
+      "id": 488,
+      "piece": " you"
+    },
+    {
+      "id": 4992,
+      "piece": " choose"
+    },
+    {
+      "id": 310,
+      "piece": " to"
+    },
+    {
+      "id": 1562,
+      "piece": " call"
+    },
+    {
+      "id": 264,
+      "piece": " a"
+    },
+    {
+      "id": 709,
+      "piece": " function"
+    },
+    {
+      "id": 11,
+      "piece": ","
+    },
+    {
+      "id": 958,
+      "piece": " use"
+    },
+    {
+      "id": 6681,
+      "piece": " exactly"
+    },
+    {
+      "id": 411,
+      "piece": " this"
+    },
+    {
+      "id": 3443,
+      "piece": " format"
+    },
+    {
+      "id": 25,
+      "piece": ":"
+    },
+    {
+      "id": 198,
+      "piece": "\n"
+    },
+    {
+      "id": 248058,
+      "piece": "<tool_call>"
+    },
+    {
+      "id": 198,
+      "piece": "\n"
+    },
+    {
+      "id": 27,
+      "piece": "<"
+    },
+    {
+      "id": 1628,
+      "piece": "function"
+    },
+    {
+      "id": 1126,
+      "piece": "={"
+    },
+    {
+      "id": 1628,
+      "piece": "function"
+    },
+    {
+      "id": 11163,
+      "piece": "-name"
+    },
+    {
+      "id": 13118,
+      "piece": "}>"
+    },
+    {
+      "id": 198,
+      "piece": "\n"
+    },
+    {
+      "id": 27,
+      "piece": "<"
+    },
+    {
+      "id": 15704,
+      "piece": "parameter"
+    },
+    {
+      "id": 1126,
+      "piece": "={"
+    },
+    {
+      "id": 15704,
+      "piece": "parameter"
+    },
+    {
+      "id": 11163,
+      "piece": "-name"
+    },
+    {
+      "id": 13118,
+      "piece": "}>"
+    },
+    {
+      "id": 198,
+      "piece": "\n"
+    },
+    {
+      "id": 90,
+      "piece": "{"
+    },
+    {
+      "id": 15704,
+      "piece": "parameter"
+    },
+    {
+      "id": 18509,
+      "piece": "-value"
+    },
+    {
+      "id": 92,
+      "piece": "}"
+    },
+    {
+      "id": 198,
+      "piece": "\n"
+    },
+    {
+      "id": 510,
+      "piece": "</"
+    },
+    {
+      "id": 15704,
+      "piece": "parameter"
+    },
+    {
+      "id": 29,
+      "piece": ">"
+    },
+    {
+      "id": 198,
+      "piece": "\n"
+    },
+    {
+      "id": 510,
+      "piece": "</"
+    },
+    {
+      "id": 1628,
+      "piece": "function"
+    },
+    {
+      "id": 29,
+      "piece": ">"
+    },
+    {
+      "id": 198,
+      "piece": "\n"
+    },
+    {
+      "id": 248059,
+      "piece": "</tool_call>"
+    },
+    {
+      "id": 248046,
+      "piece": "<|im_end|>"
+    },
+    {
+      "id": 198,
+      "piece": "\n"
+    },
+    {
+      "id": 248045,
+      "piece": "<|im_start|>"
+    },
+    {
+      "id": 846,
+      "piece": "user"
+    },
+    {
+      "id": 198,
+      "piece": "\n"
+    },
+    {
+      "id": 6994,
+      "piece": "Call"
+    },
+    {
+      "id": 18054,
+      "piece": " lookup"
+    },
+    {
+      "id": 6504,
+      "piece": "_color"
+    },
+    {
+      "id": 440,
+      "piece": " with"
+    },
+    {
+      "id": 1576,
+      "piece": " object"
+    },
+    {
+      "id": 716,
+      "piece": " set"
+    },
+    {
+      "id": 310,
+      "piece": " to"
+    },
+    {
+      "id": 12515,
+      "piece": " sky"
+    },
+    {
+      "id": 13,
+      "piece": "."
+    },
+    {
+      "id": 3054,
+      "piece": " Do"
+    },
+    {
+      "id": 524,
+      "piece": " not"
+    },
+    {
+      "id": 4087,
+      "piece": " answer"
+    },
+    {
+      "id": 303,
+      "piece": " in"
+    },
+    {
+      "id": 58655,
+      "piece": " prose"
+    },
+    {
+      "id": 13,
+      "piece": "."
+    },
+    {
+      "id": 248046,
+      "piece": "<|im_end|>"
+    },
+    {
+      "id": 198,
+      "piece": "\n"
+    },
+    {
+      "id": 248045,
+      "piece": "<|im_start|>"
+    },
+    {
+      "id": 74455,
+      "piece": "assistant"
+    },
+    {
+      "id": 198,
+      "piece": "\n"
+    },
+    {
+      "id": 248068,
+      "piece": "<think>"
+    },
+    {
+      "id": 248069,
+      "piece": "</think>"
+    }
+  ]
+}

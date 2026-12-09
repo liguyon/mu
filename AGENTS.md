@@ -13,4 +13,13 @@
 
 ## Verification
 
-- Run `make check` before finishing if any Go code was written.
+- Run `make fmt` and `make check` before finishing if any Go code was written.
+
+## Stack
+
+- go1.27.4
+- Use `encoding/json/v2` instead of the older version.
+
+## Env
+
+- llama-server serves at `http://192.168.122.1:9931`.

@@ -397,18 +397,18 @@ One user-level file; no project-level config, so a cloned repo cannot grant itse
 
 ## 11. Configuration reference
 
-`~/.config/harness/config.toml`:
+`~/.config/mu/config.toml`:
 
 | Key | Default | Notes |
 | --- | --- | --- |
 | `ceiling` | 32768 | 16384 to 65536; frozen per session |
 | `reasoning` | `"off"` | `"off"` or `"budget"`; frozen per session |
-| `reasoning_cap` | B | can only lower B |
+| `reasoning_cap` | unset | defaults to B and can only lower it |
 | `iteration_cap` | 50 | per user message |
 | `tool_call_cap` | 4 | per assistant turn |
 | `edit_write_approval` | `"prompt"` | `"prompt"` or `"auto"` |
 | `bash_allowlist` | see 5.6 | argument patterns; "allow always" appends here |
-| server URL | `http://127.0.0.1:9931` | loopback `llama-server` |
+| `server_url` | `http://127.0.0.1:9931` | loopback `llama-server` |
 
 All other budget constants (7.2) are named defaults in one source location, not user-configurable.
 
@@ -416,9 +416,10 @@ All other budget constants (7.2) are named defaults in one source location, not 
 
 ## 12. Open items
 
+Milestone 0 captured the [llama-server request shapes and reasoning parameters](../internal/server/testdata/llama-server/README.md).
+
 All locked content is v1 except:
 
 1. **`grep`/`glob` removal (v2 candidate).** Stays six tools until `/stats` at the 16k tier shows the head is the problem. If removed, follow-ups: the shipped allowlist matters more (every search goes through it); `bash` previews are tail-heavy (25/75), which suits tests but not search results, so a command-kind exception may be needed; `rg`/`fd` availability must be documented in `AGENTS.md` or a skill; the unknown-tool error should point to `bash` with `rg`/`fd`.
-2. **Verify against the pinned llama-server:** reasoning parameter names, and the `/apply-template` request shape.
 5. **Architecture wiring** (3.4) is deferred pending evaluation of bubbletea v2.
 6. **Tuning:** budget constants are starting values; the 16k tier's fold behavior needs measurement.

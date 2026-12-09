@@ -1,0 +1,23 @@
+{
+  "messages": [
+    {
+      "role": "user",
+      "content": "What is 2 + 2?"
+    }
+  ],
+  "tools": [],
+  "chat_template_kwargs": {
+    "enable_thinking": true
+  },
+  "stream": true,
+  "stream_options": {
+    "include_usage": true
+  },
+  "temperature": 0,
+  "seed": 42,
+  "max_tokens": 48,
+  "cache_prompt": true,
+  "id_slot": 0,
+  "reasoning_budget_tokens": 1,
+  "reasoning_budget_message": "Answer now."
+}

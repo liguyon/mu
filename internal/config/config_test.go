@@ -1,0 +1,90 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func TestLoad(t *testing.T) {
+	t.Run("missing file", func(t *testing.T) {
+		t.Setenv("HOME", t.TempDir())
+
+		cfg, err := Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := Config{
+			Ceiling: 32_768, Reasoning: "off", IterationCap: 50, ToolCallCap: 4,
+			EditWriteApproval: "prompt", ServerURL: "http://127.0.0.1:9931",
+			BashAllowlist: []string{"ls", "cat", "head", "tail", "wc", "pwd", "rg", "fd", "git status", "git diff", "git log", "git show"},
+		}
+		if !reflect.DeepEqual(cfg, want) {
+			t.Errorf("config = %#v, want %#v", cfg, want)
+		}
+	})
+
+	t.Run("overrides", func(t *testing.T) {
+		writeConfig(t, `
+ceiling = 65536
+reasoning = "budget"
+reasoning_cap = 0
+iteration_cap = 20
+tool_call_cap = 2
+edit_write_approval = "auto"
+bash_allowlist = ["git status"]
+server_url = "http://127.0.0.1:8080"
+`)
+		cfg, err := Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := Config{
+			Ceiling: 65_536, Reasoning: ReasoningBudget, ReasoningCap: new(0), IterationCap: 20,
+			ToolCallCap: 2, EditWriteApproval: ApprovalAuto, BashAllowlist: []string{"git status"},
+			ServerURL: "http://127.0.0.1:8080",
+		}
+		if !reflect.DeepEqual(cfg, want) {
+			t.Errorf("config = %#v, want %#v", cfg, want)
+		}
+	})
+
+	t.Run("partial overrides", func(t *testing.T) {
+		writeConfig(t, "bash_allowlist = []")
+
+		cfg, err := Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := Defaults()
+		want.BashAllowlist = []string{}
+		if !reflect.DeepEqual(cfg, want) {
+			t.Errorf("config = %#v, want %#v", cfg, want)
+		}
+	})
+
+	t.Run("invalid ceiling", func(t *testing.T) {
+		path := writeConfig(t, "ceiling = 8192")
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "ceiling") {
+			t.Errorf("load error = %v, want the config path and invalid key", err)
+		}
+	})
+}
+
+func writeConfig(t *testing.T, data string) string {
+	t.Helper()
+
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	dir := filepath.Join(home, ".config", "mu")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "config.toml")
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}

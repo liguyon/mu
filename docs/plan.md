@@ -21,11 +21,11 @@ M2 to M6 are largely independent after M1 and can be reordered by what hurts mos
 ## M0. Spikes and scaffolding
 
 - [x] **Repo skeleton**: `go.mod`, directory layout from architecture §3, empty packages with `doc.go`, `cmd/mu/main.go` that prints a version. Done when `go build ./...` and `go vet ./...` pass.
-- [ ] **Spike: llama-server wire shapes**: with a real server, capture and save as golden fixtures: `/props`, `/apply-template` request and response (with tools and `chat_template_kwargs`), `/tokenize` with `add_special` and `parse_special`, a streamed `/v1/chat/completions` including a tool call, a `finish_reason=length` case and the `timings` object. Done when the fixtures are committed and the reasoning parameter names are written down (needed later for M7, but capture now).
-- [ ] **`core` package, complete**: all event types (`SessionStart`, `User`, `Assistant`, `ToolResult`, `Fold`, `Trace`) with their full JSON shapes (spec §8), `Message`, `ToolCall`, `ToolSchema`, `Request`, `Params`, `Piece`, `Completion`. `SessionStart` carries model name, W, ceiling, Wq, frozen head text and tool-schema hash. Done when every event round-trips through JSON in a test.
-- [ ] **`config` package, minimal**: load `~/.config/mu/config.toml` with defaults for every key in spec §11, plus the budget constants in one source file (spec §7.2 formulas as pure functions: `Wq`, `R`, `P`, head cap, per-result cap, input cap, fold trigger/target, tail). Done when a table test reproduces the three rows of the spec §7.2 table exactly.
+- [x] **Spike: llama-server wire shapes**: with a real server, capture and save as golden fixtures: `/props`, `/apply-template` request and response (with tools and `chat_template_kwargs`), `/tokenize` with `add_special` and `parse_special`, a streamed `/v1/chat/completions` including a tool call, a `finish_reason=length` case and the `timings` object. Done when the fixtures are committed and the reasoning parameter names are written down (needed later for M7, but capture now).
+- [x] **`core` package, complete**: all event types (`SessionStart`, `User`, `Assistant`, `ToolResult`, `Fold`, `Trace`) with their full JSON shapes (spec §8), `Message`, `ToolCall`, `ToolSchema`, `Request`, `Params`, `Piece`, `Completion`. `SessionStart` carries model name, W, ceiling, Wq, frozen head text and tool-schema hash. Done when every event round-trips through JSON in a test.
+- [x] **`config` package, minimal**: load `~/.config/mu/config.toml` with defaults for every key in spec §11, plus the budget constants in one source file (spec §7.2 formulas as pure functions: `Wq`, `R`, `P`, head cap, per-result cap, input cap, fold trigger/target, tail). Done when a table test reproduces the three rows of the spec §7.2 table exactly.
 
-**Gate:** `go test ./...` green; fixtures captured.
+**Gate:** `go test ./...` green. See the [wire fixtures and reasoning probe](../internal/server/testdata/llama-server/README.md).
 
 ---
 

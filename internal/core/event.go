@@ -1,0 +1,167 @@
+// Package core defines the data shared by the harness packages.
+package core
+
+import (
+	"encoding/json/v2"
+	"fmt"
+	"time"
+)
+
+// Event is one record in an append-only session log.
+type Event interface {
+	isEvent()
+}
+
+// HeadSnapshot stores the complete system message and a fingerprint of the
+// tool schemas used with it.
+type HeadSnapshot struct {
+	Head           string `json:"head"`
+	ToolSchemaHash string `json:"tool_schema_hash"`
+}
+
+// SessionStart records the context limits and initial head of a session.
+type SessionStart struct {
+	StartedAt time.Time `json:"started_at"`
+	HeadSnapshot
+	Model   string `json:"model"`
+	W       int    `json:"w"`
+	Ceiling int    `json:"ceiling"`
+	Wq      int    `json:"wq"`
+}
+
+// User records the exact model-visible input and optional display and artifact
+// information.
+type User struct {
+	Text       string `json:"text"`
+	Display    string `json:"display,omitempty"`
+	ArtifactID string `json:"artifact_id,omitempty"`
+	Truncation string `json:"truncation,omitempty"`
+}
+
+// Assistant records the original reply and the calls after repair.
+type Assistant struct {
+	Content      string     `json:"content"`
+	RawToolCalls []ToolCall `json:"raw_tool_calls"`
+	ToolCalls    []ToolCall `json:"tool_calls"`
+}
+
+// ToolResult records the exact model-visible result of a tool call.
+type ToolResult struct {
+	CallID     string `json:"call_id"`
+	Text       string `json:"text"`
+	ArtifactID string `json:"artifact_id,omitempty"`
+	Truncation string `json:"truncation,omitempty"`
+	Summary    string `json:"summary,omitempty"`
+	IsError    bool   `json:"is_error"`
+}
+
+// Mask records a substitution by zero-based event position in the log. A call
+// ID identifies the individual call when masking part of an Assistant event.
+type Mask struct {
+	CallID     string `json:"call_id,omitempty"`
+	Text       string `json:"text"`
+	EventIndex int    `json:"event_index"`
+}
+
+// Fold records the substitutions applied to the model-visible history.
+type Fold struct {
+	Masks []Mask `json:"masks"`
+}
+
+// Trace records a transcript notice and, for reload, the new frozen head.
+type Trace struct {
+	Head *HeadSnapshot `json:"head,omitempty"`
+	Kind string        `json:"kind"`
+	Text string        `json:"text"`
+}
+
+const (
+	sessionStartType = "session_start"
+	userType         = "user"
+	assistantType    = "assistant"
+	toolResultType   = "tool_result"
+	foldType         = "fold"
+	traceType        = "trace"
+)
+
+func (*SessionStart) isEvent() {}
+func (*User) isEvent()         {}
+func (*Assistant) isEvent()    {}
+func (*ToolResult) isEvent()   {}
+func (*Fold) isEvent()         {}
+func (*Trace) isEvent()        {}
+
+// MarshalJSON includes the event type on the same JSON object as the fields.
+func (event *SessionStart) MarshalJSON() ([]byte, error) {
+	type payload SessionStart
+	return marshalEvent(sessionStartType, (*payload)(event))
+}
+
+// MarshalJSON encodes this record with its event type.
+func (event *User) MarshalJSON() ([]byte, error) {
+	type payload User
+	return marshalEvent(userType, (*payload)(event))
+}
+
+// MarshalJSON encodes this record with its event type.
+func (event *Assistant) MarshalJSON() ([]byte, error) {
+	type payload Assistant
+	return marshalEvent(assistantType, (*payload)(event))
+}
+
+// MarshalJSON encodes this record with its event type.
+func (event *ToolResult) MarshalJSON() ([]byte, error) {
+	type payload ToolResult
+	return marshalEvent(toolResultType, (*payload)(event))
+}
+
+// MarshalJSON encodes this record with its event type.
+func (event *Fold) MarshalJSON() ([]byte, error) {
+	type payload Fold
+	return marshalEvent(foldType, (*payload)(event))
+}
+
+// MarshalJSON encodes this record with its event type.
+func (event *Trace) MarshalJSON() ([]byte, error) {
+	type payload Trace
+	return marshalEvent(traceType, (*payload)(event))
+}
+
+func marshalEvent[T any](kind string, payload *T) ([]byte, error) {
+	return json.Marshal(struct {
+		Payload *T     `json:",embed"`
+		Type    string `json:"type"`
+	}{Type: kind, Payload: payload}, json.FormatNilSliceAsNull(true))
+}
+
+// UnmarshalEvent decodes a JSON log record into its concrete event type.
+func UnmarshalEvent(data []byte) (Event, error) {
+	var header struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(data, &header); err != nil {
+		return nil, fmt.Errorf("decode event type: %w", err)
+	}
+
+	var event Event
+	switch header.Type {
+	case sessionStartType:
+		event = &SessionStart{}
+	case userType:
+		event = &User{}
+	case assistantType:
+		event = &Assistant{}
+	case toolResultType:
+		event = &ToolResult{}
+	case foldType:
+		event = &Fold{}
+	case traceType:
+		event = &Trace{}
+	default:
+		return nil, fmt.Errorf("unknown event type %q", header.Type)
+	}
+	if err := json.Unmarshal(data, event); err != nil {
+		return nil, fmt.Errorf("decode %s event: %w", header.Type, err)
+	}
+	return event, nil
+}
