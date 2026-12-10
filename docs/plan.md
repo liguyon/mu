@@ -65,13 +65,13 @@ Target: start the binary, chat with the model, it reads and edits files and runs
 - Done when: table tests against a temp dir for each tool, including the error messages and the cancel-kills-process-group case.
 
 ### M1.5 `agent`: facade and turn loop
-- [ ] Consumer interfaces `Model`, `Log`, `Tools`, `Policy` (D2) and the sealed `Event` type with all event kinds from arch §5 (emit the ones that exist so far).
-- [ ] Idle/running state, `Submit`, `Interrupt`, `Events()` (D4 to D7).
-- [ ] Turn goroutine per arch §6: append user, loop to iteration cap, compile, count, **stop with `context full: N/P` if over P**, stream, append assistant, run calls sequentially, ingest, write artifact, append result.
-- [ ] `Ask` events with reply channel; approval wait selects on `ctx.Done` (D17).
-- [ ] Interrupt path: cancel, synthetic results for unpaired calls, `stop:` trace, `Done`.
-- [ ] Stops implemented now: model finished, user interrupt, iteration cap, context full, server error, token-count failure.
-- [ ] Temporary `Policy` stub: **always prompt** for `bash`, `edit`, `write`; allow `read`.
+- [x] Consumer interfaces `Model`, `Log`, `Tools`, `Policy` (D2) and the sealed `Event` type with all event kinds from arch §5 (emit the ones that exist so far).
+- [x] Idle/running state, `Submit`, `Interrupt`, `Events()` (D4 to D7).
+- [x] Turn goroutine per arch §6: append user, loop to iteration cap, compile, count, **stop with `context full: N/P` if over P**, stream, append assistant, run calls sequentially, ingest, write artifact, append result.
+- [x] `Ask` events with reply channel; approval wait selects on `ctx.Done` (D17).
+- [x] Interrupt path: cancel, synthetic results for unpaired calls, `stop:` trace, `Done`.
+- [x] Stops implemented now: model finished, user interrupt, iteration cap, context full, server error, token-count failure.
+- [x] Temporary `Policy` stub: **always prompt** for `bash`, `edit`, `write`; allow `read`.
 - Done when: agent tests with a scripted fake `Model` cover a multi-call turn, interrupt during stream, interrupt during approval wait, iteration cap and context full.
 
 ### M1.6 `ui` (minimal) and `main`
@@ -82,8 +82,6 @@ Target: start the binary, chat with the model, it reads and edits files and runs
 - [ ] `main`: load config, `Props`, compute budget, build head (core prompt + workspace `AGENTS.md`), create session, wire concrete types, start the UI. Fail with a clear message if the server is unreachable.
 - [ ] Minimal core system prompt text (iterate on it constantly from here on).
 - Done when: you can launch it in a real repo and ask the model to fix a small bug.
-
-**Dogfood gate:** use it on a real small task. Keep a `NOTES.md` of papercuts; it drives the order of M2 to M6.
 
 ---
 

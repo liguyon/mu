@@ -1,0 +1,100 @@
+package agent
+
+import "github.com/liguyon/mu/internal/core"
+
+// Event is a notification for the UI. Session records use core.Event instead.
+type Event interface {
+	isEvent()
+}
+
+// TextDelta carries streamed assistant prose.
+type TextDelta struct{ Text string }
+
+// ReasoningProgress carries transient reasoning progress.
+type ReasoningProgress struct {
+	Text   string
+	Tokens int
+	Budget int
+}
+
+// ToolCall carries a call ID and the tool's transcript description.
+type ToolCall struct {
+	CallID      string
+	Description string
+}
+
+// ToolDone carries the transcript summary for a call.
+type ToolDone struct {
+	CallID  string
+	Summary string
+	IsError bool
+}
+
+// Trace carries a transcript notice and its kind, such as "stop".
+type Trace struct {
+	Kind string
+	Text string
+}
+
+// Metrics carries generation and prompt measurements.
+type Metrics struct {
+	Timings      core.Timings
+	Usage        core.Usage
+	PromptTokens int
+	PromptCap    int
+	FoldTrigger  int
+}
+
+// AskKind identifies a question for the UI.
+type AskKind string
+
+const (
+	// Approval asks whether to execute a tool call.
+	Approval AskKind = "approval"
+	// Confirm asks whether to proceed with a session action.
+	Confirm AskKind = "confirm"
+)
+
+// Answer approves one action or denies it with a reason.
+type Answer struct {
+	Reason string
+	Allow  bool
+}
+
+// Ask carries a question and a channel that accepts one answer.
+type Ask struct {
+	Reply   chan Answer
+	Call    core.ToolCall
+	Kind    AskKind
+	Message string
+}
+
+// State carries the activity shown beside the input.
+type State struct{ Activity string }
+
+// StopReason identifies the condition that ended a turn.
+type StopReason string
+
+// Reasons reported when a turn stops.
+const (
+	ModelFinished    StopReason = "model finished"
+	UserInterrupt    StopReason = "user interrupt"
+	IterationCap     StopReason = "iteration cap"
+	ContextFull      StopReason = "context full"
+	ServerError      StopReason = "server error"
+	TokenCountError  StopReason = "token-count failure"
+	PersistenceError StopReason = "persistence error"
+)
+
+// Done reports the reason the turn ended and signals that input is accepted.
+type Done struct{ Reason StopReason }
+
+func (TextDelta) isEvent()         {}
+func (ReasoningProgress) isEvent() {}
+func (ToolCall) isEvent()          {}
+func (ToolDone) isEvent()          {}
+func (Trace) isEvent()             {}
+func (Metrics) isEvent()           {}
+func (Ask) isEvent()               {}
+func (State) isEvent()             {}
+func (Done) isEvent()              {}

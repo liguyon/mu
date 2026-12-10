@@ -1,0 +1,133 @@
+package agent_test
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/liguyon/mu/internal/agent"
+	"github.com/liguyon/mu/internal/core"
+)
+
+func TestPromptPolicy(t *testing.T) {
+	t.Parallel()
+	policy := agent.PromptPolicy{}
+	for name, want := range map[string]agent.Verdict{
+		"read": agent.Allow, "bash": agent.Prompt, "edit": agent.Prompt, "write": agent.Prompt,
+	} {
+		if got := policy.Check(core.ToolCall{Name: name}); got != want {
+			t.Errorf("policy for %s = %v, want %v", name, got, want)
+		}
+	}
+}
+
+func TestApprovalDenial(t *testing.T) {
+	t.Parallel()
+	call := core.ToolCall{ID: "edit-1", Name: "edit", Arguments: `{"path":"note.txt","old_string":"before","new_string":"after"}`}
+	model := &scriptedModel{steps: []modelStep{reply("", call), reply("Okay")}}
+	f := newFixture(t, model, 2)
+	submit(t, f.agent, agent.Input{Text: "Edit the note"})
+	const reason = "leave the original text"
+	answer(t, awaitEvent[agent.Ask](t, f.agent), call, agent.Answer{Reason: reason})
+	checkStop(t, f, awaitEvent[agent.Done](t, f.agent), agent.ModelFinished, "model finished")
+	got := results(f.log)
+	if len(got) != 1 || got[0].CallID != call.ID || !got[0].IsError || !strings.Contains(got[0].Text, reason) {
+		t.Fatalf("expected one denial error containing %q, got %v", reason, got)
+	}
+	if len(model.streamed) != 2 {
+		t.Fatalf("stream count = %d, want 2", len(model.streamed))
+	}
+	messages := model.streamed[1].Messages
+	if len(messages) == 0 {
+		t.Fatal("follow-up request has no messages")
+	}
+	last := messages[len(messages)-1]
+	if last.Role != core.RoleTool || last.ToolCallID != call.ID || last.Content != got[0].Text {
+		t.Errorf("last message = %#v, want logged denial result", last)
+	}
+	if content := readFile(t, filepath.Join(f.root, "note.txt")); content != "before\n" {
+		t.Errorf("denied edit changed the file: %q", content)
+	}
+}
+
+func TestTurnIngestion(t *testing.T) {
+	t.Parallel()
+	read := readCall("file")
+	bash := core.ToolCall{ID: "command", Name: "bash", Arguments: `{"command":"cat note.txt"}`}
+	model := &scriptedModel{steps: []modelStep{reply("", read, bash), reply("Done")}}
+	f := newFixture(t, model, 2)
+	content := strings.Repeat("file line for preview\n", f.opts.Budget.PerResultCap)
+	input := strings.Repeat("input line for preview\n", f.opts.Budget.InputCap)
+	putFile(t, f.root, "note.txt", content)
+	submit(t, f.agent, agent.Input{Text: input})
+	notice := awaitEvent[agent.Trace](t, f.agent)
+	answer(t, awaitEvent[agent.Ask](t, f.agent), bash, agent.Answer{Allow: true})
+	checkStop(t, f, awaitEvent[agent.Done](t, f.agent), agent.ModelFinished, "model finished")
+	checkInputPreview(t, f, model, input, notice)
+	checkToolPreviews(t, f, content)
+	checkToolPreviewMessages(t, model.streamed[1].Messages, results(f.log))
+}
+
+func checkInputPreview(t *testing.T, f fixture, model *scriptedModel, input string, notice agent.Trace) {
+	t.Helper()
+	events := f.log.Events()
+	if len(events) < 2 || len(model.streamed) != 2 {
+		t.Fatalf("got %d log entries and %d streams, want logged input and two streams", len(events), len(model.streamed))
+	}
+	user, ok := events[1].(*core.User)
+	if !ok || user.ArtifactID == "" || user.Truncation == "" {
+		t.Fatalf("first user record = %#v, want preview with artifact and marker", events[1])
+	}
+	path := f.log.ArtifactPath(user.ArtifactID)
+	checkPreview(t, user.Text, user.Truncation, path, f.opts.Budget.InputCap)
+	if notice.Kind != "cut" || !strings.Contains(notice.Text, "@"+user.ArtifactID) {
+		t.Errorf("input preview notice = %#v, want cut trace with artifact alias", notice)
+	}
+	if readFile(t, path) != input {
+		t.Error("input artifact differs from original input")
+	}
+	first := model.streamed[0].Messages
+	if len(first) != 2 || first[1].Role != core.RoleUser || first[1].Content != user.Text {
+		t.Error("the first request should contain the logged input preview")
+	}
+}
+
+func checkToolPreviews(t *testing.T, f fixture, content string) {
+	t.Helper()
+	got := results(f.log)
+	if len(got) != 2 || got[0].IsError || got[1].IsError {
+		t.Fatalf("expected two successful tool results, got %v", got)
+	}
+	file, command := got[0], got[1]
+	if file.CallID != "file" || file.ArtifactID != "" || !strings.Contains(file.Truncation, "source lines") {
+		t.Errorf("file read preview should refer to source lines without an artifact, got %#v", file)
+	}
+	checkPreview(t, file.Text, file.Truncation, "note.txt", f.opts.Budget.PerResultCap)
+	if command.CallID != "command" || command.ArtifactID == "" || !strings.Contains(command.Truncation, "exit code 0") {
+		t.Fatalf("command preview should refer to an artifact and its exit code, got %#v", command)
+	}
+	path := f.log.ArtifactPath(command.ArtifactID)
+	checkPreview(t, command.Text, command.Truncation, path, f.opts.Budget.PerResultCap)
+	if readFile(t, path) != content {
+		t.Error("command artifact differs from full stdout")
+	}
+}
+
+func checkToolPreviewMessages(t *testing.T, messages []core.Message, got []*core.ToolResult) {
+	t.Helper()
+	if len(messages) < len(got) {
+		t.Fatalf("follow-up request has only %d messages", len(messages))
+	}
+	for i, message := range messages[len(messages)-len(got):] {
+		if message.Role != core.RoleTool || message.Content != got[i].Text || message.ToolCallID != got[i].CallID {
+			t.Errorf("follow-up tool message %d differs from logged result", i)
+		}
+	}
+}
+
+func checkPreview(t *testing.T, text, marker, path string, capTokens int) {
+	t.Helper()
+	if len(text) > capTokens || !strings.Contains(text, marker) || !strings.Contains(marker, path) {
+		t.Errorf("preview uses %d tokens (cap %d), marker %q, retrieval path %q", len(text), capTokens, marker, path)
+	}
+}

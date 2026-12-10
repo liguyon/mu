@@ -43,32 +43,46 @@ type ResultSource struct {
 
 // Ingest caps a tool result before it enters the model-visible history.
 func Ingest(raw string, source ResultSource, budget Budget, counter Counter) (string, error) {
-	text, _, err := ingest(raw, source, budget.PerResultCap, counter)
-	return text, err
+	preview, err := ingest(raw, source, budget.PerResultCap, counter)
+	return preview.Text, err
 }
 
 // IngestInput caps user text and reports whether it was shortened.
 func IngestInput(raw string, ref ArtifactRef, budget Budget, counter Counter) (text string, truncated bool, err error) {
-	return ingest(raw, ResultSource{Kind: Other, Artifact: ref}, budget.InputCap, counter)
+	preview, err := ingest(raw, ResultSource{Kind: Other, Artifact: ref}, budget.InputCap, counter)
+	return preview.Text, preview.Marker != "", err
 }
 
-func ingest(raw string, source ResultSource, capTokens int, counter Counter) (string, bool, error) {
+func ingest(raw string, source ResultSource, capTokens int, counter Counter) (Preview, error) {
 	pieces, err := counter.Pieces(raw)
 	if err != nil {
-		return "", false, err
+		return Preview{}, err
 	}
+	return PreviewFragment(raw, pieces, source, capTokens, counter.Pieces)
+}
+
+// Preview contains the model-visible fragment and its exact elision marker.
+// Marker is empty when the fragment fits without clipping.
+type Preview struct {
+	Text   string
+	Marker string
+}
+
+// PreviewFragment caps previously tokenized text, using tokenize to check the
+// size of candidate previews that include a retrieval marker.
+func PreviewFragment(raw string, pieces []core.Piece, source ResultSource, capTokens int, tokenize func(string) ([]core.Piece, error)) (Preview, error) {
 	if len(pieces) <= capTokens {
-		return raw, false, nil
+		return Preview{Text: raw}, nil
 	}
 	if source.Kind == FileRead && source.FilePath == "" {
-		return "", false, errors.New("oversized file read requires a source path")
+		return Preview{}, errors.New("oversized file read requires a source path")
 	}
 	if source.Kind != FileRead && (source.Artifact.ID == "" || source.Artifact.Path == "") {
-		return "", false, errors.New("oversized text requires an artifact ID and path")
+		return Preview{}, errors.New("oversized text requires an artifact ID and path")
 	}
 	offsets, err := pieceOffsets(raw, pieces)
 	if err != nil {
-		return "", false, err
+		return Preview{}, err
 	}
 	layout := previewLayout{raw: raw, offsets: offsets, source: source, lineEnds: []int{0}}
 	end := 0
@@ -76,8 +90,7 @@ func ingest(raw string, source ResultSource, capTokens int, counter Counter) (st
 		end += len(line)
 		layout.lineEnds = append(layout.lineEnds, end)
 	}
-	text, err := layout.fit(capTokens, counter)
-	return text, err == nil, err
+	return layout.fit(capTokens, tokenize)
 }
 
 // pieceOffsets maps token boundaries back into the original bytes. Tokenizers
@@ -111,15 +124,15 @@ type previewCut struct {
 	tailStart int
 }
 
-func (p previewLayout) fit(capTokens int, counter Counter) (string, error) {
+func (p previewLayout) fit(capTokens int, tokenize func(string) ([]core.Piece, error)) (Preview, error) {
 	empty := previewCut{tailStart: len(p.raw)}
 	marker := p.marker(empty)
-	pieces, err := counter.Pieces(marker)
+	pieces, err := tokenize(marker)
 	if err != nil {
-		return "", err
+		return Preview{}, err
 	}
 	if len(pieces) > capTokens {
-		return "", fmt.Errorf("elision marker exceeds the %d-token cap", capTokens)
+		return Preview{}, fmt.Errorf("elision marker exceeds the %d-token cap", capTokens)
 	}
 
 	// Combining the marker and retained text can change token boundaries.
@@ -132,18 +145,19 @@ func (p previewLayout) fit(capTokens int, counter Counter) (string, error) {
 			continue
 		}
 		lastCut = cut
-		text := p.raw[:cut.headEnd] + p.marker(cut) + p.raw[cut.tailStart:]
-		pieces, err := counter.Pieces(text)
+		cutMarker := p.marker(cut)
+		text := p.raw[:cut.headEnd] + cutMarker + p.raw[cut.tailStart:]
+		pieces, err := tokenize(text)
 		if err != nil {
-			return "", err
+			return Preview{}, err
 		}
 		excess := len(pieces) - capTokens
 		if excess <= 0 {
-			return text, nil
+			return Preview{Text: text, Marker: cutMarker}, nil
 		}
 		allowance -= excess
 	}
-	return marker, nil
+	return Preview{Text: marker, Marker: marker}, nil
 }
 
 func (p previewLayout) cut(allowance int) previewCut {
