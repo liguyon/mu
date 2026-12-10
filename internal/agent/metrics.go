@@ -76,11 +76,16 @@ func (r *requestMetrics) useGenerated() {
 func (r *requestMetrics) finish(completion core.Completion) {
 	if !completion.TimingsProvisional && completion.Timings != (core.Timings{}) {
 		r.timings = completion.Timings
-		r.useGenerated()
 	}
 	if completion.Usage != (core.Usage{}) {
 		r.usage = completion.Usage
-		r.useGenerated()
+	}
+	r.useGenerated()
+}
+
+func (r *requestMetrics) record() core.RequestMetrics {
+	return core.RequestMetrics{
+		Usage: r.usage, Timings: r.timings, PreflightTokens: r.rendered, UsedContext: r.used,
 	}
 }
 

@@ -124,3 +124,14 @@ func (s *Session) Append(event core.Event) error {
 func (s *Session) Events() []core.Event {
 	return slices.Clone(s.events)
 }
+
+// PeakTokens returns the highest recorded context usage for a completed request.
+func (s *Session) PeakTokens() int {
+	peak := 0
+	for _, event := range s.events {
+		if metrics, ok := event.(*core.RequestMetrics); ok {
+			peak = max(peak, metrics.UsedContext)
+		}
+	}
+	return peak
+}

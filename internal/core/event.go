@@ -45,6 +45,14 @@ type Assistant struct {
 	ToolCalls    []ToolCall `json:"tool_calls"`
 }
 
+// RequestMetrics records accounting for one completed model request.
+type RequestMetrics struct {
+	Usage           Usage   `json:"usage"`
+	Timings         Timings `json:"timings"`
+	PreflightTokens int     `json:"preflight_tokens"`
+	UsedContext     int     `json:"used_context"`
+}
+
 // ToolResult records the exact model-visible result of a tool call.
 type ToolResult struct {
 	CallID     string `json:"call_id"`
@@ -76,20 +84,22 @@ type Trace struct {
 }
 
 const (
-	sessionStartType = "session_start"
-	userType         = "user"
-	assistantType    = "assistant"
-	toolResultType   = "tool_result"
-	foldType         = "fold"
-	traceType        = "trace"
+	sessionStartType   = "session_start"
+	userType           = "user"
+	assistantType      = "assistant"
+	requestMetricsType = "request_metrics"
+	toolResultType     = "tool_result"
+	foldType           = "fold"
+	traceType          = "trace"
 )
 
-func (*SessionStart) isEvent() {}
-func (*User) isEvent()         {}
-func (*Assistant) isEvent()    {}
-func (*ToolResult) isEvent()   {}
-func (*Fold) isEvent()         {}
-func (*Trace) isEvent()        {}
+func (*SessionStart) isEvent()   {}
+func (*User) isEvent()           {}
+func (*Assistant) isEvent()      {}
+func (*RequestMetrics) isEvent() {}
+func (*ToolResult) isEvent()     {}
+func (*Fold) isEvent()           {}
+func (*Trace) isEvent()          {}
 
 // MarshalJSON includes the event type on the same JSON object as the fields.
 func (event *SessionStart) MarshalJSON() ([]byte, error) {
@@ -107,6 +117,12 @@ func (event *User) MarshalJSON() ([]byte, error) {
 func (event *Assistant) MarshalJSON() ([]byte, error) {
 	type payload Assistant
 	return marshalEvent(assistantType, (*payload)(event))
+}
+
+// MarshalJSON encodes this record with its event type.
+func (event *RequestMetrics) MarshalJSON() ([]byte, error) {
+	type payload RequestMetrics
+	return marshalEvent(requestMetricsType, (*payload)(event))
 }
 
 // MarshalJSON encodes this record with its event type.
@@ -151,6 +167,8 @@ func UnmarshalEvent(data []byte) (Event, error) {
 		event = &User{}
 	case assistantType:
 		event = &Assistant{}
+	case requestMetricsType:
+		event = &RequestMetrics{}
 	case toolResultType:
 		event = &ToolResult{}
 	case foldType:

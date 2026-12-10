@@ -22,11 +22,9 @@ func (a *Agent) recordInput(ctx context.Context, input Input) turnStop {
 		return failed(PersistenceError, fmt.Errorf("append user input: %w", err))
 	}
 	if preview.Marker != "" {
-		trace := Trace{Kind: "cut", Text: strings.TrimSpace(preview.Marker)}
-		if err := a.log.Append(&core.Trace{Kind: trace.Kind, Text: trace.Text}); err != nil {
+		if err := a.recordTrace("cut", strings.TrimSpace(preview.Marker)); err != nil {
 			return failed(PersistenceError, fmt.Errorf("append input cut trace: %w", err))
 		}
-		a.events <- trace
 	}
 	return turnStop{}
 }

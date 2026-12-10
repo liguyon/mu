@@ -296,7 +296,17 @@ func editFile(root *os.Root, label, path string, mode os.FileMode, args argument
 	default:
 		return failure(fmt.Sprintf("%s failed because old_string matches %d places (lines %s). Add surrounding lines to make it unique.", label, len(lines), strings.Join(lines, ", ")))
 	}
-	return core.ToolOutput{Kind: core.ToolOutputOther, Raw: "1 replacement", Summary: "1 replacement"}
+	added, removed := 0, 0
+	for range strings.Lines(replacement) {
+		added++
+	}
+	for range strings.Lines(content[first:end]) {
+		removed++
+	}
+	const outcome = "1 replacement"
+	return core.ToolOutput{
+		Kind: core.ToolOutputOther, Raw: outcome, Summary: fmt.Sprintf("%s · +%d −%d", outcome, added, removed),
+	}
 }
 
 // matchLines includes overlapping occurrences and reports their starting lines.
@@ -337,7 +347,11 @@ func writeFile(root *os.Root, label, path string, info os.FileInfo, args argumen
 		return fileFailure(label, err)
 	}
 	summary := fmt.Sprintf("%s file (%d bytes)", action, len(content))
-	return core.ToolOutput{Kind: core.ToolOutputOther, Raw: summary, Summary: summary}
+	output := core.ToolOutput{Kind: core.ToolOutputOther, Raw: summary, Summary: summary}
+	if info != nil {
+		output.OverwritePath = path
+	}
+	return output
 }
 
 func replaceFile(root *os.Root, path, content string, mode os.FileMode) error {

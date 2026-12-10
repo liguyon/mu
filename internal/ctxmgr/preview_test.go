@@ -60,3 +60,21 @@ func TestIngestKeepsUTF8AtTokenCuts(t *testing.T) {
 	checkMarker(t, marker, "lines 1-1 of 1", "tokens elided", source.FilePath, "40-40")
 	checkPreviewCap(t, preview, budget.PerResultCap)
 }
+
+func TestArtifactPreviewIdentifiesPartiallyOmittedLine(t *testing.T) {
+	t.Parallel()
+	budget := ctxmgr.NewBudget(config.MinimumWindow)
+	raw := strings.Repeat("plain output ", 1000)
+	source := ctxmgr.ResultSource{Kind: ctxmgr.Other, Artifact: testArtifact()}
+	counter := fourByteCounter{}
+	pieces, err := counter.Pieces(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview, err := ctxmgr.PreviewFragment(raw, pieces, source, budget.PerResultCap, counter.Pieces)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkMarker(t, preview.Marker, "tokens elided", "@"+source.Artifact.ID, "lines 1-1", source.Artifact.Path)
+	checkPreviewCap(t, preview.Text, budget.PerResultCap)
+}

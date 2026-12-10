@@ -12,11 +12,12 @@ const (
 
 // ToolOutput contains the raw result and metadata for ingestion and display.
 type ToolOutput struct {
-	Raw       string
-	Kind      ToolOutputKind
-	Summary   string
-	FilePath  string // Workspace-relative retrieval path for a file read.
-	FirstLine int    // One-based source line for a file read.
-	ExitCode  int    // Command exit status, or -1 if unavailable.
-	IsError   bool
+	Raw           string
+	Kind          ToolOutputKind
+	Summary       string
+	FilePath      string // Workspace-relative retrieval path for a file read.
+	OverwritePath string // Destination of a successful write that replaced a file.
+	FirstLine     int    // One-based source line for a file read.
+	ExitCode      int    // Command exit status, or -1 if unavailable.
+	IsError       bool
 }

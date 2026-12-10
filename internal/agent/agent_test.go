@@ -217,17 +217,18 @@ func TestMultiCallTurn(t *testing.T) {
 }
 
 type turnTranscript struct {
-	prose   string
-	done    agent.Done
-	tools   []agent.Event
-	repairs []agent.Trace
-	cuts    []agent.Trace
-	asks    int
-	idle    bool
-	stopped bool
+	prose    string
+	done     agent.Done
+	tools    []agent.Event
+	repairs  []agent.Trace
+	cuts     []agent.Trace
+	warnings []agent.Trace
+	asks     int
+	idle     bool
+	stopped  bool
 }
 
-func collectTurn(t *testing.T, f fixture, approved core.ToolCall) turnTranscript {
+func collectTurn(t *testing.T, f fixture, approved ...core.ToolCall) turnTranscript {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
@@ -240,12 +241,12 @@ func collectTurn(t *testing.T, f fixture, approved core.ToolCall) turnTranscript
 			transcript.tools = append(transcript.tools, event)
 		case agent.Ask:
 			transcript.asks++
-			if event.Kind != agent.Approval || event.Call != approved {
+			if event.Kind != agent.Approval || !slices.Contains(approved, event.Call) {
 				t.Errorf("unexpected approval request: %#v", event.Call)
 				event.Reply <- agent.Answer{}
 				continue
 			}
-			answer(t, event, approved, agent.Answer{Allow: true})
+			answer(t, event, event.Call, agent.Answer{Allow: true})
 		case agent.State:
 			transcript.idle = event.Activity == "idle"
 		case agent.Trace:
@@ -254,6 +255,9 @@ func collectTurn(t *testing.T, f fixture, approved core.ToolCall) turnTranscript
 			}
 			if event.Kind == "cut" {
 				transcript.cuts = append(transcript.cuts, event)
+			}
+			if event.Kind == "warn" {
+				transcript.warnings = append(transcript.warnings, event)
 			}
 			transcript.stopped = transcript.stopped || event.Kind == "stop" && strings.Contains(event.Text, "model finished")
 		case agent.Done:

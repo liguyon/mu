@@ -64,15 +64,18 @@ func ingest(raw string, source ResultSource, capTokens int, counter Counter) (Pr
 // Preview contains the model-visible fragment and its exact elision marker.
 // Marker is empty when the fragment fits without clipping.
 type Preview struct {
-	Text   string
-	Marker string
+	Text           string
+	Marker         string
+	Retrieval      string // Path and omitted line range included in Marker.
+	OriginalTokens int
+	RetainedTokens int // Token count of Text, including the marker if present.
 }
 
 // PreviewFragment caps previously tokenized text, using tokenize to check the
 // size of candidate previews that include a retrieval marker.
 func PreviewFragment(raw string, pieces []core.Piece, source ResultSource, capTokens int, tokenize func(string) ([]core.Piece, error)) (Preview, error) {
 	if len(pieces) <= capTokens {
-		return Preview{Text: raw}, nil
+		return Preview{Text: raw, OriginalTokens: len(pieces), RetainedTokens: len(pieces)}, nil
 	}
 	if source.Kind == FileRead && source.FilePath == "" {
 		return Preview{}, errors.New("oversized file read requires a source path")
@@ -90,7 +93,12 @@ func PreviewFragment(raw string, pieces []core.Piece, source ResultSource, capTo
 		end += len(line)
 		layout.lineEnds = append(layout.lineEnds, end)
 	}
-	return layout.fit(capTokens, tokenize)
+	preview, err := layout.fit(capTokens, tokenize)
+	if err != nil {
+		return Preview{}, err
+	}
+	preview.OriginalTokens = len(pieces)
+	return preview, nil
 }
 
 // pieceOffsets maps token boundaries back into the original bytes. Tokenizers
@@ -126,38 +134,39 @@ type previewCut struct {
 
 func (p previewLayout) fit(capTokens int, tokenize func(string) ([]core.Piece, error)) (Preview, error) {
 	empty := previewCut{tailStart: len(p.raw)}
-	marker := p.marker(empty)
-	pieces, err := tokenize(marker)
+	fallback := p.preview(empty)
+	pieces, err := tokenize(fallback.Text)
 	if err != nil {
 		return Preview{}, err
 	}
-	if len(pieces) > capTokens {
+	fallback.RetainedTokens = len(pieces)
+	if fallback.RetainedTokens > capTokens {
 		return Preview{}, fmt.Errorf("elision marker exceeds the %d-token cap", capTokens)
 	}
 
 	// Combining the marker and retained text can change token boundaries.
 	// Recount the actual preview and reduce the content allowance if needed.
 	lastCut := empty
-	for allowance := capTokens - len(pieces); allowance > 0; {
+	for allowance := capTokens - fallback.RetainedTokens; allowance > 0; {
 		cut := p.cut(allowance)
 		if cut == lastCut {
 			allowance--
 			continue
 		}
 		lastCut = cut
-		cutMarker := p.marker(cut)
-		text := p.raw[:cut.headEnd] + cutMarker + p.raw[cut.tailStart:]
-		pieces, err := tokenize(text)
+		preview := p.preview(cut)
+		pieces, err := tokenize(preview.Text)
 		if err != nil {
 			return Preview{}, err
 		}
 		excess := len(pieces) - capTokens
 		if excess <= 0 {
-			return Preview{Text: text, Marker: cutMarker}, nil
+			preview.RetainedTokens = len(pieces)
+			return preview, nil
 		}
 		allowance -= excess
 	}
-	return Preview{Text: marker, Marker: marker}, nil
+	return fallback, nil
 }
 
 func (p previewLayout) cut(allowance int) previewCut {
@@ -207,7 +216,7 @@ func (p previewLayout) tailStart(tokens int) int {
 	return start
 }
 
-func (p previewLayout) marker(cut previewCut) string {
+func (p previewLayout) preview(cut previewCut) Preview {
 	headLine := sort.SearchInts(p.lineEnds, cut.headEnd)
 	tailLine := sort.SearchInts(p.lineEnds, cut.tailStart)
 	headOnLine := p.lineEnds[headLine] == cut.headEnd
@@ -225,20 +234,23 @@ func (p previewLayout) marker(cut previewCut) string {
 	if cut.headEnd > 0 && p.raw[cut.headEnd-1] != '\n' {
 		prefix = "\n"
 	}
+	firstOmitted := headLine
+	if headOnLine {
+		firstOmitted++
+	}
+	var marker, retrieval string
 	if p.source.Kind == FileRead {
 		firstLine := max(p.source.FirstLine, 1)
-		firstOmitted := firstLine + headLine
-		if !headOnLine {
-			firstOmitted--
-		}
 		firstShown := min(headLine, 1)
 		total := len(p.lineEnds) - 1
-		return fmt.Sprintf("%s[lines %d-%d of %d · %s · %s source lines %d-%d]\n",
-			prefix, firstShown, headLine, total, omitted, p.source.FilePath, firstOmitted, firstLine+total-1)
+		retrieval = fmt.Sprintf("%s source lines %d-%d", p.source.FilePath, firstLine+firstOmitted-1, firstLine+total-1)
+		marker = fmt.Sprintf("%s[lines %d-%d of %d · %s · %s]\n", prefix, firstShown, headLine, total, omitted, retrieval)
+	} else {
+		retrieval = fmt.Sprintf("@%s lines %d-%d · %s", p.source.Artifact.ID, firstOmitted, tailLine, p.source.Artifact.Path)
+		if p.source.Kind == Command {
+			omitted = fmt.Sprintf("exit code %d · %s", p.source.ExitCode, omitted)
+		}
+		marker = fmt.Sprintf("%s[%s · %s]\n", prefix, omitted, retrieval)
 	}
-	if p.source.Kind == Command {
-		return fmt.Sprintf("%s[exit code %d · %s · @%s · %s]\n",
-			prefix, p.source.ExitCode, omitted, p.source.Artifact.ID, p.source.Artifact.Path)
-	}
-	return fmt.Sprintf("%s[%s · @%s · %s]\n", prefix, omitted, p.source.Artifact.ID, p.source.Artifact.Path)
+	return Preview{Text: p.raw[:cut.headEnd] + marker + p.raw[cut.tailStart:], Marker: marker, Retrieval: retrieval}
 }

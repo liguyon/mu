@@ -2,7 +2,6 @@ package agent_test
 
 import (
 	"errors"
-	"strings"
 	"testing"
 
 	"github.com/liguyon/mu/internal/agent"
@@ -60,11 +59,8 @@ func TestArtifactWriteFailureStopsBeforeNextCall(t *testing.T) {
 
 	submit(t, f.agent, agent.Input{Text: "Update the note"})
 	answer(t, awaitEvent[agent.Ask](t, f.agent), write, agent.Answer{Allow: true})
-	trace := awaitEvent[agent.Trace](t, f.agent)
-	if trace.Kind != "stop" || !strings.Contains(trace.Text, "artifact storage unavailable") {
-		t.Errorf("stop trace did not surface the artifact error: %#v", trace)
-	}
-	checkStop(t, f, awaitEvent[agent.Done](t, f.agent), agent.PersistenceError, "artifact storage unavailable")
+	transcript := collectTurn(t, f)
+	checkStop(t, f, transcript.done, agent.PersistenceError, "artifact storage unavailable")
 	got := results(f.log)
 	if len(model.streamed) != 1 || len(got) != 2 {
 		t.Fatalf("got %d model requests and %d results, want one request and two results", len(model.streamed), len(got))

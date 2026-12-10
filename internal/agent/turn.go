@@ -99,9 +99,18 @@ func (a *Agent) iterate(ctx context.Context, state *turnState) turnStop {
 		return turnStop{reason: ContextFull, detail: fmt.Sprintf("%d/%d tokens · start a new session", len(pieces), budget.PromptCap)}
 	}
 
-	completion, err := a.stream(ctx, req, len(pieces), &state.timings)
+	completion, metrics, err := a.stream(ctx, req, len(pieces), &state.timings)
 	if err != nil {
 		return modelFailure(ctx, ServerError, err)
+	}
+	if err := a.log.Append(&metrics); err != nil {
+		return failed(PersistenceError, fmt.Errorf("append request metrics: %w", err))
+	}
+	if prompt := metrics.Usage.PromptTokens; prompt > metrics.PreflightTokens {
+		warning := fmt.Sprintf("server prompt usage %d tokens exceeds preflight count of %d tokens", prompt, metrics.PreflightTokens)
+		if err := a.recordTrace("warn", warning); err != nil {
+			return failed(PersistenceError, fmt.Errorf("append prompt usage warning: %w", err))
+		}
 	}
 	return a.handleCompletion(ctx, completion, state, req.MaxTokens)
 }
@@ -213,15 +222,22 @@ func (a *Agent) recordTruncatedCalls(completion core.Completion, cut string) tur
 }
 
 func (a *Agent) recordOutputCut(text string) turnStop {
-	trace := Trace{Kind: "cut", Text: text}
-	if err := a.log.Append(&core.Trace{Kind: trace.Kind, Text: trace.Text}); err != nil {
+	if err := a.recordTrace("cut", text); err != nil {
 		return failed(PersistenceError, fmt.Errorf("append output cut trace: %w", err))
 	}
-	a.events <- trace
 	return turnStop{}
 }
 
-func (a *Agent) stream(ctx context.Context, req core.Request, renderedTokens int, totals *turnTimings) (core.Completion, error) {
+func (a *Agent) recordTrace(kind, text string) error {
+	trace := Trace{Kind: kind, Text: text}
+	if err := a.log.Append(&core.Trace{Kind: trace.Kind, Text: trace.Text}); err != nil {
+		return err
+	}
+	a.events <- trace
+	return nil
+}
+
+func (a *Agent) stream(ctx context.Context, req core.Request, renderedTokens int, totals *turnTimings) (core.Completion, core.RequestMetrics, error) {
 	budget := a.options.Budget
 	metrics := Metrics{
 		PromptTokens: renderedTokens, PromptCap: budget.PromptCap,
@@ -244,7 +260,7 @@ func (a *Agent) stream(ctx context.Context, req core.Request, renderedTokens int
 		}
 	})
 	if err != nil {
-		return completion, err
+		return completion, core.RequestMetrics{}, err
 	}
 	request.finish(completion)
 	if !completion.TimingsProvisional && completion.Timings.CachedTokens+completion.Timings.PrefillTokens > 0 {
@@ -252,5 +268,5 @@ func (a *Agent) stream(ctx context.Context, req core.Request, renderedTokens int
 	}
 	emit(request.event(metrics, *totals, a.lastCache))
 	totals.add(request.timings)
-	return completion, nil
+	return completion, request.record(), nil
 }
