@@ -106,6 +106,49 @@ func (t *transcript) add(event agent.Event) bool {
 	return true
 }
 
+func (t *transcript) replay(events []core.Event) {
+	for _, event := range events {
+		t.replayEvent(event)
+	}
+}
+
+func (t *transcript) replayEvent(event core.Event) {
+	switch event := event.(type) {
+	case *core.User:
+		if event == nil {
+			return
+		}
+		text := event.Display
+		if text == "" {
+			text = event.Text
+		}
+		t.addUser(text)
+	case *core.Assistant:
+		if event == nil {
+			return
+		}
+		if event.Content != "" {
+			t.add(agent.TextDelta{Text: event.Content})
+		}
+		for _, call := range event.ToolCalls {
+			t.add(agent.ToolCall{CallID: call.ID, Description: replayCallDescription(call)})
+		}
+	case *core.ToolResult:
+		if event == nil {
+			return
+		}
+		result := agent.ToolDone{CallID: event.CallID, Summary: event.Summary, ArtifactID: event.ArtifactID, IsError: event.IsError}
+		if result.Summary == "" {
+			result.Summary = "tool result"
+		}
+		t.add(result)
+	case *core.Trace:
+		if event != nil {
+			t.add(agent.Trace{Kind: event.Kind, Text: event.Text})
+		}
+	}
+}
+
 func (t *transcript) addLifecycle(event agent.Event) bool {
 	switch event := event.(type) {
 	case agent.State:

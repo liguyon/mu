@@ -69,6 +69,21 @@ func promptBackground(lightBackground bool) color.Color {
 func (m *model) prompt() ([]string, *tea.Cursor) {
 	editorRows := max(1, m.height/3)
 	switch {
+	case m.confirmation != nil:
+		message := ansi.Hardwrap(terminalText(m.confirmation.message), m.width, true)
+		return append(strings.Split(message, "\n"), "y yes · n no"), nil
+	case m.picker:
+		rows := make([]string, 0, len(m.sessions)*2)
+		for i, session := range m.sessions {
+			marker := "  "
+			if i == m.sessionIndex {
+				marker = "› "
+			}
+			label := session.StartedAt.Format("2006-01-02 15:04") + " · " + session.Model + " · " + tokenCount(session.PeakTokens) + " tok"
+			rows = append(rows, fitLine(marker+label, m.width))
+			rows = append(rows, fitLine("  "+session.FirstUserLine, m.width))
+		}
+		return rows, nil
 	case m.approval != nil && m.approval.denying:
 		return m.approval.reason.view("reason › ", m.width, editorRows)
 	case m.approval != nil:

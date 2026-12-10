@@ -22,11 +22,13 @@ type SessionInfo struct {
 
 // SessionView contains the active session metadata and replayable events.
 type SessionView struct {
-	ID     string
-	Model  string
-	Quant  string
-	Events []core.Event
-	Wq     int
+	ID          string
+	Model       string
+	Quant       string
+	Events      []core.Event
+	Wq          int
+	PromptCap   int
+	FoldTrigger int
 }
 
 // SessionHandle combines the event log with writer ownership and its public ID.
@@ -80,17 +82,21 @@ func (a *Agent) ConfigureLifecycle(l Lifecycle, current SessionHandle, modelName
 func (a *Agent) beginLifecycle() (context.Context, func(), error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.cancel != nil || a.lifecycleBusy {
+	if a.closed || a.cancel != nil || a.lifecycleBusy {
 		return nil, nil, errors.New("agent is busy")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	a.lifecycleBusy = true
 	a.lifecycleCancel = cancel
+	done := make(chan struct{})
+	a.lifecycleDone = done
 	return ctx, func() {
 		cancel()
 		a.mu.Lock()
 		a.lifecycleBusy = false
 		a.lifecycleCancel = nil
+		a.lifecycleDone = nil
+		close(done)
 		a.mu.Unlock()
 	}, nil
 }
@@ -289,12 +295,44 @@ func (a *Agent) Sessions() ([]SessionInfo, error) {
 func (a *Agent) CurrentSession() SessionView {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return SessionView{ID: a.activeID, Model: a.activeModel, Quant: a.activeQuant, Wq: a.activeWq, Events: a.log.Events()}
+	return SessionView{
+		ID: a.activeID, Model: a.activeModel, Quant: a.activeQuant, Wq: a.activeWq,
+		PromptCap: a.options.Budget.PromptCap, FoldTrigger: config.FoldTrigger(a.activeWq), Events: a.log.Events(),
+	}
 }
 
 // Close finishes pending work and releases the active session.
 func (a *Agent) Close() error {
-	return errors.New("agent shutdown is unavailable")
+	a.closeOnce.Do(func() {
+		a.mu.Lock()
+		a.closed = true
+		if a.cancel != nil {
+			a.cancel()
+		}
+		if a.lifecycleCancel != nil {
+			a.lifecycleCancel()
+		}
+		turnDone, lifecycleDone := a.notified, a.lifecycleDone
+		a.mu.Unlock()
+
+		for turnDone != nil || lifecycleDone != nil {
+			select {
+			case <-a.events:
+			case <-turnDone:
+				turnDone = nil
+			case <-lifecycleDone:
+				lifecycleDone = nil
+			}
+		}
+
+		a.mu.Lock()
+		active, ok := a.log.(interface{ Close() error })
+		a.mu.Unlock()
+		if ok && active != nil {
+			a.closeErr = active.Close()
+		}
+	})
+	return a.closeErr
 }
 
 func (a *Agent) activate(log SessionHandle, candidate LifecycleBuild, wq int) {

@@ -92,6 +92,9 @@ type Input struct {
 //
 //nolint:govet // Request and lifecycle state are kept grouped for safe handoffs.
 type Agent struct {
+	closeOnce       sync.Once
+	closeErr        error
+	closed          bool
 	foldWarned      bool
 	lifecycleBusy   bool
 	activeWq        int
@@ -109,6 +112,7 @@ type Agent struct {
 	foldCounts      map[string]int
 	schemas         []core.ToolSchema
 	lifecycleCancel context.CancelFunc
+	lifecycleDone   chan struct{}
 	lifecycle       Lifecycle
 	activeID        string
 	activeModel     string
@@ -144,7 +148,7 @@ func (a *Agent) Events() <-chan Event {
 func (a *Agent) Submit(input Input) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.cancel != nil || a.lifecycleBusy {
+	if a.closed || a.cancel != nil || a.lifecycleBusy {
 		return errors.New("agent is busy")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
