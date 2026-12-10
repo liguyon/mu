@@ -29,6 +29,14 @@ func TestSkillDiscovery(t *testing.T) {
 	if !slices.Equal(entries, want) {
 		t.Errorf("index = %+v, want %+v", entries, want)
 	}
+	completions, err := registry.Entries()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = append(want, skill.Entry{Name: "hidden", Description: "Private guide"})
+	if !slices.Equal(completions, want) {
+		t.Errorf("completion entries = %+v, want %+v", completions, want)
+	}
 	if len(warnings) != 2 {
 		t.Errorf("warnings = %q, want two collisions", warnings)
 	}

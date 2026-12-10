@@ -16,7 +16,7 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// Entry is the description of a skill included in the model index.
+// Entry is the name and description of a skill or built-in command.
 type Entry struct {
 	Name        string
 	Description string
@@ -58,6 +58,48 @@ type discovered struct {
 
 // Scan returns the current index entries and nonfatal collision diagnostics.
 func (r *Registry) Scan() ([]Entry, []string, error) {
+	winners, diagnostics, err := r.winners()
+	if err != nil {
+		return nil, diagnostics, err
+	}
+
+	var entries []Entry
+	for _, name := range slices.Sorted(maps.Keys(winners)) {
+		if winner := winners[name]; winner.index {
+			entries = append(entries, Entry{Name: name, Description: winner.description})
+		}
+	}
+	return entries, diagnostics, nil
+}
+
+// Bodies returns current winning skill bodies in name order, including
+// definitions excluded from the model index.
+func (r *Registry) Bodies() ([]Body, error) {
+	winners, _, err := r.winners()
+	if err != nil {
+		return nil, err
+	}
+	bodies := make([]Body, 0, len(winners))
+	for _, name := range slices.Sorted(maps.Keys(winners)) {
+		bodies = append(bodies, Body{Name: name, Text: winners[name].body})
+	}
+	return bodies, nil
+}
+
+// Entries returns current winning skill metadata in name order, including unindexed skills.
+func (r *Registry) Entries() ([]Entry, error) {
+	winners, _, err := r.winners()
+	if err != nil {
+		return nil, err
+	}
+	entries := make([]Entry, 0, len(winners))
+	for _, name := range slices.Sorted(maps.Keys(winners)) {
+		entries = append(entries, Entry{Name: name, Description: winners[name].description})
+	}
+	return entries, nil
+}
+
+func (r *Registry) winners() (map[string]discovered, []string, error) {
 	winners := make(map[string]discovered)
 	var diagnostics []string
 	for _, directory := range r.roots {
@@ -77,51 +119,7 @@ func (r *Registry) Scan() ([]Entry, []string, error) {
 			}
 		}
 	}
-
-	var entries []Entry
-	for _, name := range slices.Sorted(maps.Keys(winners)) {
-		if winner := winners[name]; winner.index {
-			entries = append(entries, Entry{Name: name, Description: winner.description})
-		}
-	}
-	return entries, diagnostics, nil
-}
-
-// Bodies returns current winning skill bodies in name order, including
-// definitions excluded from the model index.
-func (r *Registry) Bodies() ([]Body, error) {
-	winners := make(map[string]discovered)
-	for _, directory := range r.roots {
-		foundSkills, err := scanRoot(directory)
-		if err != nil {
-			return nil, err
-		}
-		for _, found := range foundSkills {
-			if !reserved(found.name) {
-				if _, exists := winners[found.name]; !exists {
-					winners[found.name] = found
-				}
-			}
-		}
-	}
-	bodies := make([]Body, 0, len(winners))
-	for _, name := range slices.Sorted(maps.Keys(winners)) {
-		bodies = append(bodies, Body{Name: name, Text: winners[name].body})
-	}
-	return bodies, nil
-}
-
-// Names returns the names of current winning skills, including unindexed skills.
-func (r *Registry) Names() ([]string, error) {
-	bodies, err := r.Bodies()
-	if err != nil {
-		return nil, err
-	}
-	names := make([]string, 0, len(bodies))
-	for _, body := range bodies {
-		names = append(names, body.Name)
-	}
-	return names, nil
+	return winners, diagnostics, nil
 }
 
 func scanRoot(directory string) ([]discovered, error) {
@@ -190,13 +188,24 @@ func validName(name string) bool {
 	return name != "." && filepath.IsLocal(name) && !strings.ContainsAny(name, "/\\\x00")
 }
 
-// BuiltinNames returns the slash command names reserved by the terminal UI.
-func BuiltinNames() []string {
-	return []string{"new", "quit", "reload", "resume", "stats"}
+// BuiltinEntries returns the names and descriptions of reserved slash commands.
+func BuiltinEntries() []Entry {
+	return []Entry{
+		{Name: "new", Description: "Start a new session"},
+		{Name: "quit", Description: "Quit mu"},
+		{Name: "reload", Description: "Reload the session head"},
+		{Name: "resume", Description: "Resume a session"},
+		{Name: "stats", Description: "Show token usage and session statistics"},
+	}
 }
 
 func reserved(name string) bool {
-	return slices.Contains(BuiltinNames(), name)
+	for _, entry := range BuiltinEntries() {
+		if entry.Name == name {
+			return true
+		}
+	}
+	return false
 }
 
 func load(root *os.Root, name string) (discovered, error) {

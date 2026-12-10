@@ -60,14 +60,14 @@ func (r *startupResolver) SkillBody(name string) (string, string, error) {
 	return registry.SkillBody(name)
 }
 
-func (r *startupResolver) SkillNames() ([]string, error) {
+func (r *startupResolver) SkillEntries() ([]skill.Entry, error) {
 	r.mu.RLock()
 	registry := r.registry
 	r.mu.RUnlock()
 	if registry == nil {
 		return nil, errors.New("skill registry is unavailable")
 	}
-	return registry.Names()
+	return registry.Entries()
 }
 
 type workspaceLog struct {
@@ -246,7 +246,7 @@ func startWithDiagnostics(ctx context.Context, workspace string, diagnostics io.
 	return a, ui.FooterInfo{
 		Workspace: workspace, Model: props.Model, Quant: props.Quant, Wq: window,
 		PromptCap: budget.PromptCap, FoldTrigger: config.FoldTrigger(window),
-		SkillBody: resolver.SkillBody, SkillNames: resolver.SkillNames,
+		SkillBody: resolver.SkillBody, SkillEntries: resolver.SkillEntries,
 	}, nil
 }
 

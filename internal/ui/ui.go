@@ -14,6 +14,7 @@ import (
 
 	"github.com/liguyon/mu/internal/agent"
 	"github.com/liguyon/mu/internal/core"
+	"github.com/liguyon/mu/internal/skill"
 )
 
 // Agent is the turn facade used by the terminal interface.
@@ -84,14 +85,17 @@ type model struct {
 
 // FooterInfo holds workspace, model and budget metadata supplied at startup.
 type FooterInfo struct {
-	SkillBody   func(string) (string, string, error)
-	SkillNames  func() ([]string, error)
-	Workspace   string
-	Model       string
-	Quant       string
-	Wq          int
-	PromptCap   int
-	FoldTrigger int
+	SkillBody func(string) (string, string, error)
+	// SkillNames provides names when SkillEntries is unset.
+	SkillNames func() ([]string, error)
+	// SkillEntries provides completion metadata for the slash menu.
+	SkillEntries func() ([]skill.Entry, error)
+	Workspace    string
+	Model        string
+	Quant        string
+	Wq           int
+	PromptCap    int
+	FoldTrigger  int
 }
 
 // New constructs the terminal model for one agent.

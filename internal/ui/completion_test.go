@@ -1,12 +1,67 @@
 package ui_test
 
 import (
+	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
+	"github.com/liguyon/mu/internal/skill"
 	"github.com/liguyon/mu/internal/ui"
 )
+
+func TestCompletionDescriptionsAlign(t *testing.T) {
+	t.Parallel()
+	const widest = "/z漢漢漢"
+	d := openUIWithFooter(t, ui.FooterInfo{
+		SkillEntries: func() ([]skill.Entry, error) {
+			return []skill.Entry{
+				{Name: "alpha", Description: "Project guide"},
+				{Name: "beta"},
+				{Name: "z漢漢漢", Description: "Wide name"},
+			}, nil
+		},
+	})
+	checkRow := func(label string, column int, wantDescription string) {
+		t.Helper()
+		view := ansi.Strip(d.model.View().Content)
+		for row := range strings.SplitSeq(view, "\n") {
+			name, description, _ := strings.Cut(strings.TrimSpace(row), " ")
+			if name != label {
+				continue
+			}
+			description = strings.TrimSpace(description)
+			if wantDescription == "" {
+				if description != "" {
+					t.Errorf("row %q has an unexpected description", row)
+				}
+				return
+			}
+			before, _, _ := strings.Cut(strings.TrimLeft(row, " "), description)
+			if description == "" || !strings.Contains(description, wantDescription) || ansi.StringWidth(before) != column {
+				t.Errorf("row %q should contain description %q at offset %d from the name column", row, wantDescription, column)
+			}
+			return
+		}
+		t.Errorf("missing completion row %q", label)
+	}
+
+	d.typeText("/")
+	d.hides(widest)
+	column := ansi.StringWidth(widest) + 3
+	checkRow("/alpha", column, "Project guide")
+	checkRow("/beta", 0, "")
+	checkRow("/new", column, "Start a new session")
+	for range 7 {
+		d.key(tea.KeyDown, 0)
+	}
+	checkRow(widest, column, "Wide name")
+	d.typeText("a")
+	checkRow("/alpha", ansi.StringWidth("/alpha")+3, "Project guide")
+	d.model, _ = d.model.Update(tea.WindowSizeMsg{Width: 8, Height: 40})
+	checkRow("/alpha", 0, "")
+}
 
 func TestCompletionSelectionSurvivesResize(t *testing.T) {
 	t.Parallel()

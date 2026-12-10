@@ -72,9 +72,21 @@ func (m *model) completionRows(inset, available int) []string {
 	start := max(0, menu.selected-count+1)
 	rows := make([]string, count)
 	style := inputStyle(m.width, m.lightBackground)
-	for i, name := range menu.matches[start : start+count] {
-		row := strings.Repeat(" ", inset) + "/" + terminalText(name)
-		rows[i] = style.Reverse(start+i == menu.selected).Render(ansi.Truncate(row, m.width-inset, ""))
+	column := 0
+	for _, entry := range menu.matches {
+		column = max(column, ansi.StringWidth("/"+terminalText(entry.Name))+3)
+	}
+	width := m.width - 2*inset
+	prefix := strings.Repeat(" ", inset)
+	for i, entry := range menu.matches[start : start+count] {
+		label := "/" + terminalText(entry.Name)
+		row := ansi.Truncate(label, width, "")
+		description, _, _ := strings.Cut(terminalText(entry.Description), "\n")
+		if description != "" && column < width {
+			row += strings.Repeat(" ", column-ansi.StringWidth(label))
+			row += ansi.Truncate(description, width-column, "")
+		}
+		rows[i] = style.Reverse(start+i == menu.selected).Render(prefix + row)
 	}
 	return rows
 }

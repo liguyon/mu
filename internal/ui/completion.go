@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 	"unicode"
@@ -9,10 +10,10 @@ import (
 )
 
 type completion struct {
-	prefix         string
-	names, matches []string
-	selected       int
-	dismissed      bool
+	prefix           string
+	entries, matches []skill.Entry
+	selected         int
+	dismissed        bool
 }
 
 func (m *model) refreshCompletion() {
@@ -25,34 +26,49 @@ func (m *model) refreshCompletion() {
 	if draft == menu.prefix {
 		return
 	}
-	if menu.names == nil {
-		menu.names = skill.BuiltinNames()
-		for _, name := range m.completableSkills() {
-			if name != "" && !strings.ContainsFunc(name, unicode.IsSpace) {
-				menu.names = append(menu.names, name)
+	if menu.entries == nil {
+		menu.entries = skill.BuiltinEntries()
+		for _, entry := range m.completableSkills() {
+			if entry.Name != "" && !strings.ContainsFunc(entry.Name, unicode.IsSpace) {
+				menu.entries = append(menu.entries, entry)
 			}
 		}
-		slices.Sort(menu.names)
-		menu.names = slices.Compact(menu.names)
+		slices.SortStableFunc(menu.entries, func(a, b skill.Entry) int {
+			return cmp.Compare(a.Name, b.Name)
+		})
+		menu.entries = slices.CompactFunc(menu.entries, func(a, b skill.Entry) bool {
+			return a.Name == b.Name
+		})
 	}
 	menu.prefix, menu.selected, menu.dismissed = draft, 0, false
 	menu.matches = menu.matches[:0]
-	for _, name := range menu.names {
-		if strings.HasPrefix(name, draft[1:]) {
-			menu.matches = append(menu.matches, name)
+	for _, entry := range menu.entries {
+		if strings.HasPrefix(entry.Name, draft[1:]) {
+			menu.matches = append(menu.matches, entry)
 		}
 	}
 }
 
-func (m *model) completableSkills() []string {
-	if m.footer.info.SkillNames == nil {
-		return nil
+func (m *model) completableSkills() []skill.Entry {
+	if load := m.footer.info.SkillEntries; load != nil {
+		entries, err := load()
+		if err != nil {
+			return nil
+		}
+		return entries
 	}
-	names, err := m.footer.info.SkillNames()
-	if err != nil {
-		return nil
+	if load := m.footer.info.SkillNames; load != nil {
+		names, err := load()
+		if err != nil {
+			return nil
+		}
+		entries := make([]skill.Entry, len(names))
+		for i, name := range names {
+			entries[i].Name = name
+		}
+		return entries
 	}
-	return names
+	return nil
 }
 
 func (m *model) onCompletionKey(key string) bool {
@@ -75,7 +91,7 @@ func (m *model) onCompletionKey(key string) bool {
 		menu.selected = min(len(menu.matches)-1, menu.selected+1)
 	case "tab", "enter":
 		m.input = editor{}
-		m.input.insert("/" + menu.matches[menu.selected] + " ")
+		m.input.insert("/" + menu.matches[menu.selected].Name + " ")
 	case "esc":
 		menu.dismissed = true
 	}
