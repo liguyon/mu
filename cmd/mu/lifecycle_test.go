@@ -52,18 +52,15 @@ func TestLifecycleResume(t *testing.T) {
 	f := startLifecycle(t)
 	initial := lifecycleSessions(t, f.workspace)[0]
 	target := createLifecycleHistory(t, f.workspace)
-	id := filepath.Base(target.Dir)
+	dir := target.Directory()
+	id := filepath.Base(dir)
 	checkLifecycleError(t, f.a.Resume(id), "held")
-	targetLog, err := session.Open(target.Dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := targetLog.Close(); err != nil {
+	if err := target.Close(); err != nil {
 		t.Fatal(err)
 	}
 	f.window.Store(16384)
 	checkLifecycleError(t, f.a.Resume(id), "24576")
-	checkLifecycleLock(t, target.Dir, false)
+	checkLifecycleLock(t, dir, false)
 	f.window.Store(32768)
 
 	ask, result := beginLifecycleConfirmation(t, f.a, func() error { return f.a.Resume(id) })
@@ -73,11 +70,11 @@ func TestLifecycleResume(t *testing.T) {
 	if current := f.a.CurrentSession(); current.ID != filepath.Base(initial.Dir) {
 		t.Errorf("switched before confirmation: %+v", current)
 	}
-	if got := strings.Count(lifecycleLog(t, target.Dir), "\n"); got != 4 {
+	if got := strings.Count(lifecycleLog(t, dir), "\n"); got != 4 {
 		t.Errorf("target changed before confirmation: %d records", got)
 	}
 	endLifecycleConfirmation(t, f.a, ask, result, false)
-	checkLifecycleLock(t, target.Dir, false)
+	checkLifecycleLock(t, dir, false)
 
 	ask, result = beginLifecycleConfirmation(t, f.a, func() error { return f.a.Resume(id) })
 	checkLifecycleCost(t, ask, 5)
@@ -88,7 +85,7 @@ func TestLifecycleResume(t *testing.T) {
 	}
 	checkLifecycleReplay(t, view.Events)
 	checkLifecycleLock(t, initial.Dir, false)
-	checkLifecycleLock(t, target.Dir, true)
+	checkLifecycleLock(t, dir, true)
 	if err := f.a.Submit(agent.Input{Text: "continue"}); err != nil {
 		t.Fatal(err)
 	}
@@ -99,12 +96,13 @@ func TestLifecycleResume(t *testing.T) {
 	}
 }
 
-func createLifecycleHistory(t *testing.T, workspace string) session.Info {
+func createLifecycleHistory(t *testing.T, workspace string) *session.Session {
 	t.Helper()
 	log, err := session.Create(workspace)
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { closeLifecycleLog(t, log) })
 	start := &core.SessionStart{Model: "old-model", W: 32768, Wq: 24576, Ceiling: 24576}
 	start.Head = "recorded head"
 	start.RequestSettings = &core.RequestSettings{MaxTokens: 3072}
@@ -120,16 +118,7 @@ func createLifecycleHistory(t *testing.T, workspace string) session.Info {
 			t.Fatal(err)
 		}
 	}
-	logs := lifecycleSessions(t, workspace)
-	for _, info := range logs {
-		if info.Model == "old-model" {
-			t.Cleanup(func() { closeLifecycleLog(t, log) })
-			return info
-		}
-	}
-	closeLifecycleLog(t, log)
-	t.Fatal("target session missing")
-	return session.Info{}
+	return log
 }
 
 func checkLifecycleReplay(t *testing.T, events []core.Event) {

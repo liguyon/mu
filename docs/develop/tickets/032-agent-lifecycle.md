@@ -35,3 +35,4 @@
 
 - Reload is the explicit point to apply edited ceiling and reasoning settings. Resume uses the latest accepted snapshot and context settings, falling back to the original session start for logs without reload settings.
 - Expose the session ID as the session directory basename and include the actual current server model and quant in the active session view. Retain the original model and start time as listing metadata.
+- The resume fixture keeps the original writer open for the held-session check, then closes that same writer before testing resume on an unlocked session.
