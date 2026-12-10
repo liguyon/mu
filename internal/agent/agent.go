@@ -73,11 +73,12 @@ func (PromptPolicy) Check(call core.ToolCall) Verdict {
 
 // Options contains the fixed settings used to build requests and bound turns.
 type Options struct {
-	Params       core.Params
-	Budget       ctxmgr.Budget
-	MaxTokens    int
-	IterationCap int
-	ToolCallCap  int
+	Params             core.Params
+	Budget             ctxmgr.Budget
+	MaxTokens          int
+	IterationCap       int
+	ToolCallCap        int
+	InitialPrefillRate float64
 }
 
 // Input contains the model text and optional distinct transcript text.
@@ -88,17 +89,18 @@ type Input struct {
 
 // Agent is the UI-facing turn facade.
 type Agent struct {
-	model     Model
-	log       Log
-	tools     Tools
-	policy    Policy
-	events    chan Event
-	schemas   []core.ToolSchema
-	cancel    context.CancelFunc
-	notified  <-chan struct{}
-	options   Options
-	mu        sync.Mutex
-	lastCache core.Timings
+	model           Model
+	log             Log
+	tools           Tools
+	policy          Policy
+	events          chan Event
+	schemas         []core.ToolSchema
+	cancel          context.CancelFunc
+	notified        <-chan struct{}
+	options         Options
+	mu              sync.Mutex
+	lastCache       core.Timings
+	lastPrefillRate float64
 }
 
 // New attaches the agent to an initialized session.
@@ -109,6 +111,7 @@ func New(model Model, log Log, tools Tools, policy Policy, options Options) *Age
 	return &Agent{
 		model: model, log: log, tools: tools, policy: policy, options: options,
 		events: make(chan Event, 1), schemas: tools.Schemas(),
+		lastPrefillRate: options.InitialPrefillRate,
 	}
 }
 

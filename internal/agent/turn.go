@@ -85,11 +85,7 @@ func (a *Agent) iterate(ctx context.Context, state *turnState) turnStop {
 	req := ctxmgr.Compile(events)
 	applyRequestDefaults(&req, events, a.options.Params, a.options.MaxTokens, budget.Reserve, a.schemas)
 	a.events <- State{Activity: "generating"}
-	prompt, err := a.model.Render(ctx, req)
-	if err != nil {
-		return modelFailure(ctx, TokenCountError, err)
-	}
-	pieces, err := a.model.Tokenize(ctx, prompt)
+	pieces, err := a.countRequest(ctx, req)
 	if err != nil {
 		return modelFailure(ctx, TokenCountError, err)
 	}
@@ -313,6 +309,11 @@ func (a *Agent) stream(ctx context.Context, req core.Request, renderedTokens int
 		return core.Completion{}, core.RequestMetrics{}, stop, streamErr
 	}
 	request.finish(completion)
+	if !completion.TimingsProvisional && validPrefillRate(completion.Timings.PrefillPerSec) {
+		a.mu.Lock()
+		a.lastPrefillRate = completion.Timings.PrefillPerSec
+		a.mu.Unlock()
+	}
 	if !completion.TimingsProvisional && completion.Timings.CachedTokens+completion.Timings.PrefillTokens > 0 {
 		a.lastCache = completion.Timings
 	}

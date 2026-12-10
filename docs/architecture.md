@@ -181,7 +181,7 @@ turn goroutine:
 
 ### Cache-cost estimates
 
-For `fold`, `/reload` and resume, the harness renders the old and new requests, finds the first differing byte, tokenizes the common prefix once, and reports `cost = newTokens - prefixTokens`, converted to seconds from the last measured prefill t/s. This needs only `Render` and `Tokenize`, with no extra server features.
+For `fold`, `/reload` and resume, the harness renders and tokenizes the complete old and new requests, then compares ordered token IDs through their shared prefix. The cost is the number of tokens in the new request after the first differing ID; a nil old request means full prefill and counts every new token. The estimate converts that cost to seconds using the latest valid final prefill t/s when available. This needs only `Render` and `Tokenize`, with no extra server features.
 
 ### Interrupt
 

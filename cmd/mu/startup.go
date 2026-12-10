@@ -94,7 +94,8 @@ func startWithDiagnostics(ctx context.Context, workspace string, diagnostics io.
 		probe.MaxTokens = 48
 	}
 	probeCtx, cancelProbe := context.WithTimeout(ctx, startupProbeTimeout)
-	if probeErr := startupProbe(probeCtx, client, probe, reasoningEnabled); probeErr != nil {
+	probeTimings, probeErr := startupProbe(probeCtx, client, probe, reasoningEnabled)
+	if probeErr != nil {
 		cancelProbe()
 		return nil, ui.FooterInfo{}, fmt.Errorf("startup probe: %w", probeErr)
 	}
@@ -121,12 +122,14 @@ func startWithDiagnostics(ctx context.Context, workspace string, diagnostics io.
 		return nil, ui.FooterInfo{}, fmt.Errorf("record session start: %w", err)
 	}
 	*resolver = startupResolver{Session: log, Registry: head.skills}
+	initialPrefillRate := probeTimings.PrefillPerSec
 	return agent.New(client, log, runner, policy.ForWorkspace(workspace), agent.Options{
-		Params:       params,
-		Budget:       budget,
-		MaxTokens:    completionLimit,
-		IterationCap: cfg.IterationCap,
-		ToolCallCap:  cfg.ToolCallCap,
+		Params:             params,
+		Budget:             budget,
+		MaxTokens:          completionLimit,
+		IterationCap:       cfg.IterationCap,
+		ToolCallCap:        cfg.ToolCallCap,
+		InitialPrefillRate: initialPrefillRate,
 	}), ui.FooterInfo{
 		Workspace: workspace, Model: props.Model, Quant: props.Quant, Wq: window,
 		PromptCap: budget.PromptCap, FoldTrigger: config.FoldTrigger(window),
@@ -150,20 +153,21 @@ func startupWindow(cfg config.Config, serverWindow int) (int, int, error) {
 	return 0, 0, fmt.Errorf("reported per-slot context window %d leaves working window %d after reserving reasoning budget %d; need at least %d raw tokens to leave the required %d-token working window (increase --ctx-size or use fewer slots)", serverWindow, window, reasoningBudget, neededWindow, config.MinimumWindow)
 }
 
-func startupProbe(ctx context.Context, client *server.Client, probe core.Request, requireReasoning bool) error {
+func startupProbe(ctx context.Context, client *server.Client, probe core.Request, requireReasoning bool) (core.Timings, error) {
 	prompt, err := client.Render(ctx, probe)
 	if err != nil {
-		return fmt.Errorf("render: %w", err)
+		return core.Timings{}, fmt.Errorf("render: %w", err)
 	}
-	if _, err := client.Tokenize(ctx, prompt); err != nil {
-		return fmt.Errorf("tokenize: %w", err)
+	if _, tokenErr := client.Tokenize(ctx, prompt); tokenErr != nil {
+		return core.Timings{}, fmt.Errorf("tokenize: %w", tokenErr)
 	}
 	marker := ""
 	if requireReasoning {
 		marker = answerNowMessage
 	}
-	if err := client.StartupProbe(ctx, probe, marker); err != nil {
-		return fmt.Errorf("completion: %w", err)
+	timings, err := client.StartupProbeTimings(ctx, probe, marker)
+	if err != nil {
+		return core.Timings{}, fmt.Errorf("completion: %w", err)
 	}
-	return nil
+	return timings, nil
 }

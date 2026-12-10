@@ -72,22 +72,32 @@ func (c *Client) Render(ctx context.Context, req core.Request) (string, error) {
 // StartupProbe sends a bounded completion probe and verifies an optional
 // marker in the concatenated reasoning deltas. Reasoning stays transient.
 func (c *Client) StartupProbe(ctx context.Context, req core.Request, marker string) error {
+	_, err := c.StartupProbeTimings(ctx, req, marker)
+	return err
+}
+
+// StartupProbeTimings validates the bounded completion probe and returns its
+// final timing sample when one was included in the stream.
+func (c *Client) StartupProbeTimings(ctx context.Context, req core.Request, marker string) (core.Timings, error) {
 	response, err := c.open(ctx, http.MethodPost, "/v1/chat/completions", requestBody(req, false))
 	if err != nil {
-		return err
+		return core.Timings{}, err
 	}
 	defer closeBody(response.Body)
 	completion, reasoning, err := readStreamWithReasoning(ctx, response.Body, nil, nil)
 	if err != nil {
-		return fmt.Errorf("chat stream failed with reasoning context %q: %w", reasoning, err)
+		return core.Timings{}, fmt.Errorf("chat stream failed with reasoning context %q: %w", reasoning, err)
 	}
 	if completion.FinishReason == "" {
-		return fmt.Errorf("probe stream completed without a finish reason (reasoning context %q)", reasoning)
+		return core.Timings{}, fmt.Errorf("probe stream completed without a finish reason (reasoning context %q)", reasoning)
 	}
 	if marker != "" && !strings.Contains(reasoning, marker) {
-		return fmt.Errorf("reasoning marker %q missing from probe reasoning %q", marker, reasoning)
+		return core.Timings{}, fmt.Errorf("reasoning marker %q missing from probe reasoning %q", marker, reasoning)
 	}
-	return nil
+	if completion.TimingsProvisional {
+		return core.Timings{}, nil
+	}
+	return completion.Timings, nil
 }
 
 // Tokenize returns the ordered token IDs and their pieces.
