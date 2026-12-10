@@ -162,8 +162,8 @@ func checkTurnRequest(t *testing.T, req turnRequest, instruction, fileContent st
 		tools = append(tools, tool.Function.Name)
 	}
 	slices.Sort(tools)
-	if !slices.Equal(tools, []string{"bash", "edit", "read", "write"}) {
-		t.Errorf("request tools = %q, want the four MVP tools", tools)
+	if !slices.Equal(tools, []string{"bash", "edit", "glob", "grep", "read", "write"}) {
+		t.Errorf("request tools = %q, want all six workspace tools", tools)
 	}
 }
 

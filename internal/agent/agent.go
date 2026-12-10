@@ -53,10 +53,12 @@ type PromptPolicy struct{}
 
 // Check reports the approval requirement for a call.
 func (PromptPolicy) Check(call core.ToolCall) Verdict {
-	if call.Name == "read" {
+	switch call.Name {
+	case "read", "grep", "glob":
 		return Allow
+	default:
+		return Prompt
 	}
-	return Prompt
 }
 
 // Options contains the fixed settings used to build requests and bound turns.

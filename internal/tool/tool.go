@@ -21,6 +21,8 @@ const (
 	editTool  = "edit"
 	writeTool = "write"
 	bashTool  = "bash"
+	grepTool  = "grep"
+	globTool  = "glob"
 
 	pathArg      = "path"
 	startLineArg = "start_line"
@@ -30,6 +32,7 @@ const (
 	contentArg   = "content"
 	commandArg   = "command"
 	timeoutArg   = "timeout_ms"
+	patternArg   = "pattern"
 
 	jsonString  = "string"
 	jsonInteger = "integer"
@@ -57,6 +60,7 @@ func New(root string, resolver Resolver) *Runner {
 // Schemas reports the available tools and their argument schemas.
 func (*Runner) Schemas() []core.ToolSchema {
 	path := property{jsonString, "Workspace-relative path or absolute path inside the workspace."}
+	directory := property{jsonString, "Workspace directory to search. Defaults to the workspace root."}
 	return []core.ToolSchema{
 		schema(readTool, "Read numbered lines from a file or artifact.", []string{pathArg}, map[string]property{
 			pathArg:      {jsonString, path.Description + " Also accepts an artifact alias such as @a1."},
@@ -75,6 +79,14 @@ func (*Runner) Schemas() []core.ToolSchema {
 		schema(bashTool, "Run a Bash command in the workspace.", []string{commandArg}, map[string]property{
 			commandArg: {jsonString, "Command to execute with Bash."},
 			timeoutArg: {jsonInteger, "Positive timeout in milliseconds. Defaults to 30000."},
+		}),
+		schema(grepTool, "Find lines matching a regular expression in workspace files, up to 100 matches.", []string{patternArg}, map[string]property{
+			patternArg: {jsonString, "Nonempty Go regular expression, matched against each source line."},
+			pathArg:    directory,
+		}),
+		schema(globTool, "List workspace files recursively.", []string{}, map[string]property{
+			patternArg: {jsonString, "Optional Go filepath.Match pattern applied to paths relative to the selected directory."},
+			pathArg:    directory,
 		}),
 	}
 }
@@ -107,6 +119,9 @@ func (r *Runner) Describe(call core.ToolCall) string {
 		}
 		return oneLine(name + " " + command)
 	}
+	if name == grepTool || name == globTool {
+		return r.describeSearch(name, args)
+	}
 	if name != readTool && name != editTool && name != writeTool {
 		return name
 	}
@@ -127,9 +142,9 @@ func (r *Runner) Describe(call core.ToolCall) string {
 // Run executes one tool call and returns its raw result and transcript summary.
 func (r *Runner) Run(ctx context.Context, call core.ToolCall) core.ToolOutput {
 	switch call.Name {
-	case readTool, editTool, writeTool, bashTool:
+	case readTool, editTool, writeTool, bashTool, grepTool, globTool:
 	default:
-		return failure(fmt.Sprintf("Unknown tool %q. Use read, edit, write, or bash.", call.Name))
+		return failure(fmt.Sprintf("Unknown tool %q. Use read, edit, write, bash, grep, or glob.", call.Name))
 	}
 	args, err := parseArguments(call.Arguments)
 	if err != nil {
@@ -137,6 +152,9 @@ func (r *Runner) Run(ctx context.Context, call core.ToolCall) core.ToolOutput {
 	}
 	if call.Name == bashTool {
 		return r.bash(ctx, args)
+	}
+	if call.Name == grepTool || call.Name == globTool {
+		return r.runSearch(ctx, call.Name, args)
 	}
 	path, err := args.text(pathArg)
 	if err != nil {

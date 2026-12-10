@@ -98,7 +98,7 @@ func TestToolErrors(t *testing.T) {
 			got := runner.Run(t.Context(), core.ToolCall{Name: tc.tool, Arguments: tc.args})
 			checkError(t, got, tc.what, tc.why, tc.next)
 			if tc.tool == unknownTool {
-				for _, name := range []string{readTool, editTool, writeTool, bashTool} {
+				for _, name := range []string{readTool, editTool, writeTool, bashTool, grepTool, globTool} {
 					if !strings.Contains(got.Raw, name) {
 						t.Errorf("unknown-tool error missing available tool %q", name)
 					}
@@ -120,6 +120,8 @@ func TestSchemas(t *testing.T) {
 		editTool:  {properties: map[string]string{pathArg: jsonString, oldStringArg: jsonString, newStringArg: jsonString}, required: []string{newStringArg, oldStringArg, pathArg}},
 		writeTool: {properties: map[string]string{pathArg: jsonString, contentArg: jsonString}, required: []string{contentArg, pathArg}},
 		bashTool:  {properties: map[string]string{commandArg: jsonString, timeoutArg: jsonInteger}, required: []string{commandArg}},
+		grepTool:  {properties: map[string]string{patternArg: jsonString, pathArg: jsonString}, required: []string{patternArg}},
+		globTool:  {properties: map[string]string{patternArg: jsonString, pathArg: jsonString}},
 	}
 	for _, schema := range schemas {
 		expected, ok := want[schema.Name]
@@ -178,6 +180,9 @@ func TestDescribe(t *testing.T) {
 		{name: editTool, args: map[string]any{pathArg: notesFile, oldStringArg: "old\ntext", newStringArg: "new\ntext"}, want: "edit notes.txt"},
 		{name: writeTool, args: map[string]any{pathArg: notesFile, contentArg: "first\nsecond"}, want: "write notes.txt"},
 		{name: bashTool, args: map[string]any{commandArg: "echo first\necho second"}, want: "bash echo first echo second"},
+		{name: grepTool, args: map[string]any{patternArg: "token [0-9]+", pathArg: "./docs"}, want: "grep token [0-9]+ docs"},
+		{name: globTool, args: map[string]any{patternArg: "*.txt", pathArg: "./docs"}, want: "glob *.txt docs"},
+		{name: globTool, args: map[string]any{pathArg: "./docs"}, want: "glob docs"},
 	} {
 		got := runner.Describe(call(t, tc.name, tc.args))
 		if got != tc.want {

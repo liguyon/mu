@@ -14,6 +14,7 @@ func TestPromptPolicy(t *testing.T) {
 	policy := agent.PromptPolicy{}
 	for name, want := range map[string]agent.Verdict{
 		"read": agent.Allow, "bash": agent.Prompt, "edit": agent.Prompt, "write": agent.Prompt,
+		"grep": agent.Allow, "glob": agent.Allow,
 	} {
 		if got := policy.Check(core.ToolCall{Name: name}); got != want {
 			t.Errorf("policy for %s = %v, want %v", name, got, want)

@@ -9,7 +9,7 @@
 
 - `docs/spec.md` specifies the project and its scope.
 - `docs/architecture.md` defines the architecture of the project.
-- Prefer using `mdtoc --format json [FILE]` to locate relevant sections instead of fully reading `docs/spec.md`, `docs/architecture.md`, and `docs/plan.md`.
+- Prefer using `mdtoc --format json [FILE]` to locate relevant sections instead of fully reading `docs/spec.md` and `docs/architecture.md`.
 
 ## Verification
 
