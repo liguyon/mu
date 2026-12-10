@@ -13,9 +13,12 @@ import (
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
+
 	"github.com/liguyon/mu/internal/agent"
 	"github.com/liguyon/mu/internal/core"
 	"github.com/liguyon/mu/internal/session"
+	"github.com/liguyon/mu/internal/ui"
 )
 
 func TestStartupWiresWorkspaceTurn(t *testing.T) {
@@ -34,6 +37,7 @@ func TestStartupWiresWorkspaceTurn(t *testing.T) {
 	if footer.Workspace != workspace || footer.Model != "startup-test" || footer.Quant != "IQ4_XS" || footer.Wq != 16384 {
 		t.Errorf("unexpected footer metadata: %+v", footer)
 	}
+	checkStartupFooter(t, ui.New(a, footer))
 
 	// The first request should use the snapshot captured at startup.
 	putFile(t, filepath.Join(workspace, "AGENTS.md"), "changed after startup\n")
@@ -50,6 +54,20 @@ func TestStartupWiresWorkspaceTurn(t *testing.T) {
 	corePrompt, _, hasInstructions := strings.Cut(start.Head, instruction)
 	if !hasInstructions || strings.TrimSpace(corePrompt) == "" || start.ToolSchemaHash == "" {
 		t.Errorf("session_start is missing the core prompt, workspace instructions, or schema hash: %+v", start)
+	}
+}
+
+func checkStartupFooter(t *testing.T, m tea.Model) {
+	t.Helper()
+	m, _ = m.Update(tea.WindowSizeMsg{Width: 120, Height: 20})
+	content := m.View().Content
+	for _, part := range []string{"0/14.0K (0%)", "Wq 16.0K"} {
+		if !strings.Contains(content, part) {
+			t.Errorf("first view lacks %q", part)
+		}
+	}
+	if !strings.ContainsAny(content, "┃|") {
+		t.Error("first view lacks the fold tick")
 	}
 }
 

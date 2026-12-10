@@ -30,6 +30,7 @@ type footer struct {
 	info    FooterInfo
 	metrics agent.Metrics
 	ascii   bool
+	startup bool
 }
 
 type branchResult struct {
@@ -103,7 +104,7 @@ func footerText(text string) string {
 }
 
 func (f footer) status(width int) string {
-	speeds, usage, hit := footerMeasurements(f.metrics)
+	speeds, usage, hit := footerMeasurements(f.metrics, f.startup)
 	model := f.modelLabel()
 	var window string
 	if f.info.Wq > 0 {
@@ -151,10 +152,13 @@ func (f footer) withMeter(width int, left, right, speeds, usage, hit string) str
 	if room < meterMin {
 		return left
 	}
-	if speeds != "" {
-		speeds += strings.Repeat(" ", speedColumns-ansi.StringWidth(speeds))
+	meter := f.meter(min(room, meterMax))
+	if speeds == "" {
+		// Keep the meter in place when a completion supplies no speeds.
+		return strings.Repeat(" ", speedColumns+ansi.StringWidth(statusSeparator)) + measurementGroup("", meter, usage, hit)
 	}
-	return measurementGroup(speeds, f.meter(min(room, meterMax)), usage, hit)
+	speeds += strings.Repeat(" ", speedColumns-ansi.StringWidth(speeds))
+	return measurementGroup(speeds, meter, usage, hit)
 }
 
 func (f footer) modelLabel() string {
@@ -165,13 +169,13 @@ func (f footer) modelLabel() string {
 	return model + quant
 }
 
-func footerMeasurements(m agent.Metrics) (speeds, usage, hit string) {
+func footerMeasurements(m agent.Metrics, startup bool) (speeds, usage, hit string) {
 	t := m.Timings
 	var speedsList []string
-	if t.PrefillPerSec > 0 {
+	if startup || t.PrefillPerSec > 0 {
 		speedsList = append(speedsList, fmt.Sprintf("↑%.1f t/s", t.PrefillPerSec))
 	}
-	if t.GenerationPerSec > 0 {
+	if startup || t.GenerationPerSec > 0 {
 		speedsList = append(speedsList, fmt.Sprintf("↓%.1f t/s", t.GenerationPerSec))
 	}
 	if m.PromptCap > 0 {
@@ -180,6 +184,8 @@ func footerMeasurements(m agent.Metrics) (speeds, usage, hit string) {
 	}
 	if total := float64(t.CachedTokens) + float64(t.PrefillTokens); total > 0 {
 		hit = fmt.Sprintf("hit %.0f%%", 100*float64(t.CachedTokens)/total)
+	} else if startup {
+		hit = "hit 0%"
 	}
 	return strings.Join(speedsList, " "), usage, hit
 }

@@ -32,12 +32,14 @@ type model struct {
 	lightBackground bool
 }
 
-// FooterInfo holds workspace and model metadata supplied at startup.
+// FooterInfo holds workspace, model and budget metadata supplied at startup.
 type FooterInfo struct {
-	Workspace string
-	Model     string
-	Quant     string
-	Wq        int
+	Workspace   string
+	Model       string
+	Quant       string
+	Wq          int
+	PromptCap   int
+	FoldTrigger int
 }
 
 // New constructs the terminal model for one agent.
@@ -50,7 +52,10 @@ func newModel(ctx context.Context, a Agent, info FooterInfo) *model {
 	return &model{
 		agent: a, activity: "idle", width: 80, height: 24,
 		transcript: transcript{follow: true, calls: make(map[string]int)},
-		footer:     footer{info: info, ascii: asciiMeter()},
+		footer: footer{
+			info: info, ascii: asciiMeter(), startup: info.PromptCap > 0,
+			metrics: agent.Metrics{PromptCap: info.PromptCap, FoldTrigger: info.FoldTrigger},
+		},
 		lookupBranch: func() string {
 			return workspaceBranch(ctx, info.Workspace)
 		},
@@ -100,6 +105,7 @@ func (m *model) onEvent(event agent.Event) {
 	switch event := event.(type) {
 	case agent.Metrics:
 		m.footer.metrics = event
+		m.footer.startup = false
 	case agent.State:
 		m.activity = event.Activity
 	case agent.Ask:
