@@ -43,9 +43,9 @@ Target: start the binary, chat with the model, it reads and edits files and runs
 - Done when: integration test against the real server (skipped if unreachable) plus replay tests against the M0 fixtures.
 
 ### M1.2 `session` (minimal)
-- [ ] Create `.mu/sessions/<timestamp>-<id>/` with `events.jsonl` and `artifacts/`.
-- [ ] `Append` (write, flush per event, mirror in memory, D8), `Events()`.
-- [ ] `ReserveArtifact()` (`a1`, `a2`, never reused), `WriteArtifact`, `ArtifactPath`.
+- [x] Create `.mu/sessions/<timestamp>-<id>/` with `events.jsonl` and `artifacts/`.
+- [x] `Append` (write, flush per event, mirror in memory, D8), `Events()`.
+- [x] `ReserveArtifact()` (`a1`, `a2`, never reused), `WriteArtifact`, `ArtifactPath`.
 - Done when: a test appends events, reopens the directory and gets identical events. Torn-last-line handling and locking are deferred to M4.
 
 ### M1.3 `ctxmgr` (minimal)

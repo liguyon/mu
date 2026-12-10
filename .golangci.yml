@@ -30,7 +30,6 @@ linters:
     - errchkjson
 
     # Security and resource lifecycle
-    # - gosec
     - bodyclose
     - sqlclosecheck
     - rowserrcheck
@@ -59,7 +58,6 @@ linters:
     - modernize
     - usestdlibvars
     - perfsprint
-    - prealloc
 
     # Tests
     - usetesting

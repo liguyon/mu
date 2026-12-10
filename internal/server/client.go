@@ -1,3 +1,4 @@
+// Package server provides an HTTP client for llama-server.
 package server
 
 import (

@@ -237,7 +237,7 @@ All content from tools and the user passes the gate before the model sees it.
 | Command | About 25% from the start and 75% from the end, always with the exit code |
 | Other | About 70% from the start and 30% from the end |
 
-- Every preview states what was elided and how to get it, including the real artifact path so `bash` can search it, for example `[212 lines elided · @a17 lines 40-251 · .harness/sessions/.../artifacts/a17]`.
+- Every preview states what was elided and how to get it, including the real artifact path so `bash` can search it, for example `[212 lines elided · @a17 lines 40-251 · .mu/sessions/.../artifacts/a17]`.
 - **User input** over the input cap is stored as an artifact and previewed, and the user is told.
 - The log stores the exact model-visible text of each event.
 
@@ -289,7 +289,7 @@ Off by default (`chat_template_kwargs` disables reasoning where supported). Opt-
 
 ## 8. Sessions
 
-- **Location**: per workspace, `.harness/sessions/<timestamp>-<short id>/` containing `events.jsonl` and `artifacts/`. No global index, no mutable metadata file. Listings are derived from the log: start time, model, first user line (truncated), peak tokens.
+- **Location**: per workspace, `.mu/sessions/<timestamp>-<short id>/` containing `events.jsonl` and `artifacts/`. No global index, no mutable metadata file. Listings are derived from the log: start time, model, first user line (truncated), peak tokens.
 - **Log**: JSON lines, one event per line, flushed per event, never rewritten. A torn last line is dropped on load. Events:
   - `session_start`: model name, W, ceiling, Wq, frozen head text, tool schema hash.
   - `user`
@@ -368,7 +368,7 @@ Multiline editing, input history across sessions, `@path` completion (inserts te
 
 ### 10.1 Skills and commands
 
-One concept: a markdown file with optional frontmatter (`description`, `index: false`), at `.harness/skills/<name>/SKILL.md` (project) or `~/.config/harness/skills/<name>/SKILL.md` (user). Project wins collisions; built-in commands beat both; collisions are reported at startup.
+One concept: a markdown file with optional frontmatter (`description`, `index: false`), at `.mu/skills/<name>/SKILL.md` (project) or `~/.config/harness/skills/<name>/SKILL.md` (user). Project wins collisions; built-in commands beat both; collisions are reported at startup.
 
 - **User path:** `/name args` expands the body into the user message. `$ARGUMENTS` is the only substitution. The log stores the expanded text; the transcript shows `/name args · N tok`; the input cap applies.
 - **Model path:** the head index lists `name: description` for skills not marked `index: false`. The model loads a body with `read skill:<name>`.
