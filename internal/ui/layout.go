@@ -17,11 +17,6 @@ type layout struct {
 
 func (m *model) layout() layout {
 	lines := m.transcript.lines(m.width, m.lightBackground)
-	previewStart := len(lines)
-	if m.approval != nil {
-		preview := ansi.Hardwrap(terminalText(m.approval.preview), m.width, true)
-		lines = append(lines, strings.Split(preview, "\n")...)
-	}
 
 	prompt, cursor := m.prompt()
 	padding := promptPadding(m.lightBackground, m.width)
@@ -54,7 +49,7 @@ func (m *model) layout() layout {
 	}
 	return layout{
 		transcript: lines, state: state, prompt: prompt, footer: footer, cursor: cursor,
-		transcriptRows: m.height - len(state) - len(prompt) - len(footer), previewStart: previewStart,
+		transcriptRows: m.height - len(state) - len(prompt) - len(footer), previewStart: m.transcript.previewStart,
 	}
 }
 

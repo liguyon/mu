@@ -12,6 +12,14 @@ import (
 	"github.com/liguyon/mu/internal/core"
 )
 
+func TestApprovalKeepsEarlierTranscriptVisible(t *testing.T) {
+	t.Parallel()
+	d := openUI(t)
+	d.event(agent.TextDelta{Text: "Earlier assistant response"})
+	d.approval("bash", `{"command":"echo preview\necho next"}`)
+	d.shows("Earlier assistant response", "? bash · needs approval", "└ echo preview", "echo next")
+}
+
 func TestApprovalPreviewScrollAfterResize(t *testing.T) {
 	t.Parallel()
 	d := openUI(t)

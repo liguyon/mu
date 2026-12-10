@@ -38,8 +38,8 @@ func TestTurnTranscript(t *testing.T) {
 	d.event(agent.Trace{Kind: "stop", Text: "model finished"})
 	d.shows("inspect", "two lines", "Found the cause.", "cut: read one", "warn: write overwrote notes.txt", "stop: model finished")
 	d.hides("raw output", "queued")
-	d.toolPair("read sample.go 1-3", "3 lines · 24 tok · cut · sample.go lines 3-3")
-	d.toolPair("read missing.go", "file missing")
+	d.toolPair("✓ read  sample.go 1-3", "3 lines · 24 tok · cut · sample.go lines 3-3")
+	d.toolPair("✗ read  missing.go", "file missing")
 
 	d.event(agent.State{Activity: "idle"})
 	d.typeText("still busy")

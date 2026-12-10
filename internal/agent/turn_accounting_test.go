@@ -140,9 +140,16 @@ func numberedFixture(lines int) string {
 
 func checkCutResult(t *testing.T, f fixture, result *core.ToolResult, live agent.Event, raw, retrieval string, firstLine int) {
 	t.Helper()
-	want := agent.ToolDone{CallID: result.CallID, Summary: result.Summary}
+	summary, _, _ := strings.Cut(result.Summary, " · ")
+	if result.ArtifactID != "" {
+		summary = "exit 0"
+	}
+	want := agent.ToolDone{
+		CallID: result.CallID, Summary: summary, ArtifactID: result.ArtifactID,
+		Counted: true, OriginalTokens: len(raw),
+	}
 	if live != want {
-		t.Errorf("live result = %#v, want replayed summary %#v", live, want)
+		t.Errorf("live result = %#v, want outcome and metadata %#v", live, want)
 	}
 	base := "note.txt"
 	if result.ArtifactID != "" {

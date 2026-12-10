@@ -55,7 +55,7 @@ func TestReasoningOverrunRemovesEveryRejectedProseBlock(t *testing.T) {
 			t.Errorf("overrun transcript retained %q: %s", rejected, text)
 		}
 	}
-	for _, kept := range []string{"accepted tool", "kept result", "stop: reasoning overrun"} {
+	for _, kept := range []string{"✓ accepted  tool", "kept result", "stop: reasoning overrun"} {
 		if !strings.Contains(text, kept) {
 			t.Errorf("overrun transcript lost %q: %s", kept, text)
 		}

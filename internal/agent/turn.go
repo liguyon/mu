@@ -298,7 +298,7 @@ func (a *Agent) recordTruncatedCalls(completion core.Completion, cut string) tur
 	}
 	for i, call := range assistant.ToolCalls {
 		a.events <- ToolCall{CallID: call.ID, Description: a.tools.Describe(call)}
-		if stop := a.recordResult(&results[i]); stop.reason != "" {
+		if stop := a.recordResult(&results[i], ToolDone{}); stop.reason != "" {
 			return stop
 		}
 	}

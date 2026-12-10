@@ -58,6 +58,6 @@ func TestReasoningOverrunRemovesOnlyRejectedProse(t *testing.T) {
 	d.event(agent.Trace{Kind: "stop", Text: "reasoning overrun: 6 tokens with budget 4"})
 	d.event(agent.State{Activity: "idle"})
 	d.event(agent.Done{Reason: agent.ReasoningOverrun})
-	d.shows("Earlier accepted prose", "read sample.go", "stop: reasoning overrun")
+	d.shows("Earlier accepted prose", "✓ read  sample.go", "stop: reasoning overrun")
 	d.hides("Rejected prose", "private draft")
 }

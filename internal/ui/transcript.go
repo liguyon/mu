@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"unicode"
@@ -9,6 +10,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/liguyon/mu/internal/agent"
+	"github.com/liguyon/mu/internal/core"
 )
 
 const (
@@ -22,15 +24,17 @@ const (
 var traceStyle = lipgloss.NewStyle().Faint(true)
 
 type block struct {
-	kind, text, result string
-	lines              []string
+	kind, text, result      string
+	approvalHeader, preview string
+	status                  string
+	lines                   []string
 }
 
 type transcript struct {
 	reasoningText                    string
 	calls                            map[string]int
 	blocks                           []block
-	width, top                       int
+	width, top, previewStart         int
 	reasoningTokens, reasoningBudget int
 	follow, showPreview              bool
 	lightBackground                  bool
@@ -80,12 +84,16 @@ func (t *transcript) add(event agent.Event) bool {
 			t.blocks = append(t.blocks, block{kind: assistantKind, text: event.Text})
 		}
 	case agent.ToolCall:
-		t.calls[event.CallID] = len(t.blocks)
-		t.blocks = append(t.blocks, block{kind: toolKind, text: event.Description})
+		b := t.callBlock(event.CallID)
+		b.text, b.lines = event.Description, nil
 	case agent.ToolDone:
 		if i, ok := t.calls[event.CallID]; ok {
-			t.blocks[i].result = toolSummary(event)
-			t.blocks[i].lines = nil
+			t.collapseApproval(event.CallID)
+			b := &t.blocks[i]
+			b.result, b.status, b.lines = toolSummary(event), "✓", nil
+			if event.IsError || event.Denied {
+				b.status = "✗"
+			}
 			delete(t.calls, event.CallID)
 		}
 	case agent.Trace:
@@ -118,23 +126,62 @@ func (t *transcript) addLifecycle(event agent.Event) bool {
 	return true
 }
 
+func (t *transcript) callBlock(id string) *block {
+	i, ok := t.calls[id]
+	if !ok {
+		i = len(t.blocks)
+		t.calls[id] = i
+		t.blocks = append(t.blocks, block{kind: toolKind})
+	}
+	return &t.blocks[i]
+}
+
+func (t *transcript) expandApproval(call core.ToolCall) {
+	b := t.callBlock(call.ID)
+	if b.text == "" {
+		b.text = call.Name
+	}
+	b.approvalHeader = "? " + call.Name + " · needs approval"
+	b.preview, b.lines = approvalPreview(call), nil
+	t.showPreview = true
+}
+
+func (t *transcript) collapseApproval(id string) {
+	if i, ok := t.calls[id]; ok {
+		b := &t.blocks[i]
+		b.approvalHeader, b.preview, b.lines = "", "", nil
+	}
+}
+
 func toolSummary(event agent.ToolDone) string {
 	line, _, _ := strings.Cut(event.Summary, "\n")
 	line = strings.TrimSuffix(line, "\r")
-	if event.IsError {
-		const maxErrorRunes = 120
-		runes := []rune(line)
-		if len(runes) > maxErrorRunes {
-			line = string(runes[:maxErrorRunes-1]) + "…"
+	if event.Denied {
+		line = "denied by you"
+		if event.DenialReason != "" {
+			line += ": " + strconv.Quote(event.DenialReason)
 		}
+	} else if event.Counted {
+		size := strconv.Itoa(event.OriginalTokens)
+		if event.OriginalTokens >= 1000 {
+			size = fmt.Sprintf("%.1fk", float64(event.OriginalTokens)/1000)
+		}
+		line += " · " + size + " tok"
+	}
+	if event.ArtifactID != "" {
+		line += " → @" + event.ArtifactID
 	}
 	return line
 }
 
 func (t *transcript) lines(width int, lightBackground bool) []string {
 	var lines []string
+	t.previewStart = 0
 	for i := range t.blocks {
 		b := &t.blocks[i]
+		if b.approvalHeader != "" {
+			t.previewStart = len(lines)
+		}
 		if width != t.width || b.lines == nil || b.kind == userKind && lightBackground != t.lightBackground {
 			b.lines = b.render(width, lightBackground)
 		}
@@ -149,11 +196,20 @@ func (b block) render(width int, lightBackground bool) []string {
 	text := terminalText(b.text)
 	switch b.kind {
 	case toolKind:
-		result := terminalText(b.result)
-		if result == "" {
-			result = "…"
+		if b.approvalHeader != "" {
+			return renderApproval(b.approvalHeader, b.preview, width)
 		}
-		return []string{fitLine(text, width), fitLine("  "+result, width)}
+		name, args, hasArgs := strings.Cut(text, " ")
+		if hasArgs {
+			name += "  " + args
+		}
+		result := terminalText(b.result)
+		if b.status == "" {
+			result = "…"
+		} else {
+			name = b.status + " " + name
+		}
+		return []string{fitLine(name, width), fitLine("  └ "+result, width)}
 	case traceKind:
 		return []string{traceStyle.Render(fitLine(text, width))}
 	case reasoningKind:
@@ -165,6 +221,23 @@ func (b block) render(width int, lightBackground bool) []string {
 	default:
 		return strings.Split(ansi.Wrap(text, width, ""), "\n")
 	}
+}
+
+func renderApproval(header, preview string, width int) []string {
+	prefix := "  └ "
+	if width < 6 {
+		prefix = ""
+	}
+	indent := strings.Repeat(" ", ansi.StringWidth(prefix))
+	lines := strings.Split(ansi.Hardwrap(terminalText(preview), width-len(indent), true), "\n")
+	for i := range lines {
+		if i == 0 {
+			lines[i] = prefix + lines[i]
+		} else {
+			lines[i] = indent + lines[i]
+		}
+	}
+	return append([]string{fitLine(terminalText(header), width)}, lines...)
 }
 
 func fitLine(text string, width int) string {
@@ -207,6 +280,9 @@ func (m *model) scroll(direction int) {
 	total := len(layout.transcript)
 	top, _ := m.transcript.visible(total, layout.transcriptRows, layout.previewStart)
 	lastTop := max(0, total-layout.transcriptRows)
+	if direction > 0 && top >= lastTop {
+		return
+	}
 	m.transcript.top = min(lastTop, max(0, top+direction*layout.transcriptRows))
 	m.transcript.follow = m.transcript.top == lastTop
 	m.transcript.showPreview = false

@@ -17,5 +17,5 @@ func TestApprovalPagingWithZeroTranscriptRows(t *testing.T) {
 	}
 	d.key(tea.KeyPgDown, 0)
 	d.model, _ = d.model.Update(tea.WindowSizeMsg{Width: 80, Height: 2})
-	d.shows("approval · bash", "y allow once · n deny")
+	d.shows("? bash · needs approval", "y allow once · n deny")
 }

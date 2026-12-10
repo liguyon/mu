@@ -1,0 +1,49 @@
+package ui_test
+
+import (
+	"testing"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/liguyon/mu/internal/agent"
+	"github.com/liguyon/mu/internal/core"
+)
+
+func TestToolTranscriptApprovalExpandsAndCollapses(t *testing.T) {
+	t.Parallel()
+	d := openUI(t)
+	d.typeText("run a tool")
+	d.key(tea.KeyEnter, 0)
+	d.event(agent.ToolCall{CallID: "one", Description: "bash echo first echo last"})
+	reply := make(chan agent.Answer, 1)
+	d.event(agent.Ask{
+		Kind: agent.Approval, Reply: reply,
+		Call: core.ToolCall{ID: "one", Name: "bash", Arguments: `{"command":"echo first\necho last"}`},
+	})
+	d.toolPair("? bash · needs approval", "└ echo first")
+	d.shows("echo last")
+	d.hides("bash echo first echo last")
+
+	d.key('y', 0)
+	select {
+	case answer := <-reply:
+		if !answer.Allow {
+			t.Fatal("expected approval")
+		}
+	default:
+		t.Fatal("approval answer was not sent")
+	}
+	d.hides("? bash · needs approval")
+	d.shows("bash  echo first echo last")
+}
+
+func TestToolTranscriptCompletedRead(t *testing.T) {
+	t.Parallel()
+	d := openUI(t)
+	d.event(agent.ToolCall{CallID: "ok", Description: "read sample.go"})
+	d.event(agent.ToolDone{CallID: "ok", Summary: "3 lines · 24 tok"})
+	d.event(agent.ToolCall{CallID: "bad", Description: "read missing.go"})
+	d.event(agent.ToolDone{CallID: "bad", Summary: "file missing", IsError: true})
+	d.toolPair("✓ read  sample.go", "└ 3 lines · 24 tok")
+	d.toolPair("✗ read  missing.go", "└ file missing")
+}

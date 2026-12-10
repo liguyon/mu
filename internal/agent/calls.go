@@ -16,6 +16,11 @@ type preparedCall struct {
 	notes     []string
 }
 
+type callResult struct {
+	record core.ToolResult
+	event  ToolDone
+}
+
 type toolCallKey struct {
 	name      string
 	arguments string
@@ -84,7 +89,7 @@ func (a *Agent) processCalls(ctx context.Context, calls []preparedCall, loop *to
 		if stop.reason != "" {
 			return a.finishPending(calls[i:], stop)
 		}
-		if stop := a.recordResult(&result); stop.reason != "" {
+		if stop := a.recordResult(&result.record, result.event); stop.reason != "" {
 			return a.finishPending(calls[i:], stop)
 		}
 		if cut != "" {
@@ -97,50 +102,52 @@ func (a *Agent) processCalls(ctx context.Context, calls []preparedCall, loop *to
 	return turnStop{}
 }
 
-func (a *Agent) processCall(ctx context.Context, prepared preparedCall, loop *toolLoop, correctionSent bool) (core.ToolResult, string, turnStop) {
+func (a *Agent) processCall(ctx context.Context, prepared preparedCall, loop *toolLoop, correctionSent bool) (callResult, string, turnStop) {
 	if ctx.Err() != nil {
-		return core.ToolResult{}, "", turnStop{reason: UserInterrupt}
+		return callResult{}, "", turnStop{reason: UserInterrupt}
 	}
 	call := prepared.call
 	if prepared.rejection != nil {
 		message := prepared.rejection.Error()
-		return core.ToolResult{
+		return callResult{record: core.ToolResult{
 			CallID: call.ID, Text: message, Summary: strings.Join(strings.Fields(message), " "), IsError: true,
-		}, "", turnStop{}
+		}}, "", turnStop{}
 	}
 	if message := loop.repetition(call); message != "" {
 		if correctionSent {
-			return core.ToolResult{}, "", turnStop{reason: ToolLoop, detail: message}
+			return callResult{}, "", turnStop{reason: ToolLoop, detail: message}
 		}
 		loop.corrected = true
-		return core.ToolResult{
+		return callResult{record: core.ToolResult{
 			CallID: call.ID, Text: message, Summary: message, IsError: true,
-		}, "", turnStop{}
+		}}, "", turnStop{}
 	}
 	if a.policy.Check(call) == Prompt {
-		message, stop := a.approve(ctx, call)
+		answer, message, stop := a.approve(ctx, call)
 		if stop.reason != "" {
-			return core.ToolResult{}, "", stop
+			return callResult{}, "", stop
 		}
 		if message != "" {
-			return a.prepareOutput(ctx, call.ID, core.ToolOutput{
+			result, cut, stop := a.prepareOutput(ctx, call.ID, core.ToolOutput{
 				Kind: core.ToolOutputOther, Raw: message, Summary: message, IsError: true,
 			}, false)
+			result.event.Denied, result.event.DenialReason = !answer.Allow, answer.Reason
+			return result, cut, stop
 		}
 	}
 	a.events <- State{Activity: "running " + call.Name}
 	if ctx.Err() != nil {
-		return core.ToolResult{}, "", turnStop{reason: UserInterrupt}
+		return callResult{}, "", turnStop{reason: UserInterrupt}
 	}
 	return a.prepareOutput(ctx, call.ID, a.tools.Run(ctx, call), true)
 }
 
-func (a *Agent) approve(ctx context.Context, call core.ToolCall) (string, turnStop) {
+func (a *Agent) approve(ctx context.Context, call core.ToolCall) (Answer, string, turnStop) {
 	policy, ok := a.policy.(permanentApprovalPolicy)
 	canSave := ok && policy.CanAllowAlways(call)
 	answer := a.askApproval(ctx, call, canSave)
 	if ctx.Err() != nil {
-		return "", turnStop{reason: UserInterrupt}
+		return Answer{}, "", turnStop{reason: UserInterrupt}
 	}
 
 	var message string
@@ -158,9 +165,9 @@ func (a *Agent) approve(ctx context.Context, call core.ToolCall) (string, turnSt
 		}
 	}
 	if ctx.Err() != nil {
-		return "", turnStop{reason: UserInterrupt}
+		return Answer{}, "", turnStop{reason: UserInterrupt}
 	}
-	return message, turnStop{}
+	return answer, message, turnStop{}
 }
 
 func (a *Agent) askApproval(ctx context.Context, call core.ToolCall, canSave bool) Answer {
@@ -182,11 +189,11 @@ func (a *Agent) askApproval(ctx context.Context, call core.ToolCall, canSave boo
 	}
 }
 
-func (a *Agent) prepareOutput(ctx context.Context, id string, output core.ToolOutput, executed bool) (core.ToolResult, string, turnStop) {
+func (a *Agent) prepareOutput(ctx context.Context, id string, output core.ToolOutput, executed bool) (callResult, string, turnStop) {
 	if output.OverwritePath != "" {
 		warning := fmt.Sprintf("call %q · overwrote %q", id, output.OverwritePath)
 		if err := a.recordTrace("warn", warning); err != nil {
-			return core.ToolResult{}, "", failed(PersistenceError, fmt.Errorf("append overwrite warning for %q: %w", id, err))
+			return callResult{}, "", failed(PersistenceError, fmt.Errorf("append overwrite warning for %q: %w", id, err))
 		}
 	}
 	source := ctxmgr.ResultSource{FilePath: output.FilePath, FirstLine: output.FirstLine, ExitCode: output.ExitCode}
@@ -200,7 +207,7 @@ func (a *Agent) prepareOutput(ctx context.Context, id string, output core.ToolOu
 	}
 	preview, artifactID, stop := a.ingest(ctx, output.Raw, source, a.options.Budget.PerResultCap, executed && source.Kind != ctxmgr.FileRead)
 	if stop.reason != "" {
-		return core.ToolResult{}, "", stop
+		return callResult{}, "", stop
 	}
 	size := fmt.Sprintf("%d tok", preview.OriginalTokens)
 	if preview.Marker != "" {
@@ -211,16 +218,20 @@ func (a *Agent) prepareOutput(ctx context.Context, id string, output core.ToolOu
 	if output.IsError {
 		summary = size + " · " + outcome
 	}
-	result := core.ToolResult{
+	eventSummary := outcome
+	if output.Kind == core.ToolOutputCommand && output.ExitCode >= 0 {
+		eventSummary = fmt.Sprintf("exit %d", output.ExitCode)
+	}
+	result := callResult{record: core.ToolResult{
 		CallID: id, Text: preview.Text, Truncation: preview.Marker, ArtifactID: artifactID,
 		Summary: summary, IsError: output.IsError,
-	}
+	}, event: ToolDone{Summary: eventSummary, Counted: true, OriginalTokens: preview.OriginalTokens}}
 	if preview.Marker == "" {
 		return result, "", turnStop{}
 	}
 	retrieval := strings.ReplaceAll(strings.ReplaceAll(preview.Retrieval, "\r", "\\r"), "\n", "\\n")
 	if source.Kind == ctxmgr.FileRead {
-		result.Summary += " · " + retrieval
+		result.record.Summary += " · " + retrieval
 	}
 	cut := fmt.Sprintf("call %q · %d tok to %d tok · %s", id, preview.OriginalTokens, preview.RetainedTokens, retrieval)
 	return result, cut, turnStop{}
@@ -255,7 +266,7 @@ func (a *Agent) finishPending(calls []preparedCall, stop turnStop) turnStop {
 		}
 		if failure := a.recordResult(&core.ToolResult{
 			CallID: prepared.call.ID, Text: resultMessage, Summary: resultMessage, IsError: true,
-		}); failure.reason != "" {
+		}, ToolDone{}); failure.reason != "" {
 			failure.detail = stop.text() + ". " + failure.detail
 			return failure
 		}
@@ -276,13 +287,17 @@ func (a *Agent) announceCall(prepared preparedCall) turnStop {
 	return stop
 }
 
-func (a *Agent) recordResult(result *core.ToolResult) turnStop {
+func (a *Agent) recordResult(result *core.ToolResult, event ToolDone) turnStop {
+	event.CallID, event.IsError, event.ArtifactID = result.CallID, result.IsError, result.ArtifactID
+	if !event.Counted {
+		event.Summary = result.Summary
+	}
 	if result.ArtifactID != "" {
 		result.Summary = "@" + result.ArtifactID + " · " + result.Summary
 	}
 	if err := a.log.Append(result); err != nil {
 		return failed(PersistenceError, fmt.Errorf("append tool result for %q: %w", result.CallID, err))
 	}
-	a.events <- ToolDone{CallID: result.CallID, Summary: result.Summary, IsError: result.IsError}
+	a.events <- event
 	return turnStop{}
 }

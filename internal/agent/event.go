@@ -26,9 +26,14 @@ type ToolCall struct {
 
 // ToolDone carries the transcript summary for a call.
 type ToolDone struct {
-	CallID  string
-	Summary string
-	IsError bool
+	CallID         string
+	Summary        string
+	DenialReason   string
+	ArtifactID     string
+	OriginalTokens int
+	Counted        bool
+	Denied         bool
+	IsError        bool
 }
 
 // Trace carries a transcript notice and its kind, such as "stop".

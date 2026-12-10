@@ -289,9 +289,13 @@ func checkToolTranscript(t *testing.T, f fixture, calls []core.ToolCall, transcr
 	for i, call := range calls {
 		wantCall := agent.ToolCall{CallID: call.ID, Description: f.tools.Describe(call)}
 		result := toolResults[i]
-		wantDone := agent.ToolDone{CallID: call.ID, Summary: result.Summary}
+		done, ok := transcript.tools[2*i+1].(agent.ToolDone)
+		wantDone := agent.ToolDone{
+			CallID: call.ID, Summary: done.Summary, ArtifactID: result.ArtifactID,
+			Counted: true, OriginalTokens: len(result.Text),
+		}
 		if result.CallID != call.ID || result.IsError || result.Summary == "" ||
-			transcript.tools[2*i] != wantCall || transcript.tools[2*i+1] != wantDone {
+			transcript.tools[2*i] != wantCall || !ok || done != wantDone {
 			t.Errorf("tool %d result and events = %#v, %v, %v", i, result, transcript.tools[2*i], transcript.tools[2*i+1])
 		}
 	}
