@@ -71,6 +71,9 @@ func TestStartupWiresToolCallCap(t *testing.T) {
 			if !ok {
 				return
 			}
+			if respondToStartupProbe(t, w, req.Messages) {
+				return
+			}
 			streamCappedTurn(t, w, req)
 		default:
 			http.NotFound(w, r)
@@ -158,13 +161,16 @@ func serveWorkspaceTurn(t *testing.T, instruction, fileContent string) *httptest
 			writeResponse(t, w, "application/json", `{"tokens":[{"id":1,"piece":"fixture"}]}`)
 		case "/apply-template":
 			if req, ok := readTurnRequest(w, r); ok {
-				if len(req.Messages) != 1 || req.Messages[0].Role != core.RoleSystem {
+				if !isStartupProbe(req.Messages) && (len(req.Messages) != 1 || req.Messages[0].Role != core.RoleSystem) {
 					checkTurnRequest(t, req, instruction, fileContent)
 				}
 				writeResponse(t, w, "application/json", `{"prompt":"fixture"}`)
 			}
 		case "/v1/chat/completions":
 			if req, ok := readTurnRequest(w, r); ok {
+				if respondToStartupProbe(t, w, req.Messages) {
+					return
+				}
 				checkTurnRequest(t, req, instruction, fileContent)
 				streamTurn(t, w, req)
 			}
@@ -272,6 +278,19 @@ func finishTurn(t *testing.T, a *agent.Agent) string {
 
 func readSessionStart(t *testing.T, workspace string) *core.SessionStart {
 	t.Helper()
+	events := readStartupEvents(t, workspace)
+	if len(events) == 0 {
+		t.Fatal("session log is empty")
+	}
+	start, ok := events[0].(*core.SessionStart)
+	if !ok {
+		t.Fatalf("first event = %T, want *core.SessionStart", events[0])
+	}
+	return start
+}
+
+func readStartupEvents(t *testing.T, workspace string) []core.Event {
+	t.Helper()
 	root := filepath.Join(workspace, ".mu", "sessions")
 	entries, err := os.ReadDir(root)
 	if err != nil {
@@ -284,15 +303,7 @@ func readSessionStart(t *testing.T, workspace string) *core.SessionStart {
 	if err != nil {
 		t.Fatal(err)
 	}
-	events := log.Events()
-	if len(events) == 0 {
-		t.Fatal("session log is empty")
-	}
-	start, ok := events[0].(*core.SessionStart)
-	if !ok {
-		t.Fatalf("first event = %T, want *core.SessionStart", events[0])
-	}
-	return start
+	return log.Events()
 }
 
 func checkStartupFailure(t *testing.T, url string, fragments ...string) {

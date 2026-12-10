@@ -24,6 +24,9 @@ func TestStartupWiresLiveSkillReads(t *testing.T) {
 		if !ok {
 			return
 		}
+		if respondToStartupProbe(t, w, req.Messages) {
+			return
+		}
 		event := call
 		if len(req.Messages) > 2 {
 			event = done

@@ -166,6 +166,9 @@ func serveApprovalCalls(t *testing.T, calls map[string]core.ToolCall) *httptest.
 			if !ok {
 				return
 			}
+			if respondToStartupProbe(t, w, req.Messages) {
+				return
+			}
 			if len(req.Messages) < 2 {
 				http.Error(w, "missing user input", http.StatusBadRequest)
 				return

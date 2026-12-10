@@ -15,8 +15,15 @@ type Event interface {
 // HeadSnapshot stores the complete system message and a fingerprint of the
 // tool schemas used with it.
 type HeadSnapshot struct {
-	Head           string `json:"head"`
-	ToolSchemaHash string `json:"tool_schema_hash"`
+	RequestSettings *RequestSettings `json:"request_settings,omitempty"`
+	Head            string           `json:"head"`
+	ToolSchemaHash  string           `json:"tool_schema_hash"`
+}
+
+// RequestSettings holds the frozen generation settings for a head snapshot.
+type RequestSettings struct {
+	Params    Params `json:"params"`
+	MaxTokens int    `json:"max_tokens"`
 }
 
 // SessionStart records the context limits and initial head of a session.

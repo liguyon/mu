@@ -270,11 +270,6 @@ func serveHeadStartup(t *testing.T, renderCount func(headRequest) int, firstTurn
 		case "/tokenize":
 			tokenizeHeadFixture(t, w, r)
 		case "/v1/chat/completions":
-			if firstTurn == nil {
-				t.Error("head validation unexpectedly requested a completion")
-				http.NotFound(w, r)
-				return
-			}
 			streamHeadFixture(t, w, r, firstTurn)
 		default:
 			http.NotFound(w, r)
@@ -329,6 +324,14 @@ func streamHeadFixture(t *testing.T, w http.ResponseWriter, r *http.Request, fir
 	var req headRequest
 	if err := json.UnmarshalRead(r.Body, &req); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if respondToStartupProbe(t, w, req.Messages) {
+		return
+	}
+	if firstTurn == nil {
+		t.Error("head validation unexpectedly requested a turn completion")
+		http.NotFound(w, r)
 		return
 	}
 	observeHeadRequest(firstTurn, req)
