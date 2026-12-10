@@ -1,13 +1,15 @@
 package agent
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"time"
 
+	"github.com/liguyon/mu/internal/config"
 	"github.com/liguyon/mu/internal/core"
+	"github.com/liguyon/mu/internal/ctxmgr"
 )
-
-var errLifecycleUnavailable = errors.New("agent lifecycle is not implemented")
 
 // SessionInfo is the metadata presented in the session picker.
 type SessionInfo struct {
@@ -27,17 +29,406 @@ type SessionView struct {
 	Wq     int
 }
 
+// SessionHandle combines the event log with writer ownership and its public ID.
+type SessionHandle interface {
+	Log
+	Close() error
+	ID() string
+}
+
+// SessionStore owns workspace session discovery and writer opening.
+type SessionStore interface {
+	Create() (SessionHandle, error)
+	Open(id string) (SessionHandle, error)
+	List() ([]SessionInfo, error)
+}
+
+// LifecycleBuild is a validated, measured candidate produced by the startup
+// composition root. Activate updates workspace services to use the new log
+// and skill registry after the candidate is accepted.
+//
+//nolint:govet // Its fields define an explicit validated lifecycle handoff.
+type LifecycleBuild struct {
+	ModelName string
+	Quant     string
+	Options   Options
+	Start     *core.SessionStart
+	Model     Model
+	Activate  func(SessionHandle)
+}
+
+// LifecycleProbe returns the live server model and its current window.
+type LifecycleProbe func(context.Context) (Model, string, string, int, error)
+
+// Lifecycle contains the workspace-specific services needed for session
+// changes. Build always uses the same validation path as initial startup.
+type Lifecycle struct {
+	Store    SessionStore
+	Build    func(context.Context) (LifecycleBuild, error)
+	Probe    LifecycleProbe
+	Activate func(SessionHandle)
+}
+
+// ConfigureLifecycle wires workspace session operations after initial startup.
+func (a *Agent) ConfigureLifecycle(l Lifecycle, current SessionHandle, modelName, quant string, wq int) {
+	a.mu.Lock()
+	a.lifecycle = l
+	a.activeID, a.activeModel, a.activeQuant, a.activeWq = current.ID(), modelName, quant, wq
+	a.mu.Unlock()
+}
+
+func (a *Agent) beginLifecycle() (context.Context, func(), error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.cancel != nil || a.lifecycleBusy {
+		return nil, nil, errors.New("agent is busy")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	a.lifecycleBusy = true
+	a.lifecycleCancel = cancel
+	return ctx, func() {
+		cancel()
+		a.mu.Lock()
+		a.lifecycleBusy = false
+		a.lifecycleCancel = nil
+		a.mu.Unlock()
+	}, nil
+}
+
+func (a *Agent) lifecycleConfig() Lifecycle {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.lifecycle
+}
+
+func (a *Agent) snapshotState() (SessionHandle, string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var active SessionHandle
+	if handle, ok := a.log.(SessionHandle); ok {
+		active = handle
+	}
+	return active, a.activeID
+}
+
 // New creates and activates a fresh session while idle.
-func (a *Agent) New() error { return errLifecycleUnavailable }
+func (a *Agent) New() error {
+	ctx, finish, err := a.beginLifecycle()
+	if err != nil {
+		return err
+	}
+	defer finish()
+	l := a.lifecycleConfig()
+	if l.Build == nil || l.Store == nil {
+		return errors.New("session lifecycle is unavailable")
+	}
+	candidate, err := l.Build(ctx)
+	if err != nil {
+		return err
+	}
+	log, err := l.Store.Create()
+	if err != nil {
+		return err
+	}
+	if err := log.Append(candidate.Start); err != nil {
+		return errors.Join(err, log.Close())
+	}
+	old, _ := a.snapshotState()
+	a.activate(log, candidate, candidate.Start.Wq)
+	if old != nil {
+		return old.Close()
+	}
+	return nil
+}
 
 // Resume prepares a workspace session and waits for cache cost confirmation.
-func (a *Agent) Resume(_ string) error { return errLifecycleUnavailable }
+//
+//nolint:gocognit,cyclop // The ordered validation and commit steps are part of the lifecycle boundary.
+func (a *Agent) Resume(id string) (result error) {
+	ctx, finish, err := a.beginLifecycle()
+	if err != nil {
+		return err
+	}
+	defer finish()
+	l := a.lifecycleConfig()
+	if l.Store == nil || l.Probe == nil {
+		return errors.New("session lifecycle is unavailable")
+	}
+	active, activeID := a.snapshotState()
+	target, err := l.Store.Open(id)
+	if err != nil {
+		return err
+	}
+	keep := false
+	defer func() {
+		if !keep {
+			result = errors.Join(result, target.Close())
+		}
+	}()
+	model, modelName, quant, serverWindow, err := l.Probe(ctx)
+	if err != nil {
+		return err
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	events := target.Events()
+	start, ok := firstStart(events)
+	if !ok {
+		return errors.New("session has no start record")
+	}
+	wq := recordedWq(events, start)
+	if serverWindow < wq {
+		return fmt.Errorf("server window %d is below recorded working window %d", serverWindow, wq)
+	}
+	req := ctxmgr.Compile(events)
+	if req.MaxTokens <= 0 {
+		req.MaxTokens = config.R(wq)
+	}
+	results := pendingInterruptResults(events)
+	previewEvents := append([]core.Event(nil), events...)
+	for i := range results {
+		previewEvents = append(previewEvents, &results[i])
+	}
+	compiled := ctxmgr.Compile(previewEvents)
+	if compiled.Tools == nil {
+		compiled.Tools = a.tools.Schemas()
+	}
+	estimate, err := a.estimate(ctx, model, nil, compiled)
+	if err != nil {
+		return err
+	}
+	message := estimateMessage("Resume", estimate)
+	if !awaitConfirm(ctx, a.events, message) {
+		return nil
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	for i := range results {
+		if err := target.Append(&results[i]); err != nil {
+			return err
+		}
+	}
+	if start.Model != "" && modelName != start.Model {
+		if err := target.Append(&core.Trace{Kind: "warn", Text: fmt.Sprintf("session model changed from %s to %s", start.Model, modelName)}); err != nil {
+			return err
+		}
+	}
+	if err := target.Append(&core.Trace{Kind: "resume", Text: message}); err != nil {
+		return err
+	}
+	a.mu.Lock()
+	iterationCap, toolCallCap := a.options.IterationCap, a.options.ToolCallCap
+	a.mu.Unlock()
+	build := LifecycleBuild{Options: Options{Params: req.Params, Budget: ctxmgr.NewBudget(wq), MaxTokens: req.MaxTokens, IterationCap: iterationCap, ToolCallCap: toolCallCap}, Model: model, ModelName: modelName, Quant: quant}
+	if l.Activate != nil {
+		build.Activate = l.Activate
+	}
+	a.activate(target, build, wq)
+	keep = true
+	if active != nil && activeID != id {
+		if err := active.Close(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 // Reload prepares a new head and waits for cache cost confirmation.
-func (a *Agent) Reload() error { return errLifecycleUnavailable }
+func (a *Agent) Reload() error {
+	ctx, finish, err := a.beginLifecycle()
+	if err != nil {
+		return err
+	}
+	defer finish()
+	l := a.lifecycleConfig()
+	if l.Build == nil {
+		return errors.New("session lifecycle is unavailable")
+	}
+	candidate, err := l.Build(ctx)
+	if err != nil {
+		return err
+	}
+	active, _ := a.snapshotState()
+	if active == nil {
+		return errors.New("active session is unavailable")
+	}
+	previous := ctxmgr.Compile(active.Events())
+	next := ctxmgr.Compile([]core.Event{candidate.Start})
+	estimate, err := a.estimate(ctx, candidate.Model, &previous, next)
+	if err != nil {
+		return err
+	}
+	message := estimateMessage("Reload", estimate)
+	if !awaitConfirm(ctx, a.events, message) {
+		return nil
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	snapshot := candidate.Start.HeadSnapshot
+	snapshot.W, snapshot.Ceiling, snapshot.Wq = candidate.Start.W, candidate.Start.Ceiling, candidate.Start.Wq
+	if err := active.Append(&core.Trace{Kind: "reload", Text: message, Head: &snapshot}); err != nil {
+		return err
+	}
+	a.activate(active, candidate, candidate.Start.Wq)
+	return nil
+}
 
 // Sessions lists the workspace sessions.
-func (a *Agent) Sessions() ([]SessionInfo, error) { return nil, errLifecycleUnavailable }
+func (a *Agent) Sessions() ([]SessionInfo, error) {
+	l := a.lifecycleConfig()
+	if l.Store == nil {
+		return nil, errors.New("session lifecycle is unavailable")
+	}
+	return l.Store.List()
+}
 
 // CurrentSession returns a view of the active session.
-func (a *Agent) CurrentSession() SessionView { return SessionView{} }
+func (a *Agent) CurrentSession() SessionView {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return SessionView{ID: a.activeID, Model: a.activeModel, Quant: a.activeQuant, Wq: a.activeWq, Events: a.log.Events()}
+}
+
+func (a *Agent) activate(log SessionHandle, candidate LifecycleBuild, wq int) {
+	if candidate.Activate != nil {
+		candidate.Activate(log)
+	} else if a.lifecycle.Activate != nil {
+		a.lifecycle.Activate(log)
+	}
+	a.mu.Lock()
+	oldRate := a.lastPrefillRate
+	a.log, a.model, a.options = log, candidate.Model, candidate.Options
+	if a.options.InitialPrefillRate <= 0 {
+		a.options.InitialPrefillRate = oldRate
+	}
+	a.lastPrefillRate = oldRate
+	a.foldCounts = make(map[string]int)
+	a.foldWarned = false
+	a.lastCache = core.Timings{}
+	a.schemas = a.tools.Schemas()
+	a.activeID, a.activeModel, a.activeQuant, a.activeWq = log.ID(), candidate.ModelName, candidate.Quant, wq
+	a.mu.Unlock()
+}
+
+func (a *Agent) estimate(ctx context.Context, model Model, previous *core.Request, next core.Request) (PrefillEstimate, error) {
+	var old []core.Piece
+	var err error
+	if previous != nil {
+		old, err = countWithModel(ctx, model, *previous)
+		if err != nil {
+			return PrefillEstimate{}, err
+		}
+	}
+	current, err := countWithModel(ctx, model, next)
+	if err != nil {
+		return PrefillEstimate{}, err
+	}
+	tokens := len(current) - sharedPrefix(old, current)
+	if previous == nil {
+		tokens = len(current)
+	}
+	estimate := PrefillEstimate{Tokens: tokens}
+	a.mu.Lock()
+	rate := a.lastPrefillRate
+	a.mu.Unlock()
+	if tokens == 0 {
+		seconds := 0.0
+		estimate.Seconds = &seconds
+	} else if validPrefillRate(rate) {
+		seconds := float64(tokens) / rate
+		estimate.Seconds = &seconds
+	}
+	return estimate, nil
+}
+
+func countWithModel(ctx context.Context, model Model, req core.Request) ([]core.Piece, error) {
+	prompt, err := model.Render(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	return model.Tokenize(ctx, prompt)
+}
+
+func sharedPrefix(a, b []core.Piece) int {
+	i := 0
+	for i < len(a) && i < len(b) && a[i].ID == b[i].ID {
+		i++
+	}
+	return i
+}
+
+func estimateMessage(action string, estimate PrefillEstimate) string {
+	message := fmt.Sprintf("%s session? Re-prefill cost: %d tok", action, estimate.Tokens)
+	if estimate.Seconds != nil {
+		message += fmt.Sprintf(" · %.1fs", *estimate.Seconds)
+	}
+	return message
+}
+
+func awaitConfirm(ctx context.Context, events chan Event, message string) bool {
+	reply := make(chan Answer, 1)
+	select {
+	case events <- Ask{Kind: Confirm, Message: message, Reply: reply}:
+	case <-ctx.Done():
+		return false
+	}
+	select {
+	case answer, ok := <-reply:
+		return ok && answer.Allow
+	case <-ctx.Done():
+		return false
+	}
+}
+
+func firstStart(events []core.Event) (*core.SessionStart, bool) {
+	if len(events) == 0 {
+		return nil, false
+	}
+	start, ok := events[0].(*core.SessionStart)
+	return start, ok && start != nil
+}
+
+func recordedWq(events []core.Event, start *core.SessionStart) int {
+	wq := start.Wq
+	for _, event := range events {
+		if trace, ok := event.(*core.Trace); ok && trace != nil && trace.Head != nil {
+			if trace.Head.Wq > 0 {
+				wq = trace.Head.Wq
+			}
+		}
+	}
+	return wq
+}
+
+func pendingInterruptResults(events []core.Event) []core.ToolResult {
+	const message = "interrupted before completion; the command may or may not have run"
+	var pending []core.ToolResult
+	for i, event := range events {
+		assistant, ok := event.(*core.Assistant)
+		if !ok || assistant == nil {
+			continue
+		}
+		calls := map[string]bool{}
+		for _, call := range assistant.ToolCalls {
+			calls[call.ID] = true
+		}
+		for _, later := range events[i+1:] {
+			if _, next := later.(*core.Assistant); next {
+				break
+			}
+			if result, ok := later.(*core.ToolResult); ok && result != nil {
+				delete(calls, result.CallID)
+			}
+		}
+		for _, call := range assistant.ToolCalls {
+			if calls[call.ID] {
+				pending = append(pending, core.ToolResult{CallID: call.ID, Text: message, Summary: message, IsError: true})
+				delete(calls, call.ID)
+			}
+		}
+	}
+	return pending
+}

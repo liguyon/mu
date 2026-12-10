@@ -34,6 +34,9 @@ type Session struct {
 	mu           sync.Mutex
 }
 
+// Directory returns the session directory owned by this writer.
+func (s *Session) Directory() string { return s.dir }
+
 // Create initializes an empty session under the workspace.
 func Create(workspace string) (*Session, error) {
 	root, err := filepath.Abs(filepath.Join(workspace, ".mu", "sessions"))

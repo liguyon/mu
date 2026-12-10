@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/liguyon/mu/internal/agent"
@@ -30,14 +32,85 @@ const (
 )
 
 type startupResolver struct {
-	*session.Session
-	*skill.Registry
+	log      *session.Session
+	registry *skill.Registry
+	mu       sync.RWMutex
 }
+
+func (r *startupResolver) Set(log *session.Session, registry *skill.Registry) {
+	r.mu.Lock()
+	r.log, r.registry = log, registry
+	r.mu.Unlock()
+}
+func (r *startupResolver) ArtifactPath(id string) string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if r.log == nil {
+		return ""
+	}
+	return r.log.ArtifactPath(id)
+}
+func (r *startupResolver) SkillBody(name string) (string, string, error) {
+	r.mu.RLock()
+	registry := r.registry
+	r.mu.RUnlock()
+	if registry == nil {
+		return "", "", errors.New("skill registry is unavailable")
+	}
+	return registry.SkillBody(name)
+}
+
+type workspaceLog struct {
+	*session.Session
+	id string
+}
+
+func (l *workspaceLog) ID() string { return l.id }
+
+type workspaceSessionStore struct{ workspace string }
+
+func (s workspaceSessionStore) Create() (agent.SessionHandle, error) {
+	log, err := session.Create(s.workspace)
+	if err != nil {
+		return nil, err
+	}
+	return &workspaceLog{Session: log, id: filepath.Base(logDir(log))}, nil
+}
+func (s workspaceSessionStore) Open(id string) (agent.SessionHandle, error) {
+	list, err := session.List(s.workspace)
+	if err != nil {
+		return nil, err
+	}
+	for _, info := range list {
+		if filepath.Base(info.Dir) == id {
+			log, openErr := session.Open(info.Dir)
+			if openErr != nil {
+				return nil, openErr
+			}
+			return &workspaceLog{Session: log, id: id}, nil
+		}
+	}
+	return nil, fmt.Errorf("session %q not found", id)
+}
+func (s workspaceSessionStore) List() ([]agent.SessionInfo, error) {
+	list, err := session.List(s.workspace)
+	if err != nil {
+		return nil, err
+	}
+	result := make([]agent.SessionInfo, 0, len(list))
+	for _, info := range list {
+		result = append(result, agent.SessionInfo{ID: filepath.Base(info.Dir), StartedAt: info.StartedAt, Model: info.Model, FirstUserLine: info.FirstUserLine, PeakTokens: info.PeakTokens})
+	}
+	return result, nil
+}
+
+func logDir(log *session.Session) string { return log.Directory() }
 
 func start(ctx context.Context, workspace string) (*agent.Agent, ui.FooterInfo, error) {
 	return startWithDiagnostics(ctx, workspace, os.Stderr)
 }
 
+//nolint:cyclop // Startup validates and wires the complete session boundary.
 func startWithDiagnostics(ctx context.Context, workspace string, diagnostics io.Writer) (*agent.Agent, ui.FooterInfo, error) {
 	cfg, err := config.Load()
 	if err != nil {
@@ -122,16 +195,43 @@ func startWithDiagnostics(ctx context.Context, workspace string, diagnostics io.
 	}); err != nil {
 		return nil, ui.FooterInfo{}, errors.Join(fmt.Errorf("record session start: %w", err), log.Close())
 	}
-	*resolver = startupResolver{Session: log, Registry: head.skills}
+	resolver.Set(log, head.skills)
 	initialPrefillRate := probeTimings.PrefillPerSec
-	return agent.New(client, log, runner, policy.ForWorkspace(workspace), agent.Options{
+	current := &workspaceLog{Session: log, id: filepath.Base(log.Directory())}
+	a := agent.New(client, current, runner, policy.ForWorkspace(workspace), agent.Options{
 		Params:             params,
 		Budget:             budget,
 		MaxTokens:          completionLimit,
 		IterationCap:       cfg.IterationCap,
 		ToolCallCap:        cfg.ToolCallCap,
 		InitialPrefillRate: initialPrefillRate,
-	}), ui.FooterInfo{
+	})
+	a.ConfigureLifecycle(agent.Lifecycle{
+		Store: workspaceSessionStore{workspace: workspace},
+		Build: func(buildCtx context.Context) (agent.LifecycleBuild, error) {
+			return buildLifecycle(buildCtx, workspace, diagnostics, resolver)
+		},
+		Probe: func(probeCtx context.Context) (agent.Model, string, string, int, error) {
+			currentCfg, cfgErr := config.Load()
+			if cfgErr != nil {
+				return nil, "", "", 0, cfgErr
+			}
+			probeClient := server.New(currentCfg.ServerURL)
+			propsCtx, cancel := context.WithTimeout(probeCtx, propsTimeout)
+			defer cancel()
+			freshProps, probeErr := probeClient.Props(propsCtx)
+			if probeErr != nil {
+				return nil, "", "", 0, probeErr
+			}
+			return probeClient, freshProps.Model, freshProps.Quant, freshProps.Window, nil
+		},
+		Activate: func(handle agent.SessionHandle) {
+			if wrapped, ok := handle.(*workspaceLog); ok {
+				resolver.Set(wrapped.Session, head.skills)
+			}
+		},
+	}, current, props.Model, props.Quant, window)
+	return a, ui.FooterInfo{
 		Workspace: workspace, Model: props.Model, Quant: props.Quant, Wq: window,
 		PromptCap: budget.PromptCap, FoldTrigger: config.FoldTrigger(window),
 	}, nil
@@ -152,6 +252,79 @@ func startupWindow(cfg config.Config, serverWindow int) (int, int, error) {
 		neededWindow = next
 	}
 	return 0, 0, fmt.Errorf("reported per-slot context window %d leaves working window %d after reserving reasoning budget %d; need at least %d raw tokens to leave the required %d-token working window (increase --ctx-size or use fewer slots)", serverWindow, window, reasoningBudget, neededWindow, config.MinimumWindow)
+}
+
+func buildLifecycle(ctx context.Context, workspace string, diagnostics io.Writer, resolver *startupResolver) (agent.LifecycleBuild, error) {
+	cfg, err := config.Load()
+	if err != nil {
+		return agent.LifecycleBuild{}, err
+	}
+	client := server.New(cfg.ServerURL)
+	propsCtx, cancel := context.WithTimeout(ctx, propsTimeout)
+	props, err := client.Props(propsCtx)
+	cancel()
+	if err != nil {
+		return agent.LifecycleBuild{}, fmt.Errorf("connect to llama-server at %s: %w", cfg.ServerURL, err)
+	}
+	if props.Window < config.MinimumWindow {
+		return agent.LifecycleBuild{}, fmt.Errorf("per-slot context window %d is below the required %d", props.Window, config.MinimumWindow)
+	}
+	window, reasoningBudget, err := startupWindow(cfg, props.Window)
+	if err != nil {
+		return agent.LifecycleBuild{}, err
+	}
+	budget := ctxmgr.NewBudget(window)
+	reasoningEnabled := cfg.Reasoning == config.ReasoningBudget
+	params := core.Params{ChatTemplateKwargs: map[string]any{"enable_thinking": reasoningEnabled}}
+	if reasoningEnabled {
+		params.ReasoningBudget = &reasoningBudget
+		params.ReasoningBudgetMessage = answerNowMessage
+	}
+	runner := tool.New(workspace, resolver)
+	completionLimit := budget.Reserve + reasoningBudget
+	req := core.Request{Params: params, Tools: runner.Schemas(), MaxTokens: completionLimit}
+	schemaData, err := json.Marshal(req.Tools)
+	if err != nil {
+		return agent.LifecycleBuild{}, fmt.Errorf("encode tool schemas: %w", err)
+	}
+	if err = json.Unmarshal(schemaData, &req.Tools); err != nil {
+		return agent.LifecycleBuild{}, fmt.Errorf("normalize tool schemas: %w", err)
+	}
+	head, err := buildHead(ctx, client, workspace, req, diagnostics)
+	if err != nil {
+		return agent.LifecycleBuild{}, err
+	}
+	headLimit := config.HeadCap(window)
+	if head.tokens.total > headLimit {
+		return agent.LifecycleBuild{}, fmt.Errorf("session head exceeds its token cap (%s)", head.tokens.report(headLimit))
+	}
+	probe := req
+	probe.Messages = []core.Message{{Role: core.RoleSystem, Content: head.system}, {Role: core.RoleUser, Content: startupProbeInput}}
+	probe.MaxTokens = 1
+	if reasoningEnabled {
+		probe.Params.ReasoningBudget = new(1)
+		probe.MaxTokens = 48
+	}
+	probeCtx, cancelProbe := context.WithTimeout(ctx, startupProbeTimeout)
+	timings, err := startupProbe(probeCtx, client, probe, reasoningEnabled)
+	cancelProbe()
+	if err != nil {
+		return agent.LifecycleBuild{}, fmt.Errorf("startup probe: %w", err)
+	}
+	if _, err := fmt.Fprintf(diagnostics, "Session head (%s)\n", head.tokens.report(headLimit)); err != nil {
+		return agent.LifecycleBuild{}, fmt.Errorf("report session head budget: %w", err)
+	}
+	start := &core.SessionStart{Head: head.system, ToolSchemaHash: head.schemaHash, ToolSchemas: req.Tools,
+		RequestSettings: &core.RequestSettings{Params: params, MaxTokens: completionLimit}, StartedAt: time.Now().UTC(),
+		Model: props.Model, W: props.Window, Ceiling: cfg.Ceiling, Wq: window}
+	options := agent.Options{Params: params, Budget: budget, MaxTokens: completionLimit, IterationCap: cfg.IterationCap,
+		ToolCallCap: cfg.ToolCallCap, InitialPrefillRate: timings.PrefillPerSec}
+	return agent.LifecycleBuild{Start: start, Options: options, Model: client, ModelName: props.Model, Quant: props.Quant,
+		Activate: func(handle agent.SessionHandle) {
+			if wrapped, ok := handle.(*workspaceLog); ok {
+				resolver.Set(wrapped.Session, head.skills)
+			}
+		}}, nil
 }
 
 func startupProbe(ctx context.Context, client *server.Client, probe core.Request, requireReasoning bool) (core.Timings, error) {

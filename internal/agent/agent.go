@@ -89,7 +89,16 @@ type Input struct {
 }
 
 // Agent is the UI-facing turn facade.
+//
+//nolint:govet // Request and lifecycle state are kept grouped for safe handoffs.
 type Agent struct {
+	foldWarned      bool
+	lifecycleBusy   bool
+	activeWq        int
+	lastPrefillRate float64
+	lastCache       core.Timings
+	options         Options
+	mu              sync.Mutex
 	model           Model
 	policy          Policy
 	tools           Tools
@@ -99,11 +108,11 @@ type Agent struct {
 	notified        <-chan struct{}
 	foldCounts      map[string]int
 	schemas         []core.ToolSchema
-	options         Options
-	lastCache       core.Timings
-	lastPrefillRate float64
-	mu              sync.Mutex
-	foldWarned      bool
+	lifecycleCancel context.CancelFunc
+	lifecycle       Lifecycle
+	activeID        string
+	activeModel     string
+	activeQuant     string
 }
 
 // New attaches the agent to an initialized session.
@@ -135,7 +144,7 @@ func (a *Agent) Events() <-chan Event {
 func (a *Agent) Submit(input Input) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.cancel != nil {
+	if a.cancel != nil || a.lifecycleBusy {
 		return errors.New("agent is busy")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -153,5 +162,8 @@ func (a *Agent) Interrupt() {
 	defer a.mu.Unlock()
 	if a.cancel != nil {
 		a.cancel()
+	}
+	if a.lifecycleCancel != nil {
+		a.lifecycleCancel()
 	}
 }

@@ -19,6 +19,9 @@ type HeadSnapshot struct {
 	Head            string           `json:"head"`
 	ToolSchemaHash  string           `json:"tool_schema_hash"`
 	ToolSchemas     []ToolSchema     `json:"tool_schemas,omitzero"`
+	W               int              `json:"w,omitzero"`
+	Ceiling         int              `json:"ceiling,omitzero"`
+	Wq              int              `json:"wq,omitzero"`
 }
 
 // RequestSettings holds the frozen generation settings for a head snapshot.
