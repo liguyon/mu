@@ -34,7 +34,7 @@
     },
     {
       "Role": "tool",
-      "Content": "First note.",
+      "Content": "Masked first result.",
       "ToolCallID": "call-1",
       "ToolCalls": []
     },

@@ -1,0 +1,17 @@
+{"type":"session_start","started_at":"2026-12-10T12:00:00Z","model":"test-model","w":32768,"ceiling":16384,"wq":16384,"head":"Initial instructions.","tool_schema_hash":"initial-hash","request_settings":{"params":{"Slot":2,"ChatTemplateKwargs":{"enable_thinking":false}},"max_tokens":2048},"tool_schemas":[{"Name":"read","Description":"Initial read schema.","Parameters":{"type":"object"}}]}
+{"type":"user","text":"Update the notes.","display":"Original command"}
+{"type":"assistant","content":"I will update and verify them.","raw_tool_calls":[{"id":"shared","name":"write","arguments":"broken raw JSON"}],"tool_calls":[{"id":"shared","name":"write","arguments":"{\"path\":\"notes.txt\",\"content\":\"large new content\"}"},{"id":"modify","name":"edit","arguments":"{\"path\":\"index.txt\",\"old_string\":\"old\",\"new_string\":\"new\"}"},{"id":"reference","name":"read","arguments":"{\"path\":\"reference.txt\"}"}]}
+{"type":"tool_result","call_id":"shared","text":"Wrote a large note.","artifact_id":"a1","summary":"Display-only write summary."}
+{"type":"request_metrics","usage":{"PromptTokens":250},"preflight_tokens":250,"used_context":260}
+{"type":"tool_result","call_id":"modify","text":"Old text was absent. Rest of the error.","is_error":true}
+{"type":"trace","kind":"warn","text":"Display-only warning."}
+{"type":"tool_result","call_id":"reference","text":"Reference text."}
+{"type":"assistant","content":"The note is ready."}
+{"type":"user","text":"Check the note again."}
+{"type":"assistant","content":"","tool_calls":[{"id":"shared","name":"read","arguments":"{\"path\":\"notes.txt\"}"}]}
+{"type":"tool_result","call_id":"shared","text":"Note readback.","artifact_id":"a2"}
+{"type":"fold","masks":[{"event_index":2,"call_id":"shared","text":"write notes.txt · \"updated\""},{"event_index":2,"call_id":"modify","text":"edit index.txt · failed"},{"event_index":3,"text":"write notes.txt · first summary"},{"event_index":5,"call_id":"modify","text":"edit index.txt · failed: Old text was absent."}]}
+{"type":"assistant","content":"Verified the note."}
+{"type":"trace","kind":"reload","text":"Display-only reload notice.","head":{"head":"Reloaded instructions.","tool_schema_hash":"reloaded-hash","request_settings":{"params":{"Slot":0,"ChatTemplateKwargs":{"enable_thinking":true,"style":"brief"},"Temperature":0.4,"Seed":7,"ReasoningBudget":128,"ReasoningBudgetMessage":"Answer now."},"max_tokens":2176},"tool_schemas":[{"Name":"read","Description":"Reloaded read schema.","Parameters":{"type":"object","properties":{"path":{"type":"string"}}}}]}}
+{"type":"fold","masks":[{"event_index":3,"text":"write notes.txt · final summary"},{"event_index":11,"call_id":"shared","text":"read notes.txt · lines 1-3"}]}
+{"type":"user","text":"Summarize the verification."}

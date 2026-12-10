@@ -12,12 +12,13 @@ type Event interface {
 	isEvent()
 }
 
-// HeadSnapshot stores the complete system message and a fingerprint of the
-// tool schemas used with it.
+// HeadSnapshot stores the complete system message, request settings, and tool
+// schemas with their fingerprint.
 type HeadSnapshot struct {
 	RequestSettings *RequestSettings `json:"request_settings,omitempty"`
 	Head            string           `json:"head"`
 	ToolSchemaHash  string           `json:"tool_schema_hash"`
+	ToolSchemas     []ToolSchema     `json:"tool_schemas,omitzero"`
 }
 
 // RequestSettings holds the frozen generation settings for a head snapshot.
@@ -29,11 +30,11 @@ type RequestSettings struct {
 // SessionStart records the context limits and initial head of a session.
 type SessionStart struct {
 	StartedAt time.Time `json:"started_at"`
+	Model     string    `json:"model"`
 	HeadSnapshot
-	Model   string `json:"model"`
-	W       int    `json:"w"`
-	Ceiling int    `json:"ceiling"`
-	Wq      int    `json:"wq"`
+	W       int `json:"w"`
+	Ceiling int `json:"ceiling"`
+	Wq      int `json:"wq"`
 }
 
 // User records the exact model-visible input and optional display and artifact

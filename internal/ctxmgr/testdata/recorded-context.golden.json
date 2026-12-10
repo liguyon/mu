@@ -1,0 +1,45 @@
+{
+  "Params": {
+    "Temperature": 0.4,
+    "TopP": null,
+    "TopK": null,
+    "MinP": null,
+    "Seed": 7,
+    "ChatTemplateKwargs": {"enable_thinking": true, "style": "brief"},
+    "ReasoningBudget": 128,
+    "ReasoningBudgetMessage": "Answer now.",
+    "Slot": 0
+  },
+  "Messages": [
+    {"Role":"system","Content":"Reloaded instructions.","ToolCallID":"","ToolCalls":[]},
+    {"Role":"user","Content":"Update the notes.","ToolCallID":"","ToolCalls":[]},
+    {
+      "Role": "assistant",
+      "Content": "I will update and verify them.",
+      "ToolCallID": "",
+      "ToolCalls": [
+        {"id":"shared","name":"write","arguments":"{\"summary\":\"write notes.txt · \\\"updated\\\"\"}"},
+        {"id":"modify","name":"edit","arguments":"{\"summary\":\"edit index.txt · failed\"}"},
+        {"id":"reference","name":"read","arguments":"{\"path\":\"reference.txt\"}"}
+      ]
+    },
+    {"Role":"tool","Content":"write notes.txt · final summary","ToolCallID":"shared","ToolCalls":[]},
+    {"Role":"tool","Content":"edit index.txt · failed: Old text was absent.","ToolCallID":"modify","ToolCalls":[]},
+    {"Role":"tool","Content":"Reference text.","ToolCallID":"reference","ToolCalls":[]},
+    {"Role":"assistant","Content":"The note is ready.","ToolCallID":"","ToolCalls":[]},
+    {"Role":"user","Content":"Check the note again.","ToolCallID":"","ToolCalls":[]},
+    {
+      "Role": "assistant",
+      "Content": "",
+      "ToolCallID": "",
+      "ToolCalls": [{"id":"shared","name":"read","arguments":"{\"path\":\"notes.txt\"}"}]
+    },
+    {"Role":"tool","Content":"read notes.txt · lines 1-3","ToolCallID":"shared","ToolCalls":[]},
+    {"Role":"assistant","Content":"Verified the note.","ToolCallID":"","ToolCalls":[]},
+    {"Role":"user","Content":"Summarize the verification.","ToolCallID":"","ToolCalls":[]}
+  ],
+  "Tools": [
+    {"Parameters":{"properties":{"path":{"type":"string"}},"type":"object"},"Name":"read","Description":"Reloaded read schema."}
+  ],
+  "MaxTokens": 2176
+}
