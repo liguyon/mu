@@ -146,6 +146,47 @@ func TestRenderAndStreamReplay(t *testing.T) {
 		})
 }
 
+func TestRenderAndStreamSendStableJSON(t *testing.T) {
+	bodies := make(chan []byte, 1)
+	capture := func(next http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				t.Errorf("read %s request: %v", r.URL.Path, err)
+			}
+			bodies <- body
+			next(w, r)
+		}
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST "+renderPath, capture(replay(t, nil, jsonContent, fixture(t, "apply-template.response.json"))))
+	mux.HandleFunc("POST "+chatPath, capture(replay(t, nil, eventStream, fixture(t, "chat-tool-call.response.sse"))))
+	client := testClient(t, mux)
+	req := toolRequest()
+
+	if _, err := client.Render(t.Context(), req); err != nil {
+		t.Fatal(err)
+	}
+	want := <-bodies
+
+	// The chat template renders tool schema fields in their wire order.
+	for range 12 {
+		if _, err := client.Render(t.Context(), req); err != nil {
+			t.Fatal(err)
+		}
+		if got := <-bodies; !bytes.Equal(got, want) {
+			t.Fatalf("Render sent different JSON for the same request:\nfirst: %s\nagain: %s", want, got)
+		}
+		if _, err := client.Stream(t.Context(), req, nil); err != nil {
+			t.Fatal(err)
+		}
+		if got := <-bodies; !bytes.Equal(got, want) {
+			t.Fatalf("Render and Stream sent different JSON for the same request:\nrender: %s\nstream: %s", want, got)
+		}
+	}
+}
+
 func TestCounterReplay(t *testing.T) {
 	renderBody := fixture(t, "apply-template.response.json")
 	tokenizeBody := fixture(t, "tokenize.request.json")

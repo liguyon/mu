@@ -101,7 +101,8 @@ func (c *Client) readJSON(ctx context.Context, method, path string, body any, ds
 func (c *Client) open(ctx context.Context, method, path string, body any) (*http.Response, error) {
 	var payload io.Reader
 	if body != nil {
-		data, err := json.Marshal(body)
+		// Chat templates can render tool schema keys in wire order.
+		data, err := json.Marshal(body, json.Deterministic(true))
 		if err != nil {
 			return nil, fmt.Errorf("%s: encode request: %w", path, err)
 		}
