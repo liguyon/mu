@@ -24,16 +24,32 @@ func TestPromptPolicy(t *testing.T) {
 
 func TestApprovalDenial(t *testing.T) {
 	t.Parallel()
+	t.Run("with reason", func(t *testing.T) {
+		t.Parallel()
+		checkApprovalDenial(t, "leave the original text")
+	})
+	t.Run("without reason", func(t *testing.T) {
+		t.Parallel()
+		checkApprovalDenial(t, "")
+	})
+}
+
+func checkApprovalDenial(t *testing.T, reason string) {
+	t.Helper()
 	call := core.ToolCall{ID: "edit-1", Name: "edit", Arguments: `{"path":"note.txt","old_string":"before","new_string":"after"}`}
 	model := &scriptedModel{steps: []modelStep{reply("", call), reply("Okay")}}
 	f := newFixture(t, model, 2)
 	submit(t, f.agent, agent.Input{Text: "Edit the note"})
-	const reason = "leave the original text"
 	answer(t, awaitEvent[agent.Ask](t, f.agent), call, agent.Answer{Reason: reason})
 	checkStop(t, f, awaitEvent[agent.Done](t, f.agent), agent.ModelFinished, "model finished")
 	got := results(f.log)
-	if len(got) != 1 || got[0].CallID != call.ID || !got[0].IsError || !strings.Contains(got[0].Text, reason) {
-		t.Fatalf("expected one denial error containing %q, got %v", reason, got)
+	if len(got) != 1 || got[0].CallID != call.ID || !got[0].IsError {
+		t.Fatalf("results = %+v, want one paired denial error", got)
+	}
+	for _, fragment := range []string{"user denied", reason, "ask the user how to proceed"} {
+		if !strings.Contains(strings.ToLower(got[0].Text), fragment) {
+			t.Errorf("denial result %q does not contain %q", got[0].Text, fragment)
+		}
 	}
 	if len(model.streamed) != 2 {
 		t.Fatalf("stream count = %d, want 2", len(model.streamed))

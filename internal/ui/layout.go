@@ -46,11 +46,7 @@ func (m *model) prompt() ([]string, *tea.Cursor) {
 	case m.approval != nil && m.approval.denying:
 		return m.approval.reason.view("reason › ", m.width, editorRows)
 	case m.approval != nil:
-		const choices = "y allow once · n deny"
-		if m.width < ansi.StringWidth(choices) {
-			return []string{fitLine("y/n", m.width)}, nil
-		}
-		return []string{choices}, nil
+		return approvalChoices(m.width, m.approval.canAllowAlways), nil
 	default:
 		rows, cursor := m.input.view("› ", m.width, editorRows)
 		if m.busy {
@@ -59,6 +55,20 @@ func (m *model) prompt() ([]string, *tea.Cursor) {
 		styleInputRows(rows, m.width, m.lightBackground)
 		return rows, cursor
 	}
+}
+
+func approvalChoices(width int, canAllowAlways bool) []string {
+	choices, compact, keys := "y allow once · n deny", "y/n", "yn"
+	if canAllowAlways {
+		choices, compact, keys = "y allow once · a allow always · n deny", "y/a/n", "yan"
+	}
+	if width >= ansi.StringWidth(choices) {
+		return []string{choices}
+	}
+	if width >= len(compact) {
+		return []string{compact}
+	}
+	return strings.Split(ansi.Hardwrap(keys, width, true), "\n")
 }
 
 func styleInputRows(rows []string, width int, lightBackground bool) {

@@ -62,18 +62,8 @@ func (a *Agent) processCall(ctx context.Context, prepared preparedCall) turnStop
 		})
 	}
 	if a.policy.Check(call) == Prompt {
-		answer := a.askApproval(ctx, call)
-		if ctx.Err() != nil {
-			return turnStop{reason: UserInterrupt}
-		}
-		if !answer.Allow {
-			message := "permission denied"
-			if answer.Reason != "" {
-				message += ": " + answer.Reason
-			}
-			return a.recordOutput(ctx, call.ID, core.ToolOutput{
-				Kind: core.ToolOutputOther, Raw: message, Summary: strings.Join(strings.Fields(message), " "), IsError: true,
-			}, false)
+		if approved, stop := a.approve(ctx, call); !approved {
+			return stop
 		}
 	}
 	a.events <- State{Activity: "running " + call.Name}
@@ -83,11 +73,44 @@ func (a *Agent) processCall(ctx context.Context, prepared preparedCall) turnStop
 	return a.recordOutput(ctx, call.ID, a.tools.Run(ctx, call), true)
 }
 
-func (a *Agent) askApproval(ctx context.Context, call core.ToolCall) Answer {
+func (a *Agent) approve(ctx context.Context, call core.ToolCall) (bool, turnStop) {
+	policy, ok := a.policy.(permanentApprovalPolicy)
+	canSave := ok && policy.CanAllowAlways(call)
+	answer := a.askApproval(ctx, call, canSave)
+	if ctx.Err() != nil {
+		return false, turnStop{reason: UserInterrupt}
+	}
+
+	var message string
+	switch {
+	case !answer.Allow:
+		message = "The user denied this tool call. Ask the user how to proceed."
+		if answer.Reason != "" {
+			message += "\nUser's reason: " + answer.Reason
+		}
+	case answer.AllowAlways:
+		if !canSave {
+			message = "Permanent approval is unavailable for this call. Request allow once."
+		} else if err := policy.AllowAlways(call); err != nil {
+			message = fmt.Sprintf("Could not save permanent approval (%v). Request allow once.", err)
+		}
+	}
+	if ctx.Err() != nil {
+		return false, turnStop{reason: UserInterrupt}
+	}
+	if message == "" {
+		return true, turnStop{}
+	}
+	return false, a.recordOutput(ctx, call.ID, core.ToolOutput{
+		Kind: core.ToolOutputOther, Raw: message, Summary: strings.Join(strings.Fields(message), " "), IsError: true,
+	}, false)
+}
+
+func (a *Agent) askApproval(ctx context.Context, call core.ToolCall, canSave bool) Answer {
 	reply := make(chan Answer, 1)
 	a.events <- State{Activity: "awaiting approval"}
 	select {
-	case a.events <- Ask{Kind: Approval, Call: call, Reply: reply}:
+	case a.events <- Ask{Kind: Approval, Call: call, Reply: reply, CanAllowAlways: canSave}:
 	case <-ctx.Done():
 		return Answer{}
 	}

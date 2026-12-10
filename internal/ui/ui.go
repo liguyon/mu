@@ -110,7 +110,9 @@ func (m *model) onEvent(event agent.Event) {
 		m.activity = event.Activity
 	case agent.Ask:
 		if m.busy && !m.canceled && event.Kind == agent.Approval {
-			m.approval = &approval{preview: approvalPreview(event.Call), reply: event.Reply}
+			m.approval = &approval{
+				preview: approvalPreview(event.Call), reply: event.Reply, canAllowAlways: event.CanAllowAlways,
+			}
 			m.transcript.showPreview = true
 		}
 	case agent.Done:

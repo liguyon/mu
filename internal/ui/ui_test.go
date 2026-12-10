@@ -87,6 +87,34 @@ func TestApproval(t *testing.T) {
 	})
 }
 
+func TestAllowAlwaysChoice(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name      string
+		arguments string
+		canSave   bool
+	}{
+		{name: "single command", arguments: `{"command":"printf %s preview"}`, canSave: true},
+		{name: "pipeline", arguments: `{"command":"printf %s preview | cat"}`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			d := openUI(t)
+			reply := d.approvalWithOptions("bash", tt.arguments, tt.canSave)
+			if tt.canSave {
+				d.shows("y allow once", "a allow always", "n deny")
+				d.typeText("a")
+				checkReply(t, reply, agent.Answer{Allow: true, AllowAlways: true})
+				return
+			}
+			d.hides("allow always")
+			d.typeText("a")
+			d.typeText("y")
+			checkReply(t, reply, agent.Answer{Allow: true})
+		})
+	}
+}
+
 func TestInterruptAndQuit(t *testing.T) {
 	t.Parallel()
 	d := openUI(t)
@@ -190,13 +218,19 @@ func (d *uiDriver) event(event agent.Event) {
 
 func (d *uiDriver) approval(name, arguments string) <-chan agent.Answer {
 	d.t.Helper()
+	return d.approvalWithOptions(name, arguments, false)
+}
+
+func (d *uiDriver) approvalWithOptions(name, arguments string, canSave bool) <-chan agent.Answer {
+	d.t.Helper()
 	d.typeText("try a tool")
 	d.key(tea.KeyEnter, 0)
 	d.event(agent.State{Activity: "awaiting approval"})
 	reply := make(chan agent.Answer, 2)
 	d.event(agent.Ask{
 		Kind: agent.Approval, Reply: reply,
-		Call: core.ToolCall{ID: "one", Name: name, Arguments: arguments},
+		Call:           core.ToolCall{ID: "one", Name: name, Arguments: arguments},
+		CanAllowAlways: canSave,
 	})
 	return reply
 }

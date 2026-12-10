@@ -57,18 +57,20 @@ const (
 	Confirm AskKind = "confirm"
 )
 
-// Answer approves one action or denies it with a reason.
+// Answer approves an action once or permanently, or denies it with a reason.
 type Answer struct {
-	Reason string
-	Allow  bool
+	Reason      string
+	Allow       bool
+	AllowAlways bool
 }
 
 // Ask carries a question and a channel that accepts one answer.
 type Ask struct {
-	Reply   chan Answer
-	Call    core.ToolCall
-	Kind    AskKind
-	Message string
+	Reply          chan Answer
+	Call           core.ToolCall
+	Kind           AskKind
+	Message        string
+	CanAllowAlways bool
 }
 
 // State carries the activity shown beside the input.

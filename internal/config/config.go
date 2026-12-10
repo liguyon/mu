@@ -78,32 +78,36 @@ func UserDir() (string, error) {
 	return dir, nil
 }
 
-// ApprovalSettings holds the live settings from config.toml and allow.toml.
+// ApprovalSettings holds the live approval settings from config.toml.
 type ApprovalSettings struct {
 	EditWriteApproval string   `toml:"edit_write_approval"`
 	BashAllowlist     []string `toml:"bash_allowlist"`
 }
 
-// LoadApproval reads the current approval settings and exact additions.
-func LoadApproval(dir string) (ApprovalSettings, []string, error) {
+// ApprovalAdditions holds the live additions from allow.toml.
+type ApprovalAdditions struct {
+	BashAllowlist      []string   `toml:"bash_allowlist,omitempty"`
+	BashExactApprovals [][]string `toml:"bash_exact_approvals,omitempty"`
+}
+
+// LoadApproval reads the current approval settings and additions.
+func LoadApproval(dir string) (ApprovalSettings, ApprovalAdditions, error) {
 	defaults := Defaults()
 	settings := ApprovalSettings{
 		EditWriteApproval: defaults.EditWriteApproval,
 		BashAllowlist:     defaults.BashAllowlist,
 	}
-	var additions struct {
-		BashAllowlist []string `toml:"bash_allowlist"`
-	}
+	var additions ApprovalAdditions
 	path := filepath.Join(dir, "config.toml")
 	configErr := decodeOptional(path, &settings)
 	allowErr := decodeOptional(filepath.Join(dir, "allow.toml"), &additions)
 	if err := errors.Join(configErr, allowErr); err != nil {
-		return ApprovalSettings{}, nil, err
+		return ApprovalSettings{}, ApprovalAdditions{}, err
 	}
 	if err := validateApproval(settings.EditWriteApproval); err != nil {
-		return ApprovalSettings{}, nil, fmt.Errorf("invalid %s: %w", path, err)
+		return ApprovalSettings{}, ApprovalAdditions{}, fmt.Errorf("invalid %s: %w", path, err)
 	}
-	return settings, additions.BashAllowlist, nil
+	return settings, additions, nil
 }
 
 func decodeOptional(path string, value any) error {

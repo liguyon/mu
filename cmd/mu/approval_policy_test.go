@@ -192,11 +192,21 @@ func serveApprovalCalls(t *testing.T, calls map[string]core.ToolCall) *httptest.
 
 func runApprovalCall(t *testing.T, a *agent.Agent, action string) (prompted, failed bool) {
 	t.Helper()
+	prompted, result := runApprovalDecision(t, a, action, func(agent.Ask) agent.Answer {
+		return agent.Answer{}
+	})
+	return prompted, result.IsError
+}
+
+func runApprovalDecision(t *testing.T, a *agent.Agent, action string, decide func(agent.Ask) agent.Answer) (bool, agent.ToolDone) {
+	t.Helper()
 	if err := a.Submit(agent.Input{Text: action}); err != nil {
 		t.Fatal(err)
 	}
 	timer := time.NewTimer(5 * time.Second)
 	defer timer.Stop()
+	var prompted bool
+	var result agent.ToolDone
 	var results int
 	for {
 		select {
@@ -207,15 +217,15 @@ func runApprovalCall(t *testing.T, a *agent.Agent, action string) (prompted, fai
 					t.Errorf("%s: unexpected approval event %+v", action, event)
 				}
 				prompted = true
-				event.Reply <- agent.Answer{}
+				event.Reply <- decide(event)
 			case agent.ToolDone:
-				failed = event.IsError
+				result = event
 				results++
 			case agent.Done:
 				if event.Reason != agent.ModelFinished || results != 1 {
 					t.Fatalf("%s: turn ended with %q and %d tool results", action, event.Reason, results)
 				}
-				return prompted, failed
+				return prompted, result
 			}
 		case <-timer.C:
 			a.Interrupt()

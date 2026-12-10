@@ -11,10 +11,11 @@ import (
 )
 
 type approval struct {
-	reply   chan<- agent.Answer
-	preview string
-	reason  editor
-	denying bool
+	reply          chan<- agent.Answer
+	preview        string
+	reason         editor
+	denying        bool
+	canAllowAlways bool
 }
 
 func (m *model) onApprovalKey(key tea.KeyPressMsg) {
@@ -30,6 +31,10 @@ func (m *model) onApprovalKey(key tea.KeyPressMsg) {
 	switch key.Keystroke() {
 	case "y":
 		m.answer(agent.Answer{Allow: true})
+	case "a":
+		if prompt.canAllowAlways {
+			m.answer(agent.Answer{Allow: true, AllowAlways: true})
+		}
 	case "n":
 		prompt.denying = true
 	}

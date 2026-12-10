@@ -79,6 +79,19 @@ func TestApprovalSettingsReplacementAndWorkspaceSymlink(t *testing.T) {
 	checkBash(t, p, command, agent.Prompt)
 }
 
+func TestExactApprovalRejectsTildeInAssignmentArgument(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	p := policy.ForWorkspace(t.TempDir())
+	literal := core.ToolCall{Name: "bash", Arguments: `{"command":"printf %s 'target=path:~'"}`}
+	expansion := core.ToolCall{Name: "bash", Arguments: `{"command":"printf %s target=path:~"}`}
+	if err := p.AllowAlways(literal); err != nil {
+		t.Fatal(err)
+	}
+	if p.CanAllowAlways(expansion) || p.Check(expansion) != agent.Prompt {
+		t.Fatal("the unquoted tilde expands and must require one-time approval")
+	}
+}
+
 func checkBash(t *testing.T, p *policy.Policy, command string, want agent.Verdict) {
 	t.Helper()
 	args, err := json.Marshal(map[string]string{"command": command})

@@ -35,20 +35,31 @@ func loadRules(defaults, additions []string) (rules, bool) {
 
 func (r *rules) addExact(entry string) bool {
 	file, err := parse(entry)
-	if err != nil || len(file.Stmts) != 1 {
+	if err != nil {
 		return false
 	}
-	stmt := file.Stmts[0]
-	call, ok := stmt.Cmd.(*syntax.CallExpr)
-	if !ok || stmt.Negated || stmt.Background || len(stmt.Redirs) > 0 || len(call.Assigns) > 0 {
-		return false
-	}
-	argv, ok := literalArgs(call.Args)
-	if !ok || len(argv) == 0 || argv[0] == "" {
+	argv, ok := simpleArgs(file)
+	if !ok {
 		return false
 	}
 	r.exact = append(r.exact, argv)
 	return true
+}
+
+func simpleArgs(file *syntax.File) ([]string, bool) {
+	if len(file.Stmts) != 1 {
+		return nil, false
+	}
+	stmt := file.Stmts[0]
+	call, ok := stmt.Cmd.(*syntax.CallExpr)
+	if !ok || stmt.Negated || stmt.Background || len(stmt.Redirs) > 0 || len(call.Assigns) > 0 {
+		return nil, false
+	}
+	argv, ok := literalArgs(call.Args)
+	if !ok || len(argv) == 0 || argv[0] == "" {
+		return nil, false
+	}
+	return argv, true
 }
 
 func parse(command string) (*syntax.File, error) {
@@ -58,14 +69,7 @@ func parse(command string) (*syntax.File, error) {
 	return syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(command), "")
 }
 
-func (r *rules) allow(command, workspace string) bool {
-	if !shellEnvironmentSafe(workspace) {
-		return false
-	}
-	file, err := parse(command)
-	if err != nil {
-		return false
-	}
+func (r *rules) allow(file *syntax.File, workspace string) bool {
 	var git, ripgrep, exact, sawCall bool
 	for node := range syntax.Preorder(file) {
 		if !safeNode(node) {
@@ -203,6 +207,11 @@ func unquotedExpansion(value string) bool {
 			i++
 		case '*', '?', '[', '{', '}':
 			return true
+		case '=', ':':
+			// Bash can expand a tilde in an assignment-shaped argument.
+			if i+1 < len(value) && value[i+1] == '~' {
+				return true
+			}
 		}
 	}
 	return false

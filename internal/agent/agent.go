@@ -50,6 +50,13 @@ type Policy interface {
 	Check(core.ToolCall) Verdict
 }
 
+// permanentApprovalPolicy adds the option of saving a pending approval.
+type permanentApprovalPolicy interface {
+	Policy
+	CanAllowAlways(core.ToolCall) bool
+	AllowAlways(core.ToolCall) error
+}
+
 // PromptPolicy is the temporary policy for the MVP tools.
 type PromptPolicy struct{}
 
