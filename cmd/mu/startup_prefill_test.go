@@ -1,0 +1,108 @@
+package main
+
+import (
+	"encoding/json/v2"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/liguyon/mu/internal/core"
+)
+
+func TestStartupMakesFullPrefillEstimateAvailable(t *testing.T) {
+	const finish = "data: " + `{"choices":[{"index":0,"finish_reason":"stop"}]}` + "\n\n"
+	const timing = "data: " + `{"timings":{"prompt_n":20,"prompt_ms":2000,"prompt_per_second":10}}` + "\n\n"
+	for _, tc := range []struct {
+		wantSeconds *float64
+		name        string
+		probeChunks string
+	}{
+		{name: "final probe speed", probeChunks: finish + timing, wantSeconds: new(0.5)},
+		{name: "provisional probe speed", probeChunks: timing + finish},
+		{name: "absent probe speed", probeChunks: finish},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setStartupConfig(t, prefillStartupServer(t, tc.probeChunks))
+			a, _, err := start(t.Context(), t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := core.Request{Messages: []core.Message{{Role: core.RoleSystem, Content: "replayed head"}}}
+			got, err := a.EstimatePrefill(t.Context(), nil, req)
+			if err != nil {
+				t.Fatalf("EstimatePrefill failed: %v", err)
+			}
+			if got.Tokens != 5 {
+				t.Errorf("Estimated tokens = %d, want all 5 rendered prompt tokens", got.Tokens)
+			}
+			switch {
+			case got.Seconds == nil && tc.wantSeconds == nil:
+			case tc.wantSeconds == nil:
+				t.Errorf("Estimated seconds = %g, want an unknown duration", *got.Seconds)
+			case got.Seconds == nil:
+				t.Errorf("Estimated duration is unknown, want %g seconds", *tc.wantSeconds)
+			case *got.Seconds != *tc.wantSeconds:
+				t.Errorf("Estimated seconds = %g, want %g", *got.Seconds, *tc.wantSeconds)
+			}
+		})
+	}
+}
+
+func prefillStartupServer(t *testing.T, probeChunks string) string {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /props", func(w http.ResponseWriter, _ *http.Request) {
+		writeResponse(t, w, "application/json", `{"model_alias":"prefill-test","default_generation_settings":{"n_ctx":24576}}`)
+	})
+	mux.HandleFunc("POST /apply-template", func(w http.ResponseWriter, r *http.Request) {
+		req, ok := readTurnRequest(w, r)
+		if !ok {
+			return
+		}
+		if len(req.Messages) == 1 && req.Messages[0].Content == "replayed head" {
+			writeResponse(t, w, "application/json", `{"prompt":"rendered resumed prompt"}`)
+			return
+		}
+		writeResponse(t, w, "application/json", `{"prompt":"startup"}`)
+	})
+	mux.HandleFunc("POST /tokenize", func(w http.ResponseWriter, r *http.Request) {
+		prefillStartupTokens(t, w, r)
+	})
+	mux.HandleFunc("POST /v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
+		req, ok := readTurnRequest(w, r)
+		if !ok {
+			return
+		}
+		if !isStartupProbe(req.Messages) {
+			t.Error("prefill estimate sent a generation request")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		writeResponse(t, w, "text/event-stream", probeChunks+"data: [DONE]\n\n")
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	return server.URL
+}
+
+func prefillStartupTokens(t *testing.T, w http.ResponseWriter, r *http.Request) {
+	t.Helper()
+	var req struct {
+		Content      string `json:"content"`
+		AddSpecial   bool   `json:"add_special"`
+		ParseSpecial bool   `json:"parse_special"`
+	}
+	if err := json.UnmarshalRead(r.Body, &req); err != nil {
+		t.Errorf("decode tokenize request: %v", err)
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	if req.Content != "rendered resumed prompt" {
+		writeResponse(t, w, "application/json", `{"tokens":[{"id":1,"piece":"startup"}]}`)
+		return
+	}
+	if !req.AddSpecial || !req.ParseSpecial {
+		t.Error("prefill estimate used different tokenization flags from request counting")
+	}
+	writeResponse(t, w, "application/json", `{"tokens":[{"id":1},{"id":2},{"id":3},{"id":4},{"id":5}]}`)
+}
