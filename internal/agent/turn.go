@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/liguyon/mu/internal/config"
@@ -19,6 +20,7 @@ type turnState struct {
 	toolLoop     toolLoop
 	timings      turnTimings
 	retriedEmpty bool
+	cutToolCalls bool
 }
 
 func (s turnStop) text() string {
@@ -101,10 +103,14 @@ func (a *Agent) iterate(ctx context.Context, state *turnState) turnStop {
 	if err != nil {
 		return modelFailure(ctx, ServerError, err)
 	}
-	return a.handleCompletion(ctx, completion, state)
+	return a.handleCompletion(ctx, completion, state, req.MaxTokens)
 }
 
-func (a *Agent) handleCompletion(ctx context.Context, completion core.Completion, state *turnState) turnStop {
+func (a *Agent) handleCompletion(ctx context.Context, completion core.Completion, state *turnState, outputLimit int) turnStop {
+	if completion.FinishReason == "length" {
+		return a.handleTruncation(ctx, completion, state, outputLimit)
+	}
+	state.cutToolCalls = false
 	if len(completion.ToolCalls) == 0 && strings.TrimSpace(completion.Content) == "" {
 		if ctx.Err() != nil {
 			return turnStop{reason: UserInterrupt}
@@ -133,6 +139,85 @@ func (a *Agent) handleCompletion(ctx context.Context, completion core.Completion
 	if len(calls) == 0 {
 		return turnStop{reason: ModelFinished}
 	}
+	return turnStop{}
+}
+
+func (a *Agent) handleTruncation(ctx context.Context, completion core.Completion, state *turnState, outputLimit int) turnStop {
+	tokens := completion.Usage.CompletionTokens
+	if tokens <= 0 {
+		tokens = completion.Timings.GeneratedTokens
+	}
+	if tokens <= 0 {
+		tokens = outputLimit
+	}
+	cut := fmt.Sprintf("output cut off at %d tokens", tokens)
+	if len(completion.ToolCalls) == 0 {
+		if strings.TrimSpace(completion.Content) != "" {
+			if err := a.log.Append(&core.Assistant{Content: completion.Content}); err != nil {
+				return failed(PersistenceError, fmt.Errorf("append assistant: %w", err))
+			}
+		}
+		if stop := a.recordOutputCut(cut); stop.reason != "" {
+			return stop
+		}
+		return turnStop{reason: ModelFinished}
+	}
+
+	if stop := a.recordTruncatedCalls(completion, cut); stop.reason != "" {
+		return stop
+	}
+	if state.cutToolCalls {
+		return turnStop{reason: RepeatedTruncation}
+	}
+	state.cutToolCalls = true
+	state.retriedEmpty = false
+	if ctx.Err() != nil {
+		return turnStop{reason: UserInterrupt}
+	}
+	return turnStop{}
+}
+
+func (a *Agent) recordTruncatedCalls(completion core.Completion, cut string) turnStop {
+	assistant := &core.Assistant{
+		Content: completion.Content, RawToolCalls: completion.ToolCalls, ToolCalls: slices.Clone(completion.ToolCalls),
+	}
+	message := cut + " before the arguments were complete; split the content across smaller calls"
+	results := make([]core.ToolResult, 0, len(completion.ToolCalls))
+	// Store the fragments before publishing calls that require paired results.
+	for i, raw := range completion.ToolCalls {
+		ref, err := a.storeArtifact(raw.Arguments)
+		if err != nil {
+			return failed(PersistenceError, fmt.Errorf("store truncated arguments for %q: %w", raw.ID, err))
+		}
+		assistant.ToolCalls[i].Arguments = "{}"
+		results = append(results, core.ToolResult{
+			CallID: raw.ID, Text: message + "\nRaw arguments saved to @" + ref.ID,
+			Summary: message, ArtifactID: ref.ID, IsError: true,
+		})
+	}
+	if err := a.log.Append(assistant); err != nil {
+		return failed(PersistenceError, fmt.Errorf("append assistant: %w", err))
+	}
+	for i, call := range assistant.ToolCalls {
+		a.events <- ToolCall{CallID: call.ID, Description: a.tools.Describe(call)}
+		if stop := a.recordResult(&results[i]); stop.reason != "" {
+			return stop
+		}
+	}
+	for _, result := range results {
+		if stop := a.recordOutputCut(fmt.Sprintf("%s · call %q · raw arguments @%s", cut, result.CallID, result.ArtifactID)); stop.reason != "" {
+			return stop
+		}
+	}
+	return turnStop{}
+}
+
+func (a *Agent) recordOutputCut(text string) turnStop {
+	trace := Trace{Kind: "cut", Text: text}
+	if err := a.log.Append(&core.Trace{Kind: trace.Kind, Text: trace.Text}); err != nil {
+		return failed(PersistenceError, fmt.Errorf("append output cut trace: %w", err))
+	}
+	a.events <- trace
 	return turnStop{}
 }
 

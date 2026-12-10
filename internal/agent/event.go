@@ -81,15 +81,16 @@ type StopReason string
 
 // Reasons reported when a turn stops.
 const (
-	ModelFinished    StopReason = "model finished"
-	UserInterrupt    StopReason = "user interrupt"
-	IterationCap     StopReason = "iteration cap"
-	ContextFull      StopReason = "context full"
-	ServerError      StopReason = "server error"
-	TokenCountError  StopReason = "token-count failure"
-	PersistenceError StopReason = "persistence error"
-	ToolLoop         StopReason = "tool loop"
-	EmptyResponse    StopReason = "empty response"
+	ModelFinished      StopReason = "model finished"
+	UserInterrupt      StopReason = "user interrupt"
+	IterationCap       StopReason = "iteration cap"
+	ContextFull        StopReason = "context full"
+	ServerError        StopReason = "server error"
+	TokenCountError    StopReason = "token-count failure"
+	PersistenceError   StopReason = "persistence error"
+	ToolLoop           StopReason = "tool loop"
+	EmptyResponse      StopReason = "empty response"
+	RepeatedTruncation StopReason = "repeated tool-call truncation"
 )
 
 // Done reports the reason the turn ended and signals that input is accepted.

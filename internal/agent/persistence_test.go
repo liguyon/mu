@@ -75,3 +75,19 @@ func TestArtifactWriteFailureStopsBeforeNextCall(t *testing.T) {
 		}
 	}
 }
+
+func TestTruncatedArtifactWriteFailureLeavesNoUnansweredCalls(t *testing.T) {
+	t.Parallel()
+	model := &scriptedModel{steps: []modelStep{lengthReply("", 41, 0, writeCall(), readCall("pending"))}}
+	f := newFixture(t, model, 2)
+	f.agent = agent.New(model, artifactWriteFailure{f.log}, f.tools, agent.PromptPolicy{}, f.opts)
+
+	submit(t, f.agent, agent.Input{Text: "Update the note"})
+	transcript := collectTurn(t, f, core.ToolCall{})
+	checkStop(t, f, transcript.done, agent.PersistenceError, "artifact storage unavailable")
+	checkNonblankHistory(t, f.log.Events(), 0)
+	if len(model.streamed) != 1 || len(transcript.tools) != 0 || len(results(f.log)) != 0 {
+		t.Errorf("got %d requests, %d tool events, and %d results; want one request and no calls or results",
+			len(model.streamed), len(transcript.tools), len(results(f.log)))
+	}
+}

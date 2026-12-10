@@ -221,6 +221,7 @@ type turnTranscript struct {
 	done    agent.Done
 	tools   []agent.Event
 	repairs []agent.Trace
+	cuts    []agent.Trace
 	asks    int
 	idle    bool
 	stopped bool
@@ -250,6 +251,9 @@ func collectTurn(t *testing.T, f fixture, approved core.ToolCall) turnTranscript
 		case agent.Trace:
 			if event.Kind == "repair" {
 				transcript.repairs = append(transcript.repairs, event)
+			}
+			if event.Kind == "cut" {
+				transcript.cuts = append(transcript.cuts, event)
 			}
 			transcript.stopped = transcript.stopped || event.Kind == "stop" && strings.Contains(event.Text, "model finished")
 		case agent.Done:
