@@ -36,6 +36,7 @@ const (
 
 	jsonString  = "string"
 	jsonInteger = "integer"
+	jsonBoolean = "boolean"
 )
 
 // Resolver maps a bare artifact ID to its path. An unresolved ID returns "".
@@ -67,9 +68,9 @@ func (*Runner) Schemas() []core.ToolSchema {
 			startLineArg: {jsonInteger, "First source line to return, one-based. Defaults to the start."},
 			endLineArg:   {jsonInteger, "Last source line to return, inclusive. Defaults to the end."},
 		}),
-		schema(editTool, "Replace one exact match in a file.", []string{pathArg, oldStringArg, newStringArg}, map[string]property{
+		schema(editTool, "Replace an exact match or a unique whole-line match with equivalent whitespace.", []string{pathArg, oldStringArg, newStringArg}, map[string]property{
 			pathArg:      path,
-			oldStringArg: {jsonString, "Exact nonempty text that occurs once in the file."},
+			oldStringArg: {jsonString, "Nonempty text that matches once. Exact matches take priority."},
 			newStringArg: {jsonString, "Replacement text. Use an empty string to delete the match."},
 		}),
 		schema(writeTool, "Create or completely replace a file under an existing directory.", []string{pathArg, contentArg}, map[string]property{

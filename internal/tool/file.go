@@ -276,11 +276,20 @@ func editFile(root *os.Root, label, path string, mode os.FileMode, args argument
 	}
 	content := string(data)
 	first, lines := matchLines(content, old)
+	end := first + len(old)
+	if len(lines) == 0 {
+		match, matches := matchWhitespace(content, old)
+		lines = matches
+		if len(lines) == 1 {
+			first, end = match.start, match.end
+			replacement = match.replacement(replacement)
+		}
+	}
 	switch len(lines) {
 	case 0:
 		return failure(label + " failed because old_string does not match. Copy the exact text from the file.")
 	case 1:
-		updated := content[:first] + replacement + content[first+len(old):]
+		updated := content[:first] + replacement + content[end:]
 		if err := replaceFile(root, path, updated, mode.Perm()); err != nil {
 			return fileFailure(label, err)
 		}
