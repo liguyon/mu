@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"fmt"
 	"strings"
 
@@ -13,6 +14,40 @@ type preparedCall struct {
 	rejection error
 	call      core.ToolCall
 	notes     []string
+}
+
+type toolCallKey struct {
+	name      string
+	arguments string
+}
+
+type toolLoop struct {
+	recent    []toolCallKey
+	corrected bool
+}
+
+func (l *toolLoop) repetition(call core.ToolCall) string {
+	key := toolCallKey{name: call.Name, arguments: call.Arguments}
+	args := jsontext.Value(call.Arguments)
+	if err := args.Format(jsontext.ReorderRawObjects(true)); err == nil {
+		key.arguments = string(args)
+	}
+
+	const windowSize = 4
+	if len(l.recent) == windowSize {
+		copy(l.recent, l.recent[1:])
+		l.recent = l.recent[:windowSize-1]
+	}
+	l.recent = append(l.recent, key)
+	n := len(l.recent)
+	switch {
+	case n >= 3 && key == l.recent[n-2] && key == l.recent[n-3]:
+		return "The same tool call was repeated three times in a row. Change your arguments or approach."
+	case n == windowSize && key != l.recent[2] && key == l.recent[1] && l.recent[2] == l.recent[0]:
+		return "Two distinct tool calls were repeated in an alternating pattern. Change your arguments or approach."
+	default:
+		return ""
+	}
 }
 
 func (a *Agent) prepareCalls(raw []core.ToolCall) []preparedCall {
@@ -38,19 +73,21 @@ func (a *Agent) prepareCalls(raw []core.ToolCall) []preparedCall {
 	return calls
 }
 
-func (a *Agent) processCalls(ctx context.Context, calls []preparedCall) turnStop {
+func (a *Agent) processCalls(ctx context.Context, calls []preparedCall, loop *toolLoop) turnStop {
+	// Only corrections from earlier responses have been visible to the model.
+	correctionSent := loop.corrected
 	for i, call := range calls {
 		if stop := a.announceCall(call); stop.reason != "" {
 			return a.finishPending(calls[i:], stop)
 		}
-		if stop := a.processCall(ctx, call); stop.reason != "" {
+		if stop := a.processCall(ctx, call, loop, correctionSent); stop.reason != "" {
 			return a.finishPending(calls[i:], stop)
 		}
 	}
 	return turnStop{}
 }
 
-func (a *Agent) processCall(ctx context.Context, prepared preparedCall) turnStop {
+func (a *Agent) processCall(ctx context.Context, prepared preparedCall, loop *toolLoop, correctionSent bool) turnStop {
 	if ctx.Err() != nil {
 		return turnStop{reason: UserInterrupt}
 	}
@@ -59,6 +96,15 @@ func (a *Agent) processCall(ctx context.Context, prepared preparedCall) turnStop
 		message := prepared.rejection.Error()
 		return a.recordResult(&core.ToolResult{
 			CallID: call.ID, Text: message, Summary: strings.Join(strings.Fields(message), " "), IsError: true,
+		})
+	}
+	if message := loop.repetition(call); message != "" {
+		if correctionSent {
+			return turnStop{reason: ToolLoop, detail: message}
+		}
+		loop.corrected = true
+		return a.recordResult(&core.ToolResult{
+			CallID: call.ID, Text: message, Summary: message, IsError: true,
 		})
 	}
 	if a.policy.Check(call) == Prompt {
@@ -151,6 +197,10 @@ func (a *Agent) finishPending(calls []preparedCall, stop turnStop) turnStop {
 		message = "interrupted before completion; the command may or may not have run"
 	}
 	for i, prepared := range calls {
+		resultMessage := message
+		if i == 0 && stop.reason == ToolLoop {
+			resultMessage = stop.detail
+		}
 		if i > 0 {
 			if failure := a.announceCall(prepared); failure.reason != "" && stop.reason != PersistenceError {
 				failure.detail = stop.text() + ". " + failure.detail
@@ -158,7 +208,7 @@ func (a *Agent) finishPending(calls []preparedCall, stop turnStop) turnStop {
 			}
 		}
 		if failure := a.recordResult(&core.ToolResult{
-			CallID: prepared.call.ID, Text: message, Summary: message, IsError: true,
+			CallID: prepared.call.ID, Text: resultMessage, Summary: resultMessage, IsError: true,
 		}); failure.reason != "" {
 			failure.detail = stop.text() + ". " + failure.detail
 			return failure

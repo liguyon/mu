@@ -15,6 +15,12 @@ type turnStop struct {
 	detail string
 }
 
+type turnState struct {
+	toolLoop     toolLoop
+	timings      turnTimings
+	retriedEmpty bool
+}
+
 func (s turnStop) text() string {
 	if s.detail == "" {
 		return string(s.reason)
@@ -59,16 +65,16 @@ func (a *Agent) turn(ctx context.Context, input Input) turnStop {
 	if stop := a.recordInput(ctx, input); stop.reason != "" {
 		return stop
 	}
-	var totals turnTimings
+	var state turnState
 	for range a.options.IterationCap {
-		if stop := a.iterate(ctx, &totals); stop.reason != "" {
+		if stop := a.iterate(ctx, &state); stop.reason != "" {
 			return stop
 		}
 	}
 	return turnStop{reason: IterationCap}
 }
 
-func (a *Agent) iterate(ctx context.Context, totals *turnTimings) turnStop {
+func (a *Agent) iterate(ctx context.Context, state *turnState) turnStop {
 	if ctx.Err() != nil {
 		return turnStop{reason: UserInterrupt}
 	}
@@ -91,10 +97,25 @@ func (a *Agent) iterate(ctx context.Context, totals *turnTimings) turnStop {
 		return turnStop{reason: ContextFull, detail: fmt.Sprintf("%d/%d tokens · start a new session", len(pieces), budget.PromptCap)}
 	}
 
-	completion, err := a.stream(ctx, req, len(pieces), totals)
+	completion, err := a.stream(ctx, req, len(pieces), &state.timings)
 	if err != nil {
 		return modelFailure(ctx, ServerError, err)
 	}
+	return a.handleCompletion(ctx, completion, state)
+}
+
+func (a *Agent) handleCompletion(ctx context.Context, completion core.Completion, state *turnState) turnStop {
+	if len(completion.ToolCalls) == 0 && strings.TrimSpace(completion.Content) == "" {
+		if ctx.Err() != nil {
+			return turnStop{reason: UserInterrupt}
+		}
+		if state.retriedEmpty {
+			return turnStop{reason: EmptyResponse}
+		}
+		state.retriedEmpty = true
+		return turnStop{}
+	}
+	state.retriedEmpty = false
 	calls := a.prepareCalls(completion.ToolCalls)
 	assistant := &core.Assistant{Content: completion.Content, RawToolCalls: completion.ToolCalls}
 	for _, prepared := range calls {
@@ -103,7 +124,7 @@ func (a *Agent) iterate(ctx context.Context, totals *turnTimings) turnStop {
 	if err := a.log.Append(assistant); err != nil {
 		return failed(PersistenceError, fmt.Errorf("append assistant: %w", err))
 	}
-	if stop := a.processCalls(ctx, calls); stop.reason != "" {
+	if stop := a.processCalls(ctx, calls, &state.toolLoop); stop.reason != "" {
 		return stop
 	}
 	if ctx.Err() != nil {

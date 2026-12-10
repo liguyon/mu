@@ -88,6 +88,8 @@ const (
 	ServerError      StopReason = "server error"
 	TokenCountError  StopReason = "token-count failure"
 	PersistenceError StopReason = "persistence error"
+	ToolLoop         StopReason = "tool loop"
+	EmptyResponse    StopReason = "empty response"
 )
 
 // Done reports the reason the turn ended and signals that input is accepted.
