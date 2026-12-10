@@ -7,6 +7,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"unicode"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -73,6 +74,7 @@ type model struct {
 
 // FooterInfo holds workspace, model and budget metadata supplied at startup.
 type FooterInfo struct {
+	SkillBody   func(string) (string, string, error)
 	Workspace   string
 	Model       string
 	Quant       string
@@ -392,7 +394,25 @@ func (m *model) submit() tea.Cmd {
 		return m.startSessionOperation("reload", "")
 	}
 
-	if err := m.agent.Submit(agent.Input{Text: input}); err != nil {
+	agentInput := agent.Input{Text: input}
+	skillInvocation := false
+	if name, args, ok := splitSkillInvocation(input); ok {
+		if m.footer.info.SkillBody == nil {
+			m.warn(errors.New("skill lookup is unavailable"))
+			return nil
+		}
+		_, body, err := m.footer.info.SkillBody(name)
+		if err != nil {
+			m.warn(err)
+			return nil
+		}
+		agentInput = agent.Input{
+			Text: strings.ReplaceAll(body, "$ARGUMENTS", args), Invocation: input,
+		}
+		skillInvocation = true
+	}
+
+	if err := m.agent.Submit(agentInput); err != nil {
 		m.transcript.add(agent.Trace{Kind: "warn", Text: err.Error()})
 		m.transcript.follow = true
 		return nil
@@ -402,11 +422,26 @@ func (m *model) submit() tea.Cmd {
 	m.transcript.reasoningText = ""
 	m.transcript.reasoningTokens, m.transcript.reasoningBudget = 0, 0
 	m.transcript.blocks = removeKind(m.transcript.blocks, reasoningKind)
-	m.transcript.addUser(input)
+	if !skillInvocation {
+		m.transcript.addUser(input)
+	}
 	m.transcript.follow = true
 	m.activity = "generating"
 	m.input = editor{}
 	return nil
+}
+
+func splitSkillInvocation(input string) (name, args string, ok bool) {
+	if !strings.HasPrefix(input, "/") {
+		return "", "", false
+	}
+	command := input[1:]
+	for i, r := range command {
+		if unicode.IsSpace(r) {
+			return command[:i], command[i+len(string(r)):], true
+		}
+	}
+	return command, "", true
 }
 
 func replayCallDescription(call core.ToolCall) string {

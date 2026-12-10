@@ -82,6 +82,9 @@ type Ask struct {
 // State carries the activity shown beside the input.
 type State struct{ Activity string }
 
+// UserRecorded carries the display text after the gated input has been saved.
+type UserRecorded struct{ Display string }
+
 // StopReason identifies the condition that ended a turn.
 type StopReason string
 
@@ -111,4 +114,5 @@ func (Trace) isEvent()             {}
 func (Metrics) isEvent()           {}
 func (Ask) isEvent()               {}
 func (State) isEvent()             {}
+func (UserRecorded) isEvent()      {}
 func (Done) isEvent()              {}

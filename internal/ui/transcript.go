@@ -76,6 +76,8 @@ func (t *transcript) add(event agent.Event) bool {
 		return false
 	}
 	switch event := event.(type) {
+	case agent.UserRecorded:
+		t.addUser(event.Display)
 	case agent.TextDelta:
 		if last := len(t.blocks) - 1; last >= 0 && t.blocks[last].kind == assistantKind {
 			t.blocks[last].text += event.Text

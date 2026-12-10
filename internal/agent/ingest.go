@@ -15,11 +15,16 @@ func (a *Agent) recordInput(ctx context.Context, input Input) turnStop {
 		return stop
 	}
 	user := &core.User{Text: preview.Text, Truncation: preview.Marker, ArtifactID: artifactID}
-	if input.Display != input.Text {
+	if input.Invocation != "" {
+		user.Display = fmt.Sprintf("%s · %d tok", input.Invocation, preview.OriginalTokens)
+	} else if input.Display != input.Text {
 		user.Display = input.Display
 	}
 	if err := a.log.Append(user); err != nil {
 		return failed(PersistenceError, fmt.Errorf("append user input: %w", err))
+	}
+	if input.Invocation != "" {
+		a.events <- UserRecorded{Display: user.Display}
 	}
 	if preview.Marker != "" {
 		if err := a.recordTrace("cut", strings.TrimSpace(preview.Marker)); err != nil {

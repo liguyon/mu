@@ -234,6 +234,7 @@ func startWithDiagnostics(ctx context.Context, workspace string, diagnostics io.
 	return a, ui.FooterInfo{
 		Workspace: workspace, Model: props.Model, Quant: props.Quant, Wq: window,
 		PromptCap: budget.PromptCap, FoldTrigger: config.FoldTrigger(window),
+		SkillBody: resolver.SkillBody,
 	}, nil
 }
 

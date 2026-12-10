@@ -84,8 +84,9 @@ type Options struct {
 
 // Input contains the model text and optional distinct transcript text.
 type Input struct {
-	Text    string
-	Display string
+	Text       string
+	Display    string
+	Invocation string
 }
 
 // Agent is the UI-facing turn facade.
