@@ -211,7 +211,7 @@ func startWithDiagnostics(ctx context.Context, workspace string, diagnostics io.
 		Store:       workspaceSessionStore{workspace: workspace},
 		SkillBodies: captureSkillBodies(head.skills),
 		Build: func(buildCtx context.Context) (agent.LifecycleBuild, error) {
-			return buildLifecycle(buildCtx, workspace, diagnostics, resolver)
+			return buildLifecycle(buildCtx, workspace, resolver)
 		},
 		Probe: func(probeCtx context.Context) (agent.Model, string, string, int, error) {
 			currentCfg, cfgErr := config.Load()
@@ -257,7 +257,7 @@ func startupWindow(cfg config.Config, serverWindow int) (int, int, error) {
 	return 0, 0, fmt.Errorf("reported per-slot context window %d leaves working window %d after reserving reasoning budget %d; need at least %d raw tokens to leave the required %d-token working window (increase --ctx-size or use fewer slots)", serverWindow, window, reasoningBudget, neededWindow, config.MinimumWindow)
 }
 
-func buildLifecycle(ctx context.Context, workspace string, diagnostics io.Writer, resolver *startupResolver) (agent.LifecycleBuild, error) {
+func buildLifecycle(ctx context.Context, workspace string, resolver *startupResolver) (agent.LifecycleBuild, error) {
 	cfg, err := config.Load()
 	if err != nil {
 		return agent.LifecycleBuild{}, err
@@ -293,7 +293,7 @@ func buildLifecycle(ctx context.Context, workspace string, diagnostics io.Writer
 	if err = json.Unmarshal(schemaData, &req.Tools); err != nil {
 		return agent.LifecycleBuild{}, fmt.Errorf("normalize tool schemas: %w", err)
 	}
-	head, err := buildHead(ctx, client, workspace, req, diagnostics)
+	head, err := buildHead(ctx, client, workspace, req, io.Discard)
 	if err != nil {
 		return agent.LifecycleBuild{}, err
 	}
@@ -314,9 +314,6 @@ func buildLifecycle(ctx context.Context, workspace string, diagnostics io.Writer
 	if err != nil {
 		return agent.LifecycleBuild{}, fmt.Errorf("startup probe: %w", err)
 	}
-	if _, err := fmt.Fprintf(diagnostics, "Session head (%s)\n", head.tokens.report(headLimit)); err != nil {
-		return agent.LifecycleBuild{}, fmt.Errorf("report session head budget: %w", err)
-	}
 	start := &core.SessionStart{Head: head.system, ToolSchemaHash: head.schemaHash, ToolSchemas: req.Tools,
 		Diagnostics:     head.tokens.diagnostics(head.index),
 		RequestSettings: &core.RequestSettings{Params: params, MaxTokens: completionLimit}, StartedAt: time.Now().UTC(),
@@ -324,6 +321,7 @@ func buildLifecycle(ctx context.Context, workspace string, diagnostics io.Writer
 	options := agent.Options{Params: params, Budget: budget, MaxTokens: completionLimit, IterationCap: cfg.IterationCap,
 		ToolCallCap: cfg.ToolCallCap, InitialPrefillRate: timings.PrefillPerSec}
 	return agent.LifecycleBuild{Start: start, Options: options, Model: client, ModelName: props.Model, Quant: props.Quant,
+		HeadReport:  fmt.Sprintf("Session head (%s)", head.tokens.report(headLimit)),
 		SkillBodies: captureSkillBodies(head.skills),
 		Activate: func(handle agent.SessionHandle) {
 			if wrapped, ok := handle.(*workspaceLog); ok {

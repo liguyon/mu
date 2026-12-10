@@ -51,6 +51,7 @@ type SessionStore interface {
 //
 //nolint:govet // Its fields define an explicit validated lifecycle handoff.
 type LifecycleBuild struct {
+	HeadReport  string
 	ModelName   string
 	Quant       string
 	Options     Options
@@ -120,34 +121,36 @@ func (a *Agent) snapshotState() (SessionHandle, string) {
 	return active, a.activeID
 }
 
-// New creates and activates a fresh session while idle.
-func (a *Agent) New() error {
+// New creates and activates a fresh session while idle and returns its head budget report.
+func (a *Agent) New() (string, error) {
 	ctx, finish, err := a.beginLifecycle()
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer finish()
 	l := a.lifecycleConfig()
 	if l.Build == nil || l.Store == nil {
-		return errors.New("session lifecycle is unavailable")
+		return "", errors.New("session lifecycle is unavailable")
 	}
 	candidate, err := l.Build(ctx)
 	if err != nil {
-		return err
+		return "", err
 	}
 	log, err := l.Store.Create()
 	if err != nil {
-		return err
+		return "", err
 	}
 	if err := log.Append(candidate.Start); err != nil {
-		return errors.Join(err, log.Close())
+		return "", errors.Join(err, log.Close())
 	}
 	old, _ := a.snapshotState()
 	a.activate(log, candidate, candidate.Start.Wq)
 	if old != nil {
-		return old.Close()
+		if err := old.Close(); err != nil {
+			return "", err
+		}
 	}
-	return nil
+	return candidate.HeadReport, nil
 }
 
 // Resume prepares a workspace session and waits for cache cost confirmation.

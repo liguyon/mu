@@ -3,6 +3,7 @@ package ui_test
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -24,7 +25,10 @@ func TestSessionCommandNew(t *testing.T) {
 	d.typeText("/new")
 	d.runSessionCommand(d.key(tea.KeyEnter, 0))
 	d.hides("previous conversation", "previous answer", "old-model", "/new")
-	d.shows("new-model", "Wq 32.0K")
+	d.shows("new-model", "Wq 32.0K", "Session head (core 3)")
+	if got := strings.Count(d.model.View().Content, "Session head ("); got != 1 {
+		t.Errorf("head report count = %d, want 1", got)
+	}
 	if got := a.CurrentSession().ID; got != "fresh" {
 		t.Errorf("current session = %q, want fresh", got)
 	}
@@ -138,9 +142,9 @@ func openSessionUI(t *testing.T) (*uiDriver, *sessionUIAgent) {
 	return &uiDriver{t: t, model: m, agent: a.fakeAgent, pump: pump}, a
 }
 
-func (a *sessionUIAgent) New() error {
+func (a *sessionUIAgent) New() (string, error) {
 	a.current = agent.SessionView{ID: "fresh", Model: "new-model", Wq: 32768}
-	return nil
+	return "Session head (core 3)", nil
 }
 
 func (a *sessionUIAgent) Sessions() ([]agent.SessionInfo, error) {

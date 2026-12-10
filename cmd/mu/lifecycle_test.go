@@ -1,10 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json/v2"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -28,9 +28,7 @@ func TestLifecycleNew(t *testing.T) {
 	}
 	finishTurn(t, f.a)
 	putFile(t, filepath.Join(f.workspace, "AGENTS.md"), "new instructions")
-	if err := f.a.New(); err != nil {
-		t.Fatal(err)
-	}
+	checkNewHeadReport(t, f)
 	list, err := f.a.Sessions()
 	if err != nil || len(list) != 2 || list[1].ID != filepath.Base(initial.Dir) || list[1].FirstUserLine != "old history" ||
 		list[1].StartedAt.IsZero() || list[1].Model != "lifecycle-model" {
@@ -46,6 +44,25 @@ func TestLifecycleNew(t *testing.T) {
 	}
 	checkLifecycleLock(t, initial.Dir, false)
 	checkLifecycleLock(t, filepath.Join(filepath.Dir(initial.Dir), view.ID), true)
+}
+
+func checkNewHeadReport(t *testing.T, f lifecycleFixture) {
+	t.Helper()
+	startupDiagnostics := f.diagnostics.String()
+	if !strings.Contains(startupDiagnostics, "Session head (") || !strings.Contains(startupDiagnostics, "shadowed by built-in /stats") {
+		t.Fatalf("missing startup diagnostics: %q", startupDiagnostics)
+	}
+	report, err := f.a.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(report, "Session head (core 3, schemas 0, user content 0, total 3, cap ") ||
+		!strings.Contains(report, "user allowance") {
+		t.Errorf("unexpected head report: %q", report)
+	}
+	if got := f.diagnostics.String(); got != startupDiagnostics {
+		t.Errorf("interactive operation changed startup diagnostics: %q", got)
+	}
 }
 
 func TestLifecycleResume(t *testing.T) {
@@ -65,7 +82,8 @@ func TestLifecycleResume(t *testing.T) {
 
 	ask, result := beginLifecycleConfirmation(t, f.a, func() error { return f.a.Resume(id) })
 	checkLifecycleCost(t, ask, 5)
-	checkLifecycleError(t, f.a.New(), "busy")
+	_, err := f.a.New()
+	checkLifecycleError(t, err, "busy")
 	checkLifecycleError(t, f.a.Submit(agent.Input{Text: "blocked"}), "busy")
 	if current := f.a.CurrentSession(); current.ID != filepath.Base(initial.Dir) {
 		t.Errorf("switched before confirmation: %+v", current)
@@ -196,7 +214,8 @@ func TestLifecycleRejectsActiveTurn(t *testing.T) {
 		select {
 		case event := <-f.a.Events():
 			if state, ok := event.(agent.State); ok && state.Activity == "generating" {
-				checkLifecycleError(t, f.a.New(), "busy")
+				_, err := f.a.New()
+				checkLifecycleError(t, err, "busy")
 				checkLifecycleError(t, f.a.Resume("irrelevant"), "busy")
 				checkLifecycleError(t, f.a.Reload(), "busy")
 				f.a.Interrupt()
@@ -215,11 +234,12 @@ func TestLifecycleRejectsActiveTurn(t *testing.T) {
 }
 
 type lifecycleFixture struct {
-	a         *agent.Agent
-	window    *atomic.Int64
-	turns     chan turnRequest
-	workspace string
-	url       string
+	diagnostics *bytes.Buffer
+	a           *agent.Agent
+	window      *atomic.Int64
+	turns       chan turnRequest
+	workspace   string
+	url         string
 }
 
 func startLifecycle(t *testing.T) lifecycleFixture {
@@ -243,7 +263,9 @@ func startLifecycle(t *testing.T) lifecycleFixture {
 	t.Cleanup(server.Close)
 	f.url = server.URL
 	setStartupConfig(t, server.URL)
-	a, _, err := startWithDiagnostics(t.Context(), f.workspace, io.Discard)
+	putStartupSkill(t, filepath.Join(f.workspace, ".mu", "skills"), "stats", "---\ndescription: Reserved guide\n---\n")
+	f.diagnostics = &bytes.Buffer{}
+	a, _, err := startWithDiagnostics(t.Context(), f.workspace, f.diagnostics)
 	if err != nil {
 		t.Fatal(err)
 	}

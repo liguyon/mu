@@ -24,7 +24,7 @@ type Agent interface {
 }
 
 type sessionAgent interface {
-	New() error
+	New() (string, error)
 	Sessions() ([]agent.SessionInfo, error)
 	Resume(string) error
 	Reload() error
@@ -48,10 +48,11 @@ type sessionPickerResult struct {
 
 //nolint:govet // Keep the command result fields named for their lifecycle roles.
 type sessionCommandResult struct {
-	view      agent.SessionView
-	operation string
-	err       error
-	changed   bool
+	headReport string
+	view       agent.SessionView
+	operation  string
+	err        error
+	changed    bool
 }
 
 type confirmation struct {
@@ -158,7 +159,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			m.warn(msg.err)
 		} else if msg.changed && msg.view.ID != "" {
-			m.applySession(msg.operation, msg.view)
+			m.applySession(msg.operation, msg.view, msg.headReport)
 		}
 	case statsCommandResult:
 		m.operation = ""
@@ -308,17 +309,16 @@ func (m *model) startSessionOperation(operation, id string) tea.Cmd {
 	m.input = editor{}
 	return func() tea.Msg {
 		previous := sa.CurrentSession()
-		var err error
+		result := sessionCommandResult{operation: operation}
 		switch operation {
 		case "new":
-			err = sa.New()
+			result.headReport, result.err = sa.New()
 		case "resume":
-			err = sa.Resume(id)
+			result.err = sa.Resume(id)
 		case "reload":
-			err = sa.Reload()
+			result.err = sa.Reload()
 		}
-		result := sessionCommandResult{operation: operation, err: err}
-		if err == nil {
+		if result.err == nil {
 			result.view = sa.CurrentSession()
 			result.changed = previous.ID != result.view.ID || previous.Model != result.view.Model || previous.Quant != result.view.Quant || previous.Wq != result.view.Wq || previous.PromptCap != result.view.PromptCap || previous.FoldTrigger != result.view.FoldTrigger || len(previous.Events) != len(result.view.Events)
 		}
@@ -347,7 +347,7 @@ func (m *model) warn(err error) {
 	}
 }
 
-func (m *model) applySession(operation string, view agent.SessionView) {
+func (m *model) applySession(operation string, view agent.SessionView, headReport string) {
 	if operation == "reload" {
 		for _, event := range slices.Backward(view.Events) {
 			if trace, ok := event.(*core.Trace); ok && trace != nil && trace.Kind == "reload" {
@@ -357,6 +357,9 @@ func (m *model) applySession(operation string, view agent.SessionView) {
 		}
 	} else {
 		m.transcript = transcript{follow: true, calls: make(map[string]int)}
+		if headReport != "" {
+			m.transcript.add(agent.Trace{Kind: "info", Text: headReport})
+		}
 		m.transcript.replay(view.Events)
 	}
 	m.transcript.follow = true

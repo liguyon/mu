@@ -26,3 +26,5 @@ Manual terminal checks.
 ## Decisions
 
 - Keep the full head budget breakdown in the transcript.
+- Suppress nonfatal skill collision diagnostics during /new. Startup still reports them, and lifecycle failures appear through the TUI warning path.
+- Keep the report in the live transcript. /resume does not replay it, and /reload does not add another copy.
