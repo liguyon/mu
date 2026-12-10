@@ -57,6 +57,66 @@ func TestStartupWiresWorkspaceTurn(t *testing.T) {
 	}
 }
 
+func TestStartupWiresToolCallCap(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/props":
+			writeResponse(t, w, "application/json", `{"model_alias":"startup-test","default_generation_settings":{"n_ctx":24576}}`)
+		case "/tokenize":
+			writeResponse(t, w, "application/json", `{"tokens":[{"id":1,"piece":"fixture"}]}`)
+		case "/apply-template":
+			writeResponse(t, w, "application/json", `{"prompt":"fixture"}`)
+		case "/v1/chat/completions":
+			req, ok := readTurnRequest(w, r)
+			if !ok {
+				return
+			}
+			streamCappedTurn(t, w, req)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	setStartupConfig(t, server.URL, "tool_call_cap = 1\n")
+	workspace := t.TempDir()
+	putFile(t, filepath.Join(workspace, "sample.txt"), "allowed read\n")
+	putFile(t, filepath.Join(workspace, "overflow.txt"), "overflow read\n")
+	a, _, err := start(t.Context(), workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Submit(agent.Input{Text: "Inspect both files"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := finishTurn(t, a); got != "Done." {
+		t.Errorf("streamed prose = %q, want Done.", got)
+	}
+}
+
+func streamCappedTurn(t *testing.T, w http.ResponseWriter, req turnRequest) {
+	t.Helper()
+	const calls = `{"choices":[{"index":0,"finish_reason":"tool_calls","delta":{"tool_calls":[{"index":0,"id":"allowed","type":"function","function":{"name":"read","arguments":"{\"path\":\"sample.txt\"}"}},{"index":1,"id":"overflow","type":"function","function":{"name":"read","arguments":"{\"path\":\"overflow.txt\"}"}}]}}]}`
+	const prose = `{"choices":[{"index":0,"finish_reason":"stop","delta":{"content":"Done."}}]}`
+	if len(req.Messages) <= 2 {
+		writeResponse(t, w, "text/event-stream", "data: "+calls+"\n\ndata: [DONE]\n\n")
+		return
+	}
+	writeResponse(t, w, "text/event-stream", "data: "+prose+"\n\ndata: [DONE]\n\n")
+	if len(req.Messages) != 5 {
+		t.Errorf("follow-up has %d messages, want five with both tool results", len(req.Messages))
+		return
+	}
+	first, second := req.Messages[3], req.Messages[4]
+	if first.Role != core.RoleTool || first.ToolCallID != "allowed" || !strings.Contains(first.Content, "allowed read") {
+		t.Errorf("first tool result = %+v, want the allowed read", first)
+	}
+	errorText := strings.ToLower(second.Content)
+	if second.Role != core.RoleTool || second.ToolCallID != "overflow" ||
+		!strings.Contains(errorText, "limit") || !strings.Contains(errorText, "1") || !strings.Contains(errorText, "retry") {
+		t.Errorf("second tool result = %+v, want an overflow error for the configured cap of one", second)
+	}
+}
+
 func checkStartupFooter(t *testing.T, m tea.Model) {
 	t.Helper()
 	m, _ = m.Update(tea.WindowSizeMsg{Width: 120, Height: 20})
@@ -121,8 +181,9 @@ type turnRequest struct {
 }
 
 type turnMessage struct {
-	Role    core.Role `json:"role"`
-	Content string    `json:"content"`
+	Role       core.Role `json:"role"`
+	Content    string    `json:"content"`
+	ToolCallID string    `json:"tool_call_id"`
 }
 
 type turnTool struct {
@@ -254,7 +315,7 @@ func checkStartupFailure(t *testing.T, url string, fragments ...string) {
 	}
 }
 
-func setStartupConfig(t *testing.T, url string) {
+func setStartupConfig(t *testing.T, url string, extra ...string) {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -262,7 +323,7 @@ func setStartupConfig(t *testing.T, url string) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	putFile(t, filepath.Join(dir, "config.toml"), fmt.Sprintf("server_url = %q\nceiling = 16384\n", url))
+	putFile(t, filepath.Join(dir, "config.toml"), fmt.Sprintf("server_url = %q\nceiling = 16384\n", url)+strings.Join(extra, ""))
 }
 
 func putFile(t *testing.T, path, text string) {

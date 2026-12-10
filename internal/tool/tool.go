@@ -85,8 +85,8 @@ func (*Runner) Schemas() []core.ToolSchema {
 			patternArg: {jsonString, "Nonempty Go regular expression, matched against each source line."},
 			pathArg:    directory,
 		}),
-		schema(globTool, "List workspace files recursively.", []string{}, map[string]property{
-			patternArg: {jsonString, "Optional Go filepath.Match pattern applied to paths relative to the selected directory."},
+		schema(globTool, "List workspace files. Omit pattern to list files at any depth.", []string{}, map[string]property{
+			patternArg: {jsonString, "Go filepath.Match pattern relative to the selected directory. * and ** both stay within one path segment."},
 			pathArg:    directory,
 		}),
 	}

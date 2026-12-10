@@ -220,6 +220,7 @@ type turnTranscript struct {
 	prose   string
 	done    agent.Done
 	tools   []agent.Event
+	repairs []agent.Trace
 	asks    int
 	idle    bool
 	stopped bool
@@ -238,10 +239,18 @@ func collectTurn(t *testing.T, f fixture, approved core.ToolCall) turnTranscript
 			transcript.tools = append(transcript.tools, event)
 		case agent.Ask:
 			transcript.asks++
+			if event.Kind != agent.Approval || event.Call != approved {
+				t.Errorf("unexpected approval request: %#v", event.Call)
+				event.Reply <- agent.Answer{}
+				continue
+			}
 			answer(t, event, approved, agent.Answer{Allow: true})
 		case agent.State:
 			transcript.idle = event.Activity == "idle"
 		case agent.Trace:
+			if event.Kind == "repair" {
+				transcript.repairs = append(transcript.repairs, event)
+			}
 			transcript.stopped = transcript.stopped || event.Kind == "stop" && strings.Contains(event.Text, "model finished")
 		case agent.Done:
 			transcript.done = event

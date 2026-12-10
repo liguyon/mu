@@ -17,6 +17,40 @@ func (artifactWriteFailure) WriteArtifact(string, []byte) error {
 	return errors.New("artifact storage unavailable")
 }
 
+type repairTraceFailure struct {
+	agent.Log
+}
+
+func (log repairTraceFailure) Append(event core.Event) error {
+	if trace, ok := event.(*core.Trace); ok && trace.Kind == "repair" {
+		return errors.New("repair trace storage unavailable")
+	}
+	return log.Log.Append(event)
+}
+
+func TestRepairTraceFailureStopsAndPairsCalls(t *testing.T) {
+	t.Parallel()
+	write := writeCall()
+	write.Arguments = "{'path':'note.txt','content':'updated'}"
+	pending := readCall("pending")
+	model := &scriptedModel{steps: []modelStep{reply("", write, pending)}}
+	f := newFixture(t, model, 2)
+	policy := &recordingPolicy{}
+	f.agent = agent.New(model, repairTraceFailure{f.log}, f.tools, policy, f.opts)
+
+	submit(t, f.agent, agent.Input{Text: "Update the note"})
+	transcript := collectTurn(t, f, core.ToolCall{})
+	checkStop(t, f, transcript.done, agent.PersistenceError, "repair trace storage unavailable")
+	if transcript.asks != 0 || len(transcript.repairs) != 0 || len(policy.calls) != 0 {
+		t.Errorf("failed repair trace reached the transcript or policy: %#v, policy calls %#v", transcript, policy.calls)
+	}
+	got := results(f.log)
+	if len(got) != 2 || got[0].CallID != write.ID || got[1].CallID != pending.ID ||
+		!got[0].IsError || !got[1].IsError || got[0].ArtifactID != "" || got[1].ArtifactID != "" {
+		t.Errorf("results = %#v, want synthetic errors for both calls without artifacts", got)
+	}
+}
+
 func TestArtifactWriteFailureStopsBeforeNextCall(t *testing.T) {
 	t.Parallel()
 	write, pending := writeCall(), readCall("pending")

@@ -95,18 +95,21 @@ func (a *Agent) iterate(ctx context.Context, totals *turnTimings) turnStop {
 	if err != nil {
 		return modelFailure(ctx, ServerError, err)
 	}
-	if err := a.log.Append(&core.Assistant{
-		Content: completion.Content, RawToolCalls: completion.ToolCalls, ToolCalls: completion.ToolCalls,
-	}); err != nil {
+	calls := a.prepareCalls(completion.ToolCalls)
+	assistant := &core.Assistant{Content: completion.Content, RawToolCalls: completion.ToolCalls}
+	for _, prepared := range calls {
+		assistant.ToolCalls = append(assistant.ToolCalls, prepared.call)
+	}
+	if err := a.log.Append(assistant); err != nil {
 		return failed(PersistenceError, fmt.Errorf("append assistant: %w", err))
 	}
-	if stop := a.processCalls(ctx, completion.ToolCalls); stop.reason != "" {
+	if stop := a.processCalls(ctx, calls); stop.reason != "" {
 		return stop
 	}
 	if ctx.Err() != nil {
 		return turnStop{reason: UserInterrupt}
 	}
-	if len(completion.ToolCalls) == 0 {
+	if len(calls) == 0 {
 		return turnStop{reason: ModelFinished}
 	}
 	return turnStop{}

@@ -9,9 +9,40 @@ import (
 	"github.com/liguyon/mu/internal/ctxmgr"
 )
 
-func (a *Agent) processCalls(ctx context.Context, calls []core.ToolCall) turnStop {
+type preparedCall struct {
+	rejection error
+	call      core.ToolCall
+	notes     []string
+}
+
+func (a *Agent) prepareCalls(raw []core.ToolCall) []preparedCall {
+	limit := a.options.ToolCallCap
+	calls := make([]preparedCall, 0, len(raw))
+	for i, call := range raw {
+		prepared := preparedCall{call: call}
+		if i >= limit {
+			prepared.rejection = fmt.Errorf("tool call limit is %d per assistant response. Retry this call in a batch of at most %d calls", limit, limit)
+		} else {
+			repaired, notes, err := a.tools.Repair(call)
+			prepared.rejection = err
+			if err == nil && repaired.Arguments != call.Arguments {
+				prepared.call.Arguments = repaired.Arguments
+				prepared.notes = notes
+			}
+		}
+		if prepared.rejection != nil {
+			prepared.call.Arguments = "{}"
+		}
+		calls = append(calls, prepared)
+	}
+	return calls
+}
+
+func (a *Agent) processCalls(ctx context.Context, calls []preparedCall) turnStop {
 	for i, call := range calls {
-		a.announceCall(call)
+		if stop := a.announceCall(call); stop.reason != "" {
+			return a.finishPending(calls[i:], stop)
+		}
 		if stop := a.processCall(ctx, call); stop.reason != "" {
 			return a.finishPending(calls[i:], stop)
 		}
@@ -19,9 +50,16 @@ func (a *Agent) processCalls(ctx context.Context, calls []core.ToolCall) turnSto
 	return turnStop{}
 }
 
-func (a *Agent) processCall(ctx context.Context, call core.ToolCall) turnStop {
+func (a *Agent) processCall(ctx context.Context, prepared preparedCall) turnStop {
 	if ctx.Err() != nil {
 		return turnStop{reason: UserInterrupt}
+	}
+	call := prepared.call
+	if prepared.rejection != nil {
+		message := prepared.rejection.Error()
+		return a.recordResult(&core.ToolResult{
+			CallID: call.ID, Text: message, Summary: strings.Join(strings.Fields(message), " "), IsError: true,
+		})
 	}
 	if a.policy.Check(call) == Prompt {
 		answer := a.askApproval(ctx, call)
@@ -84,17 +122,20 @@ func (a *Agent) recordOutput(ctx context.Context, id string, output core.ToolOut
 	})
 }
 
-func (a *Agent) finishPending(calls []core.ToolCall, stop turnStop) turnStop {
+func (a *Agent) finishPending(calls []preparedCall, stop turnStop) turnStop {
 	message := "tool result unavailable because the turn stopped"
 	if stop.reason == UserInterrupt {
 		message = "interrupted before completion; the command may or may not have run"
 	}
-	for i, call := range calls {
+	for i, prepared := range calls {
 		if i > 0 {
-			a.announceCall(call)
+			if failure := a.announceCall(prepared); failure.reason != "" && stop.reason != PersistenceError {
+				failure.detail = stop.text() + ". " + failure.detail
+				stop = failure
+			}
 		}
 		if failure := a.recordResult(&core.ToolResult{
-			CallID: call.ID, Text: message, Summary: message, IsError: true,
+			CallID: prepared.call.ID, Text: message, Summary: message, IsError: true,
 		}); failure.reason != "" {
 			failure.detail = stop.text() + ". " + failure.detail
 			return failure
@@ -103,8 +144,20 @@ func (a *Agent) finishPending(calls []core.ToolCall, stop turnStop) turnStop {
 	return stop
 }
 
-func (a *Agent) announceCall(call core.ToolCall) {
+func (a *Agent) announceCall(prepared preparedCall) turnStop {
+	call := prepared.call
+	var stop turnStop
+	if len(prepared.notes) > 0 {
+		notes := strings.Join(strings.Fields(strings.Join(prepared.notes, " · ")), " ")
+		trace := Trace{Kind: "repair", Text: fmt.Sprintf("call %q · %s", call.ID, notes)}
+		if err := a.log.Append(&core.Trace{Kind: trace.Kind, Text: trace.Text}); err != nil {
+			stop = failed(PersistenceError, fmt.Errorf("append repair trace for %q: %w", call.ID, err))
+		} else {
+			a.events <- trace
+		}
+	}
 	a.events <- ToolCall{CallID: call.ID, Description: a.tools.Describe(call)}
+	return stop
 }
 
 func (a *Agent) recordResult(result *core.ToolResult) turnStop {

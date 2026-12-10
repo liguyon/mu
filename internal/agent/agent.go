@@ -6,6 +6,7 @@ import (
 	"errors"
 	"sync"
 
+	"github.com/liguyon/mu/internal/config"
 	"github.com/liguyon/mu/internal/core"
 	"github.com/liguyon/mu/internal/ctxmgr"
 )
@@ -26,9 +27,10 @@ type Log interface {
 	ArtifactPath(string) string
 }
 
-// Tools describes and executes the available tool calls.
+// Tools prepares, describes, and executes the available tool calls.
 type Tools interface {
 	Schemas() []core.ToolSchema
+	Repair(core.ToolCall) (core.ToolCall, []string, error)
 	Describe(core.ToolCall) string
 	Run(context.Context, core.ToolCall) core.ToolOutput
 }
@@ -66,6 +68,7 @@ type Options struct {
 	Params       core.Params
 	Budget       ctxmgr.Budget
 	IterationCap int
+	ToolCallCap  int
 }
 
 // Input contains the model text and optional distinct transcript text.
@@ -91,6 +94,9 @@ type Agent struct {
 
 // New attaches the agent to an initialized session.
 func New(model Model, log Log, tools Tools, policy Policy, options Options) *Agent {
+	if options.ToolCallCap <= 0 {
+		options.ToolCallCap = config.Defaults().ToolCallCap
+	}
 	return &Agent{
 		model: model, log: log, tools: tools, policy: policy, options: options,
 		events: make(chan Event, 1), schemas: tools.Schemas(),

@@ -71,6 +71,7 @@ func start(ctx context.Context, workspace string) (*agent.Agent, ui.FooterInfo, 
 		Params:       core.Params{ChatTemplateKwargs: map[string]any{"enable_thinking": false}},
 		Budget:       budget,
 		IterationCap: cfg.IterationCap,
+		ToolCallCap:  cfg.ToolCallCap,
 	}), ui.FooterInfo{
 		Workspace: workspace, Model: props.Model, Quant: props.Quant, Wq: window,
 		PromptCap: budget.PromptCap, FoldTrigger: config.FoldTrigger(window),
