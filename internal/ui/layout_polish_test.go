@@ -24,11 +24,11 @@ func TestTranscriptStartsAtTopAndFollowsWhenFull(t *testing.T) {
 	if len(rows) != 40 {
 		t.Fatalf("rendered rows = %d, want 40", len(rows))
 	}
-	if strings.TrimSpace(rows[0]) != "› initial request" || strings.TrimSpace(rows[1]) != "• short reply" {
-		t.Errorf("first two transcript rows = %q, want the request followed by the reply", rows[:2])
+	if strings.TrimSpace(rows[0]) != "› initial request" || rows[1] != "" || strings.TrimSpace(rows[2]) != "• short reply" {
+		t.Errorf("first three transcript rows = %q, want the request, an empty row, and the reply", rows[:3])
 	}
-	if strings.TrimSpace(rows[2]) != "" {
-		t.Errorf("row below the short transcript = %q, want blank", rows[2])
+	if strings.TrimSpace(rows[3]) != "" {
+		t.Errorf("row below the short transcript = %q, want blank", rows[3])
 	}
 	checkPromptRow(t, d, 40, "›")
 

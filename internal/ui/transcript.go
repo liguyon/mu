@@ -178,6 +178,9 @@ func (t *transcript) lines(width int, lightBackground bool) []string {
 	var lines []string
 	t.previewStart = 0
 	for i := range t.blocks {
+		if i > 0 {
+			lines = append(lines, "")
+		}
 		b := &t.blocks[i]
 		if b.approvalHeader != "" {
 			t.previewStart = len(lines)

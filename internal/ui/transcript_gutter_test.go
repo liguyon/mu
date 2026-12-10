@@ -23,9 +23,12 @@ func TestTranscriptGutterAlignsMessages(t *testing.T) {
 
 	checkTranscriptRows(t, d,
 		"› inspect the project",
+		"",
 		"  reasoning 2/10 tok · ctrl+r",
+		"",
 		"• first line",
 		"  second line",
+		"",
 		"~ warn: example trace",
 	)
 
@@ -53,7 +56,7 @@ func TestTranscriptGutterAlignsToolStates(t *testing.T) {
 	d.event(agent.ToolDone{CallID: "one", Summary: "exit 0"})
 	d.event(agent.ToolCall{CallID: "two", Description: "read missing.go"})
 	d.event(agent.ToolDone{CallID: "two", Summary: "file missing", IsError: true})
-	checkTranscriptRows(t, d, "✓ bash  echo first", "    └ exit 0", "✗ read  missing.go", "    └ file missing")
+	checkTranscriptRows(t, d, "✓ bash  echo first", "    └ exit 0", "", "✗ read  missing.go", "    └ file missing")
 }
 
 func checkTranscriptRows(t *testing.T, d *uiDriver, want ...string) {
