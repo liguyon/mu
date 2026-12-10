@@ -1,0 +1,9 @@
+{"type":"session_start","started_at":"2026-12-10T12:00:00Z","model":"test-model","w":32768,"ceiling":16384,"wq":16384,"head":"System prompt.\nWorkspace instructions.\nSkill index.","tool_schema_hash":"example-hash"}
+{"type":"user","text":"Compare the two notes.","display":"Displayed input","artifact_id":"a1","truncation":"display metadata"}
+{"type":"assistant","content":"","raw_tool_calls":[{"id":"call-1","name":"read","arguments":"broken JSON"},{"id":"call-2","name":"read","arguments":"{\"path\":\"second.txt\"}"}],"tool_calls":[{"id":"call-1","name":"read","arguments":"{\"path\":\"first.txt\"}"},{"id":"call-2","name":"read","arguments":"{\"path\":\"second.txt\"}"}]}
+{"type":"tool_result","call_id":"call-1","text":"First note.","is_error":false}
+{"type":"trace","kind":"warn","text":"Transcript-only warning."}
+{"type":"tool_result","call_id":"call-2","text":"Second note was unavailable.","artifact_id":"a2","truncation":"truncation metadata","summary":"transcript summary","is_error":true}
+{"type":"fold","masks":[{"event_index":3,"text":"Masked first result."}]}
+{"type":"assistant","content":"I could read the first note.","raw_tool_calls":[],"tool_calls":[]}
+{"type":"user","text":"Summarize what you read."}

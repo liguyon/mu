@@ -1,0 +1,230 @@
+package ctxmgr
+
+import (
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/liguyon/mu/internal/core"
+)
+
+// Counter meters complete requests and individual text fragments.
+type Counter interface {
+	Count(core.Request) (int, error)
+	Pieces(string) ([]core.Piece, error)
+}
+
+// Kind selects the tool result's preview layout.
+type Kind int
+
+// Supported tool result kinds.
+const (
+	Other Kind = iota
+	FileRead
+	Command
+)
+
+// ArtifactRef identifies the stored full text of an oversized fragment.
+type ArtifactRef struct {
+	ID   string // Bare alias, such as a17.
+	Path string // Real path to the artifact.
+}
+
+// ResultSource describes how to retrieve the original tool output.
+type ResultSource struct {
+	Artifact  ArtifactRef
+	FilePath  string
+	Kind      Kind
+	FirstLine int // One-based source line of the first returned line.
+	ExitCode  int
+}
+
+// Ingest caps a tool result before it enters the model-visible history.
+func Ingest(raw string, source ResultSource, budget Budget, counter Counter) (string, error) {
+	text, _, err := ingest(raw, source, budget.PerResultCap, counter)
+	return text, err
+}
+
+// IngestInput caps user text and reports whether it was shortened.
+func IngestInput(raw string, ref ArtifactRef, budget Budget, counter Counter) (text string, truncated bool, err error) {
+	return ingest(raw, ResultSource{Kind: Other, Artifact: ref}, budget.InputCap, counter)
+}
+
+func ingest(raw string, source ResultSource, capTokens int, counter Counter) (string, bool, error) {
+	pieces, err := counter.Pieces(raw)
+	if err != nil {
+		return "", false, err
+	}
+	if len(pieces) <= capTokens {
+		return raw, false, nil
+	}
+	if source.Kind == FileRead && source.FilePath == "" {
+		return "", false, errors.New("oversized file read requires a source path")
+	}
+	if source.Kind != FileRead && (source.Artifact.ID == "" || source.Artifact.Path == "") {
+		return "", false, errors.New("oversized text requires an artifact ID and path")
+	}
+	offsets, err := pieceOffsets(raw, pieces)
+	if err != nil {
+		return "", false, err
+	}
+	layout := previewLayout{raw: raw, offsets: offsets, source: source, lineEnds: []int{0}}
+	end := 0
+	for line := range strings.Lines(raw) {
+		end += len(line)
+		layout.lineEnds = append(layout.lineEnds, end)
+	}
+	text, err := layout.fit(capTokens, counter)
+	return text, err == nil, err
+}
+
+// pieceOffsets maps token boundaries back into the original bytes. Tokenizers
+// may add special pieces before or after the text.
+func pieceOffsets(raw string, pieces []core.Piece) ([]int, error) {
+	var joined strings.Builder
+	offsets := make([]int, 1, len(pieces)+1)
+	for _, piece := range pieces {
+		joined.WriteString(piece.Text)
+		offsets = append(offsets, joined.Len())
+	}
+	start := strings.Index(joined.String(), raw)
+	if start < 0 {
+		return nil, errors.New("token pieces do not cover the original text")
+	}
+	for i, offset := range offsets {
+		offsets[i] = min(max(offset-start, 0), len(raw))
+	}
+	return offsets, nil
+}
+
+type previewLayout struct {
+	raw      string
+	offsets  []int
+	lineEnds []int // Includes byte zero, followed by each line's end.
+	source   ResultSource
+}
+
+type previewCut struct {
+	headEnd   int
+	tailStart int
+}
+
+func (p previewLayout) fit(capTokens int, counter Counter) (string, error) {
+	empty := previewCut{tailStart: len(p.raw)}
+	marker := p.marker(empty)
+	pieces, err := counter.Pieces(marker)
+	if err != nil {
+		return "", err
+	}
+	if len(pieces) > capTokens {
+		return "", fmt.Errorf("elision marker exceeds the %d-token cap", capTokens)
+	}
+
+	// Combining the marker and retained text can change token boundaries.
+	// Recount the actual preview and reduce the content allowance if needed.
+	lastCut := empty
+	for allowance := capTokens - len(pieces); allowance > 0; {
+		cut := p.cut(allowance)
+		if cut == lastCut {
+			allowance--
+			continue
+		}
+		lastCut = cut
+		text := p.raw[:cut.headEnd] + p.marker(cut) + p.raw[cut.tailStart:]
+		pieces, err := counter.Pieces(text)
+		if err != nil {
+			return "", err
+		}
+		excess := len(pieces) - capTokens
+		if excess <= 0 {
+			return text, nil
+		}
+		allowance -= excess
+	}
+	return marker, nil
+}
+
+func (p previewLayout) cut(allowance int) previewCut {
+	tokenCount := len(p.offsets) - 1
+	// Keep at least one token between the head and tail allowances.
+	allowance = min(allowance, tokenCount-1)
+	if p.source.Kind == FileRead {
+		return previewCut{headEnd: p.headEnd(allowance), tailStart: len(p.raw)}
+	}
+
+	const percent = 100
+	const commandHead = 25
+	const otherHead = 70
+	headShare := otherHead
+	if p.source.Kind == Command {
+		headShare = commandHead
+	}
+	headTokens := allowance * headShare / percent
+	tailTokens := allowance - headTokens
+	return previewCut{headEnd: p.headEnd(headTokens), tailStart: p.tailStart(tailTokens)}
+}
+
+func (p previewLayout) headEnd(tokens int) int {
+	end := p.offsets[tokens]
+	line := sort.SearchInts(p.lineEnds, end+1) - 1
+	if line > 0 {
+		return p.lineEnds[line]
+	}
+	for end > 0 && end < len(p.raw) && !utf8.RuneStart(p.raw[end]) {
+		tokens--
+		end = p.offsets[tokens]
+	}
+	return end
+}
+
+func (p previewLayout) tailStart(tokens int) int {
+	first := len(p.offsets) - 1 - tokens
+	start := p.offsets[first]
+	line := sort.SearchInts(p.lineEnds, start)
+	if line < len(p.lineEnds)-1 {
+		return p.lineEnds[line]
+	}
+	for start > 0 && start < len(p.raw) && !utf8.RuneStart(p.raw[start]) {
+		first++
+		start = p.offsets[first]
+	}
+	return start
+}
+
+func (p previewLayout) marker(cut previewCut) string {
+	headLine := sort.SearchInts(p.lineEnds, cut.headEnd)
+	tailLine := sort.SearchInts(p.lineEnds, cut.tailStart)
+	headOnLine := p.lineEnds[headLine] == cut.headEnd
+	tailOnLine := p.lineEnds[tailLine] == cut.tailStart
+	var omitted string
+	if headOnLine && tailOnLine {
+		omitted = fmt.Sprintf("%d lines elided", tailLine-headLine)
+	} else {
+		first := sort.SearchInts(p.offsets, cut.headEnd+1)
+		last := sort.SearchInts(p.offsets, cut.tailStart)
+		omitted = fmt.Sprintf("%d tokens elided", last-first+1)
+	}
+
+	prefix := ""
+	if cut.headEnd > 0 && p.raw[cut.headEnd-1] != '\n' {
+		prefix = "\n"
+	}
+	if p.source.Kind == FileRead {
+		firstLine := max(p.source.FirstLine, 1)
+		firstOmitted := firstLine + headLine
+		if !headOnLine {
+			firstOmitted--
+		}
+		firstShown := min(headLine, 1)
+		total := len(p.lineEnds) - 1
+		return fmt.Sprintf("%s[lines %d-%d of %d · %s · %s source lines %d-%d]\n",
+			prefix, firstShown, headLine, total, omitted, p.source.FilePath, firstOmitted, firstLine+total-1)
+	}
+	if p.source.Kind == Command {
+		return fmt.Sprintf("%s[exit code %d · %s · @%s · %s]\n",
+			prefix, p.source.ExitCode, omitted, p.source.Artifact.ID, p.source.Artifact.Path)
+	}
+	return fmt.Sprintf("%s[%s · @%s · %s]\n", prefix, omitted, p.source.Artifact.ID, p.source.Artifact.Path)
+}

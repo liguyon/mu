@@ -49,10 +49,10 @@ Target: start the binary, chat with the model, it reads and edits files and runs
 - Done when: a test appends events, reopens the directory and gets identical events. Torn-last-line handling and locking are deferred to M4.
 
 ### M1.3 `ctxmgr` (minimal)
-- [ ] `Budget` built from `config` constants.
-- [ ] `Compile(events) core.Request`: pure, deterministic, head + history from the log, no folds yet (it must already ignore nothing and apply nothing, but the `Fold` event type exists).
-- [ ] `Ingest(raw, kind, ref, budget, counter)`: pass-through under the per-result cap, otherwise preview by kind (file read window / command 25-75 / other 70-30), cut on token boundaries using `Pieces`, with the elision marker naming `@aN` and the real artifact path (spec §7.4).
-- [ ] Input cap for user messages (artifact plus preview).
+- [x] `Budget` built from `config` constants.
+- [x] `Compile(events) core.Request`: pure, deterministic, head + history from the log, no folds yet (it must already ignore nothing and apply nothing, but the `Fold` event type exists).
+- [x] `Ingest(raw, kind, ref, budget, counter)`: pass-through under the per-result cap, otherwise preview by kind (file read window / command 25-75 / other 70-30), cut on token boundaries using `Pieces`, with the elision marker naming `@aN` and the real artifact path (spec §7.4).
+- [x] Input cap for user messages (artifact plus preview).
 - Done when: golden tests (same log gives same bytes) and ingest tests with the fake `Counter` (bytes/4) pass.
 
 ### M1.4 `tool`: four tools, simple

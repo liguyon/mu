@@ -1,0 +1,62 @@
+{
+  "Params": {
+    "Temperature": null,
+    "TopP": null,
+    "TopK": null,
+    "MinP": null,
+    "Seed": null,
+    "ChatTemplateKwargs": {},
+    "ReasoningBudget": null,
+    "ReasoningBudgetMessage": "",
+    "Slot": 0
+  },
+  "Messages": [
+    {
+      "Role": "system",
+      "Content": "System prompt.\nWorkspace instructions.\nSkill index.",
+      "ToolCallID": "",
+      "ToolCalls": []
+    },
+    {
+      "Role": "user",
+      "Content": "Compare the two notes.",
+      "ToolCallID": "",
+      "ToolCalls": []
+    },
+    {
+      "Role": "assistant",
+      "Content": "",
+      "ToolCallID": "",
+      "ToolCalls": [
+        {"id":"call-1","name":"read","arguments":"{\"path\":\"first.txt\"}"},
+        {"id":"call-2","name":"read","arguments":"{\"path\":\"second.txt\"}"}
+      ]
+    },
+    {
+      "Role": "tool",
+      "Content": "First note.",
+      "ToolCallID": "call-1",
+      "ToolCalls": []
+    },
+    {
+      "Role": "tool",
+      "Content": "Second note was unavailable.",
+      "ToolCallID": "call-2",
+      "ToolCalls": []
+    },
+    {
+      "Role": "assistant",
+      "Content": "I could read the first note.",
+      "ToolCallID": "",
+      "ToolCalls": []
+    },
+    {
+      "Role": "user",
+      "Content": "Summarize what you read.",
+      "ToolCallID": "",
+      "ToolCalls": []
+    }
+  ],
+  "Tools": [],
+  "MaxTokens": 2048
+}

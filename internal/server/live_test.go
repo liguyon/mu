@@ -17,6 +17,7 @@ func TestLiveLlamaServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cfg.ServerURL = "http://192.168.122.1:9931"
 	client := server.New(cfg.ServerURL)
 	connect, cancelConnect := context.WithTimeout(t.Context(), 3*time.Second)
 	props, err := client.Props(connect)
