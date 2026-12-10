@@ -14,6 +14,7 @@ import (
 	"github.com/liguyon/mu/internal/config"
 	"github.com/liguyon/mu/internal/core"
 	"github.com/liguyon/mu/internal/ctxmgr"
+	"github.com/liguyon/mu/internal/policy"
 	"github.com/liguyon/mu/internal/server"
 	"github.com/liguyon/mu/internal/session"
 	"github.com/liguyon/mu/internal/tool"
@@ -67,7 +68,7 @@ func start(ctx context.Context, workspace string) (*agent.Agent, ui.FooterInfo, 
 	}); err != nil {
 		return nil, ui.FooterInfo{}, fmt.Errorf("record session start: %w", err)
 	}
-	return agent.New(client, log, tool.New(workspace, log), agent.PromptPolicy{}, agent.Options{
+	return agent.New(client, log, tool.New(workspace, log), policy.ForWorkspace(workspace), agent.Options{
 		Params:       core.Params{ChatTemplateKwargs: map[string]any{"enable_thinking": false}},
 		Budget:       budget,
 		IterationCap: cfg.IterationCap,

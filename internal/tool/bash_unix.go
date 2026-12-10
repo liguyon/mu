@@ -19,6 +19,8 @@ func runBash(ctx context.Context, root, command string) (string, int, error) {
 	}
 	cmd := exec.CommandContext(ctx, bashTool, "-c", command)
 	cmd.Dir = root
+	// Git inspection can refresh and rewrite the index under an optional lock.
+	cmd.Env = append(cmd.Environ(), "GIT_OPTIONAL_LOCKS=0")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Stdout, cmd.Stderr = writer, writer
 	cmd.Cancel = func() error {

@@ -49,28 +49,85 @@ func Defaults() Config {
 
 // Load reads ~/.config/mu/config.toml, falling back to defaults for missing keys.
 func Load() (Config, error) {
-	home, err := os.UserHomeDir()
+	dir, err := UserDir()
 	if err != nil {
-		return Config{}, fmt.Errorf("locate mu config: %w", err)
+		return Config{}, err
 	}
 
-	path := filepath.Join(home, ".config", "mu", "config.toml")
-	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return Defaults(), nil
-	}
-	if err != nil {
-		return Config{}, fmt.Errorf("read mu config: %w", err)
-	}
-
+	path := filepath.Join(dir, "config.toml")
 	cfg := Defaults()
-	if _, err := toml.Decode(string(data), &cfg); err != nil {
-		return Config{}, fmt.Errorf("parse %s: %w", path, err)
+	if err := decodeOptional(path, &cfg); err != nil {
+		return Config{}, err
 	}
 	if err := cfg.validate(); err != nil {
 		return Config{}, fmt.Errorf("invalid %s: %w", path, err)
 	}
 	return cfg, nil
+}
+
+// UserDir returns the directory for user settings.
+func UserDir() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("locate mu config: %w", err)
+	}
+	dir, err := filepath.Abs(filepath.Join(home, ".config", "mu"))
+	if err != nil {
+		return "", fmt.Errorf("locate mu config: %w", err)
+	}
+	return dir, nil
+}
+
+// ApprovalSettings holds the live settings from config.toml and allow.toml.
+type ApprovalSettings struct {
+	EditWriteApproval string   `toml:"edit_write_approval"`
+	BashAllowlist     []string `toml:"bash_allowlist"`
+}
+
+// LoadApproval reads the current approval settings and exact additions.
+func LoadApproval(dir string) (ApprovalSettings, []string, error) {
+	defaults := Defaults()
+	settings := ApprovalSettings{
+		EditWriteApproval: defaults.EditWriteApproval,
+		BashAllowlist:     defaults.BashAllowlist,
+	}
+	var additions struct {
+		BashAllowlist []string `toml:"bash_allowlist"`
+	}
+	path := filepath.Join(dir, "config.toml")
+	configErr := decodeOptional(path, &settings)
+	allowErr := decodeOptional(filepath.Join(dir, "allow.toml"), &additions)
+	if err := errors.Join(configErr, allowErr); err != nil {
+		return ApprovalSettings{}, nil, err
+	}
+	if err := validateApproval(settings.EditWriteApproval); err != nil {
+		return ApprovalSettings{}, nil, fmt.Errorf("invalid %s: %w", path, err)
+	}
+	return settings, additions.BashAllowlist, nil
+}
+
+func decodeOptional(path string, value any) error {
+	info, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		// A dangling symlink is an unreadable file rather than an absent one.
+		if _, statErr := os.Lstat(path); errors.Is(statErr, os.ErrNotExist) {
+			return nil
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("read %s: %w", path, err)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("read %s: expected a regular file", path)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", path, err)
+	}
+	if _, err := toml.Decode(string(data), value); err != nil {
+		return fmt.Errorf("parse %s: %w", path, err)
+	}
+	return nil
 }
 
 func (c Config) validate() error {
@@ -85,7 +142,12 @@ func (c Config) validate() error {
 		return errors.New("iteration_cap must be positive")
 	case c.ToolCallCap < 1:
 		return errors.New("tool_call_cap must be positive")
-	case c.EditWriteApproval != ApprovalPrompt && c.EditWriteApproval != ApprovalAuto:
+	}
+	return validateApproval(c.EditWriteApproval)
+}
+
+func validateApproval(setting string) error {
+	if setting != ApprovalPrompt && setting != ApprovalAuto {
 		return fmt.Errorf("edit_write_approval must be %q or %q", ApprovalPrompt, ApprovalAuto)
 	}
 	return nil
