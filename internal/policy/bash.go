@@ -154,7 +154,8 @@ func literalWord(word *syntax.Word) (string, bool) {
 	if word == nil || !safeWord(word, false) {
 		return "", false
 	}
-	fields, err := expand.Fields(nil, word)
+	// A nil config uses shared mutable state in expand.Fields.
+	fields, err := expand.Fields(&expand.Config{}, word)
 	if err != nil || len(fields) != 1 {
 		return "", false
 	}
