@@ -20,24 +20,39 @@ type Agent interface {
 type model struct {
 	agent          Agent
 	readEvent      tea.Cmd
+	lookupBranch   func() string
 	approval       *approval
 	activity       string
 	input          editor
 	transcript     transcript
+	footer         footer
+	branchRevision int
 	width, height  int
 	busy, canceled bool
 }
 
-// New constructs the terminal model for one agent.
-func New(a Agent) tea.Model {
-	return newModel(context.Background(), a)
+// FooterInfo holds workspace and model metadata supplied at startup.
+type FooterInfo struct {
+	Workspace string
+	Model     string
+	Quant     string
+	Wq        int
 }
 
-func newModel(ctx context.Context, a Agent) *model {
+// New constructs the terminal model for one agent.
+func New(a Agent, info FooterInfo) tea.Model {
+	return newModel(context.Background(), a, info)
+}
+
+func newModel(ctx context.Context, a Agent, info FooterInfo) *model {
 	events := a.Events()
 	return &model{
 		agent: a, activity: "idle", width: 80, height: 24,
 		transcript: transcript{follow: true, calls: make(map[string]int)},
+		footer:     footer{info: info, ascii: asciiMeter()},
+		lookupBranch: func() string {
+			return workspaceBranch(ctx, info.Workspace)
+		},
 		readEvent: func() tea.Msg {
 			select {
 			case event := <-events:
@@ -49,13 +64,20 @@ func newModel(ctx context.Context, a Agent) *model {
 	}
 }
 
-func (m *model) Init() tea.Cmd { return m.readEvent }
+func (m *model) Init() tea.Cmd { return tea.Batch(m.readEvent, m.refreshBranch()) }
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case agent.Event:
 		m.onEvent(msg)
+		if _, ok := msg.(agent.Done); ok {
+			return m, tea.Batch(m.readEvent, m.refreshBranch())
+		}
 		return m, m.readEvent
+	case branchResult:
+		if msg.revision == m.branchRevision {
+			m.footer.branch = msg.name
+		}
 	case tea.WindowSizeMsg:
 		m.width, m.height = max(1, msg.Width), max(1, msg.Height)
 	case tea.KeyPressMsg:
@@ -71,6 +93,8 @@ func (m *model) onEvent(event agent.Event) {
 		return
 	}
 	switch event := event.(type) {
+	case agent.Metrics:
+		m.footer.metrics = event
 	case agent.State:
 		m.activity, _, _ = strings.Cut(event.Activity, " ")
 	case agent.Ask:
@@ -155,9 +179,9 @@ func (m *model) onPaste(text string) {
 }
 
 // Run starts the terminal interface using the process terminal.
-func Run(a Agent) error {
+func Run(a Agent, info FooterInfo) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	_, err := tea.NewProgram(newModel(ctx, a), tea.WithContext(ctx)).Run()
+	_, err := tea.NewProgram(newModel(ctx, a, info), tea.WithContext(ctx)).Run()
 	return err
 }

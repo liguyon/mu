@@ -140,9 +140,14 @@ type uiDriver struct {
 
 func openUI(t *testing.T) *uiDriver {
 	t.Helper()
+	return openUIWithFooter(t, ui.FooterInfo{})
+}
+
+func openUIWithFooter(t *testing.T, info ui.FooterInfo) *uiDriver {
+	t.Helper()
 	a := &fakeAgent{events: make(chan agent.Event, 1)}
 	t.Cleanup(func() { close(a.events) })
-	m := ui.New(a)
+	m := ui.New(a, info)
 	pump := m.Init()
 	m, _ = m.Update(tea.WindowSizeMsg{Width: 100, Height: 40})
 	return &uiDriver{t: t, model: m, agent: a, pump: pump}
@@ -168,7 +173,19 @@ func (d *uiDriver) event(event agent.Event) {
 		d.t.Fatalf("UI did not schedule an event read for %T", event)
 	}
 	d.agent.events <- event
-	d.model, d.pump = d.model.Update(runCommand(d.t, d.pump))
+	msg := runCommand(d.t, d.pump)
+	if batch, ok := msg.(tea.BatchMsg); ok {
+		d.pump = nil
+		for _, cmd := range batch {
+			var next tea.Cmd
+			d.model, next = d.model.Update(runCommand(d.t, cmd))
+			if next != nil {
+				d.pump = next
+			}
+		}
+		return
+	}
+	d.model, d.pump = d.model.Update(msg)
 }
 
 func (d *uiDriver) approval(name, arguments string) <-chan agent.Answer {

@@ -27,9 +27,12 @@ func TestStartupWiresWorkspaceTurn(t *testing.T) {
 	workspace := t.TempDir()
 	putFile(t, filepath.Join(workspace, "AGENTS.md"), instruction+"\n")
 	putFile(t, filepath.Join(workspace, "sample.txt"), fileContent+"\n")
-	a, err := start(t.Context(), workspace)
+	a, footer, err := start(t.Context(), workspace)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if footer.Workspace != workspace || footer.Model != "startup-test" || footer.Quant != "IQ4_XS" || footer.Wq != 16384 {
+		t.Errorf("unexpected footer metadata: %+v", footer)
 	}
 
 	// The first request should use the snapshot captured at startup.
@@ -72,7 +75,7 @@ func serveWorkspaceTurn(t *testing.T, instruction, fileContent string) *httptest
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/props":
-			writeResponse(t, w, "application/json", `{"model_alias":"startup-test","default_generation_settings":{"n_ctx":24576}}`)
+			writeResponse(t, w, "application/json", `{"model_alias":"startup-test","model_ftype":"IQ4_XS","default_generation_settings":{"n_ctx":24576}}`)
 		case "/tokenize":
 			writeResponse(t, w, "application/json", `{"tokens":[{"id":1,"piece":"fixture"}]}`)
 		case "/apply-template":
@@ -215,7 +218,7 @@ func checkStartupFailure(t *testing.T, url string, fragments ...string) {
 	t.Helper()
 	setStartupConfig(t, url)
 	workspace := t.TempDir()
-	a, err := start(t.Context(), workspace)
+	a, _, err := start(t.Context(), workspace)
 	if err == nil || a != nil {
 		t.Fatalf("start() = (%v, %v), want an error and no agent", a, err)
 	}

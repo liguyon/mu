@@ -5,7 +5,6 @@ import (
 	"strings"
 	"unicode"
 
-	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
@@ -130,30 +129,6 @@ func terminalText(text string) string {
 	return out.String()
 }
 
-func (m *model) layout() (transcriptLines, footer []string, previewStart int, cursor *tea.Cursor) {
-	transcriptLines = m.transcript.lines(m.width)
-	previewStart = len(transcriptLines)
-	footer = []string{fitLine(m.activity, m.width)}
-	editorRows := min(max(1, m.height/3), m.height-2)
-	switch {
-	case m.approval != nil:
-		lines := ansi.Hardwrap(terminalText(m.approval.preview), m.width, true)
-		transcriptLines = append(transcriptLines, strings.Split(lines, "\n")...)
-		if m.approval.denying {
-			var reason []string
-			reason, cursor = m.approval.reason.view("reason › ", m.width, editorRows)
-			footer = append(footer, reason...)
-		} else if m.height > 2 {
-			footer = append(footer, fitLine("y allow once · n deny", m.width))
-		}
-	case !m.busy:
-		var input []string
-		input, cursor = m.input.view("› ", m.width, editorRows)
-		footer = append(footer, input...)
-	}
-	return transcriptLines, footer, previewStart, cursor
-}
-
 func (t *transcript) visible(total, rows, previewStart int) (top, bottom int) {
 	lastTop := max(0, total-rows)
 	switch {
@@ -168,24 +143,14 @@ func (t *transcript) visible(total, rows, previewStart int) (top, bottom int) {
 }
 
 func (m *model) scroll(direction int) {
-	lines, footer, previewStart, _ := m.layout()
-	rows := m.height - len(footer)
-	top, _ := m.transcript.visible(len(lines), rows, previewStart)
-	lastTop := max(0, len(lines)-rows)
-	m.transcript.top = min(lastTop, max(0, top+direction*max(1, rows-1)))
+	layout := m.layout()
+	if layout.transcriptRows == 0 {
+		return
+	}
+	total := len(layout.transcript)
+	top, _ := m.transcript.visible(total, layout.transcriptRows, layout.previewStart)
+	lastTop := max(0, total-layout.transcriptRows)
+	m.transcript.top = min(lastTop, max(0, top+direction*layout.transcriptRows))
 	m.transcript.follow = m.transcript.top == lastTop
 	m.transcript.showPreview = false
-}
-
-func (m *model) View() tea.View {
-	lines, footer, previewStart, cursor := m.layout()
-	top, bottom := m.transcript.visible(len(lines), m.height-len(footer), previewStart)
-	content := strings.Join(append(lines[top:bottom:bottom], footer...), "\n")
-	view := tea.NewView(content)
-	view.AltScreen = true
-	if cursor != nil {
-		cursor.Y += bottom - top + 1
-		view.Cursor = cursor
-	}
-	return view
 }
