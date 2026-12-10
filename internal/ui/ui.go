@@ -170,9 +170,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			m.warn(msg.err)
 		} else {
-			for line := range strings.SplitSeq(formatStats(msg.report), "\n") {
-				m.transcript.add(agent.Trace{Kind: "stats", Text: line})
-			}
+			m.transcript.add(agent.Trace{Kind: "stats", Text: formatStats(msg.report)})
 			m.transcript.follow = true
 		}
 	case tea.PasteMsg:

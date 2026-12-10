@@ -120,6 +120,9 @@ func TestStatsTerminal(t *testing.T) {
 	putFile(t, filepath.Join(f.workspace, statsPath), statsFileContent)
 	f.submit("/stats " + statsPath)
 	view := f.m.View().Content
+	if !statsRenderedAsSingleBlock(view) {
+		t.Error("stats entries were not rendered in one transcript block")
+	}
 	for _, diagnostic := range []string{"head", "read", "guide", "fold"} {
 		if !strings.Contains(strings.ToLower(view), strings.ToLower(diagnostic)) {
 			t.Errorf("terminal stats report missing %q", diagnostic)
@@ -148,6 +151,16 @@ func TestStatsTerminal(t *testing.T) {
 	if len(f.a.CurrentSession().Events) != 1 || len(f.turns) != 0 {
 		t.Error("stats commands appended session records or generated a model reply")
 	}
+}
+
+func statsRenderedAsSingleBlock(view string) bool {
+	rows := strings.Split(view, "\n")
+	for i, row := range rows {
+		if strings.Contains(row, "head:") {
+			return i+1 < len(rows) && strings.Contains(rows[i+1], "schema ")
+		}
+	}
+	return false
 }
 
 func checkStats(t *testing.T, a *agent.Agent, path string) agent.StatsReport {

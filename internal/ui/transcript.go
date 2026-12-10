@@ -99,7 +99,11 @@ func (t *transcript) add(event agent.Event) bool {
 			delete(t.calls, event.CallID)
 		}
 	case agent.Trace:
-		t.blocks = append(t.blocks, block{kind: traceKind, text: event.Kind + ": " + event.Text})
+		kind := traceKind
+		if event.Kind == "stats" {
+			kind = "stats"
+		}
+		t.blocks = append(t.blocks, block{kind: kind, text: event.Kind + ": " + event.Text})
 	case agent.ReasoningProgress:
 		t.reasoning(event)
 	default:
@@ -259,7 +263,7 @@ func (b block) render(width int, lightBackground bool) []string {
 	switch b.kind {
 	case userKind:
 		styleInputRows(rows, width, lightBackground)
-	case traceKind, reasoningKind:
+	case traceKind, reasoningKind, "stats":
 		for i := range rows {
 			rows[i] = traceStyle.Render(rows[i])
 		}
@@ -290,6 +294,8 @@ func (b block) renderContent(width int) (marker string, rows []string) {
 		return b.status, []string{fitLine(name, width), fitLine(prefix+result, width)}
 	case traceKind:
 		return "~", []string{fitLine(text, width)}
+	case "stats":
+		return "~", strings.Split(ansi.Wrap(text, width, ""), "\n")
 	case reasoningKind:
 		return "", strings.Split(ansi.Wrap(text, width, ""), "\n")
 	case userKind:
