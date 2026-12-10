@@ -44,3 +44,6 @@
 
 - Schema costs are incremental rendered differences. Skill index costs are individual line counts, which can differ from their marginal effect on the rendered head.
 - The file operand names one regular file inside the workspace. Its inner spaces are literal.
+- Display at most ten history fragments, ordered by token count descending with stable log and call order for ties.
+- Persist frozen skill names and descriptions with each head; calculate their fragment counts when `/stats` runs so recorded descriptions remain authoritative after resume.
+- When reading a legacy snapshot without head measurements, report a full-head token count as user content and derive indexed entries from the recorded `# Skills` section.

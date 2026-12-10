@@ -20,15 +20,27 @@ const codingPrompt = "You are a coding agent working in the user's workspace. In
 
 type sessionHead struct {
 	skills     *skill.Registry
+	index      []core.SkillIndexEntry
 	system     string
 	schemaHash string
 	tokens     headTokens
 }
 
 type headTokens struct {
+	schemaCosts     []core.TokenCost
 	core            int
 	coreWithSchemas int
 	total           int
+}
+
+func (t headTokens) diagnostics(index []core.SkillIndexEntry) *core.HeadDiagnostics {
+	costs := make([]core.TokenCost, len(t.schemaCosts))
+	copy(costs, t.schemaCosts)
+	return &core.HeadDiagnostics{
+		Core: t.core, SchemaTokens: t.coreWithSchemas - t.core,
+		UserContent: t.total - t.coreWithSchemas, Total: t.total,
+		SchemaCosts: costs, SkillIndex: append([]core.SkillIndexEntry(nil), index...),
+	}
 }
 
 func (t headTokens) report(limit int) string {
@@ -43,7 +55,7 @@ func buildHead(ctx context.Context, client *server.Client, workspace string, req
 	}
 	userDir := filepath.Join(home, ".config", "harness")
 	registry := skill.New(workspace, filepath.Join(userDir, "skills"))
-	system, err := assembleHead(workspace, userDir, registry, diagnostics)
+	system, entries, err := assembleHead(workspace, userDir, registry, diagnostics)
 	if err != nil {
 		return sessionHead{}, err
 	}
@@ -55,10 +67,14 @@ func buildHead(ctx context.Context, client *server.Client, workspace string, req
 	if err != nil {
 		return sessionHead{}, err
 	}
-	return sessionHead{skills: registry, system: system, schemaHash: fmt.Sprintf("%x", sha256.Sum256(schemas)), tokens: tokens}, nil
+	index := make([]core.SkillIndexEntry, 0, len(entries))
+	for _, entry := range entries {
+		index = append(index, core.SkillIndexEntry{Name: entry.Name, Description: entry.Description})
+	}
+	return sessionHead{skills: registry, index: index, system: system, schemaHash: fmt.Sprintf("%x", sha256.Sum256(schemas)), tokens: tokens}, nil
 }
 
-func assembleHead(workspace, userDir string, registry *skill.Registry, diagnostics io.Writer) (string, error) {
+func assembleHead(workspace, userDir string, registry *skill.Registry, diagnostics io.Writer) (string, []skill.Entry, error) {
 	var system strings.Builder
 	system.WriteString(codingPrompt)
 	for _, file := range []struct {
@@ -71,7 +87,7 @@ func assembleHead(workspace, userDir string, registry *skill.Registry, diagnosti
 		path := filepath.Join(file.dir, "AGENTS.md")
 		data, err := readHeadInstructions(path)
 		if err != nil {
-			return "", fmt.Errorf("read instructions at %s: %w", path, err)
+			return "", nil, fmt.Errorf("read instructions at %s: %w", path, err)
 		}
 		if data != nil {
 			system.WriteString("\n\n# " + file.label + " AGENTS.md\n\n")
@@ -82,11 +98,11 @@ func assembleHead(workspace, userDir string, registry *skill.Registry, diagnosti
 	entries, collisions, scanErr := registry.Scan()
 	for _, collision := range collisions {
 		if _, err := fmt.Fprintln(diagnostics, collision); err != nil {
-			return "", errors.Join(scanErr, fmt.Errorf("report skill collision: %w", err))
+			return "", nil, errors.Join(scanErr, fmt.Errorf("report skill collision: %w", err))
 		}
 	}
 	if scanErr != nil {
-		return "", scanErr
+		return "", nil, scanErr
 	}
 	if len(entries) > 0 {
 		system.WriteString("\n\n# Skills\n")
@@ -94,7 +110,7 @@ func assembleHead(workspace, userDir string, registry *skill.Registry, diagnosti
 			system.WriteString("\n" + entry.Name + ": " + entry.Description)
 		}
 	}
-	return system.String(), nil
+	return system.String(), entries, nil
 }
 
 func readHeadInstructions(path string) ([]byte, error) {
@@ -125,12 +141,24 @@ func measureHead(ctx context.Context, client *server.Client, req core.Request, s
 	if err != nil {
 		return headTokens{}, err
 	}
+	schemaCosts := make([]core.TokenCost, 0, len(req.Tools))
+	previous := coreCount
+	for index, schema := range req.Tools {
+		partial := req
+		partial.Tools = req.Tools[:index+1]
+		count, countErr := countHead(ctx, client, partial, "schema "+schema.Name)
+		if countErr != nil {
+			return headTokens{}, countErr
+		}
+		schemaCosts = append(schemaCosts, core.TokenCost{Name: schema.Name, Tokens: count - previous})
+		previous = count
+	}
 	req.Messages[0].Content = system
 	total, err := countHead(ctx, client, req, "full")
 	if err != nil {
 		return headTokens{}, err
 	}
-	return headTokens{core: coreCount, coreWithSchemas: coreWithSchemas, total: total}, nil
+	return headTokens{core: coreCount, coreWithSchemas: coreWithSchemas, total: total, schemaCosts: schemaCosts}, nil
 }
 
 func countHead(ctx context.Context, client *server.Client, req core.Request, part string) (int, error) {

@@ -51,12 +51,13 @@ type SessionStore interface {
 //
 //nolint:govet // Its fields define an explicit validated lifecycle handoff.
 type LifecycleBuild struct {
-	ModelName string
-	Quant     string
-	Options   Options
-	Start     *core.SessionStart
-	Model     Model
-	Activate  func(SessionHandle)
+	ModelName   string
+	Quant       string
+	Options     Options
+	Start       *core.SessionStart
+	Model       Model
+	SkillBodies func() ([]SkillBody, error)
+	Activate    func(SessionHandle)
 }
 
 // LifecycleProbe returns the live server model and its current window.
@@ -65,16 +66,18 @@ type LifecycleProbe func(context.Context) (Model, string, string, int, error)
 // Lifecycle contains the workspace-specific services needed for session
 // changes. Build always uses the same validation path as initial startup.
 type Lifecycle struct {
-	Store    SessionStore
-	Build    func(context.Context) (LifecycleBuild, error)
-	Probe    LifecycleProbe
-	Activate func(SessionHandle)
+	Store       SessionStore
+	Build       func(context.Context) (LifecycleBuild, error)
+	Probe       LifecycleProbe
+	SkillBodies func() ([]SkillBody, error)
+	Activate    func(SessionHandle)
 }
 
 // ConfigureLifecycle wires workspace session operations after initial startup.
 func (a *Agent) ConfigureLifecycle(l Lifecycle, current SessionHandle, modelName, quant string, wq int) {
 	a.mu.Lock()
 	a.lifecycle = l
+	a.statsSkillBodies = l.SkillBodies
 	a.activeID, a.activeModel, a.activeQuant, a.activeWq = current.ID(), modelName, quant, wq
 	a.mu.Unlock()
 }
@@ -344,6 +347,9 @@ func (a *Agent) activate(log SessionHandle, candidate LifecycleBuild, wq int) {
 	a.mu.Lock()
 	oldRate := a.lastPrefillRate
 	a.log, a.model, a.options = log, candidate.Model, candidate.Options
+	if candidate.SkillBodies != nil {
+		a.statsSkillBodies = candidate.SkillBodies
+	}
 	if a.options.InitialPrefillRate <= 0 {
 		a.options.InitialPrefillRate = oldRate
 	}

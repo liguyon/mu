@@ -14,14 +14,39 @@ type Event interface {
 
 // HeadSnapshot stores the complete system message, request settings, and tool
 // schemas with their fingerprint.
+//
+//nolint:govet // Group persisted request metadata together for a stable log shape.
 type HeadSnapshot struct {
-	RequestSettings *RequestSettings `json:"request_settings,omitempty"`
-	Head            string           `json:"head"`
-	ToolSchemaHash  string           `json:"tool_schema_hash"`
-	ToolSchemas     []ToolSchema     `json:"tool_schemas,omitzero"`
 	W               int              `json:"w,omitzero"`
 	Ceiling         int              `json:"ceiling,omitzero"`
 	Wq              int              `json:"wq,omitzero"`
+	Head            string           `json:"head"`
+	ToolSchemaHash  string           `json:"tool_schema_hash"`
+	ToolSchemas     []ToolSchema     `json:"tool_schemas,omitzero"`
+	RequestSettings *RequestSettings `json:"request_settings,omitempty"`
+	Diagnostics     *HeadDiagnostics `json:"diagnostics,omitempty"`
+}
+
+// TokenCost is a named token measurement persisted with a frozen head.
+type TokenCost struct {
+	Name   string `json:"name"`
+	Tokens int    `json:"tokens"`
+}
+
+// HeadDiagnostics stores the measurements needed to report a frozen head.
+type HeadDiagnostics struct {
+	SchemaCosts  []TokenCost       `json:"schema_costs,omitzero"`
+	SkillIndex   []SkillIndexEntry `json:"skill_index,omitzero"`
+	Core         int               `json:"core"`
+	SchemaTokens int               `json:"schema_tokens"`
+	UserContent  int               `json:"user_content"`
+	Total        int               `json:"total"`
+}
+
+// SkillIndexEntry preserves the frozen name and description used in a head.
+type SkillIndexEntry struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
 }
 
 // RequestSettings holds the frozen generation settings for a head snapshot.
@@ -31,6 +56,8 @@ type RequestSettings struct {
 }
 
 // SessionStart records the context limits and initial head of a session.
+//
+//nolint:govet // Keep duplicated top-level limits beside the start timestamp for readability.
 type SessionStart struct {
 	StartedAt time.Time `json:"started_at"`
 	Model     string    `json:"model"`

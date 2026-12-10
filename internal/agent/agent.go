@@ -89,35 +89,42 @@ type Input struct {
 	Invocation string
 }
 
+// SkillBody is a current winning skill body used by diagnostics.
+type SkillBody struct {
+	Name string
+	Text string
+}
+
 // Agent is the UI-facing turn facade.
 //
 //nolint:govet // Request and lifecycle state are kept grouped for safe handoffs.
 type Agent struct {
-	closeOnce       sync.Once
-	closeErr        error
-	closed          bool
-	foldWarned      bool
-	lifecycleBusy   bool
-	activeWq        int
-	lastPrefillRate float64
-	lastCache       core.Timings
-	options         Options
-	mu              sync.Mutex
-	model           Model
-	policy          Policy
-	tools           Tools
-	log             Log
-	events          chan Event
-	cancel          context.CancelFunc
-	notified        <-chan struct{}
-	foldCounts      map[string]int
-	schemas         []core.ToolSchema
-	lifecycleCancel context.CancelFunc
-	lifecycleDone   chan struct{}
-	lifecycle       Lifecycle
-	activeID        string
-	activeModel     string
-	activeQuant     string
+	closeOnce        sync.Once
+	closeErr         error
+	closed           bool
+	foldWarned       bool
+	lifecycleBusy    bool
+	activeWq         int
+	lastPrefillRate  float64
+	lastCache        core.Timings
+	options          Options
+	mu               sync.Mutex
+	model            Model
+	policy           Policy
+	tools            Tools
+	log              Log
+	events           chan Event
+	cancel           context.CancelFunc
+	notified         <-chan struct{}
+	foldCounts       map[string]int
+	schemas          []core.ToolSchema
+	lifecycleCancel  context.CancelFunc
+	lifecycleDone    chan struct{}
+	lifecycle        Lifecycle
+	statsSkillBodies func() ([]SkillBody, error)
+	activeID         string
+	activeModel      string
+	activeQuant      string
 }
 
 // New attaches the agent to an initialized session.

@@ -10,6 +10,74 @@ import (
 	"github.com/liguyon/mu/internal/core"
 )
 
+// HistoryFragment is one independently measured model-visible history part.
+//
+//nolint:govet // Preserve the fields' semantic order in diagnostic records.
+type HistoryFragment struct {
+	EventIndex int
+	Role       core.Role
+	Label      string
+	Text       string
+}
+
+// VisibleHistory returns user, assistant, call-argument, and result text after
+// applying all recorded fold substitutions.
+//
+//nolint:gocognit,cyclop // Event variants must be projected separately to preserve labels and substitutions.
+func VisibleHistory(events []core.Event) []HistoryFragment {
+	callMasks, resultMasks := recordedMasks(events)
+	callNames := make(map[string]string)
+	for _, event := range events {
+		if assistant, ok := event.(*core.Assistant); ok && assistant != nil {
+			for _, call := range assistant.ToolCalls {
+				callNames[call.ID] = call.Name
+			}
+		}
+	}
+	var fragments []HistoryFragment
+	for index, event := range events {
+		switch event := event.(type) {
+		case *core.User:
+			if event != nil && event.Text != "" {
+				fragments = append(fragments, HistoryFragment{EventIndex: index, Role: core.RoleUser, Label: "user", Text: event.Text})
+			}
+		case *core.Assistant:
+			if event == nil {
+				continue
+			}
+			if event.Content != "" {
+				fragments = append(fragments, HistoryFragment{EventIndex: index, Role: core.RoleAssistant, Label: "assistant text", Text: event.Content})
+			}
+			for _, call := range event.ToolCalls {
+				text := call.Arguments
+				if summary, ok := callMasks[index][call.ID]; ok {
+					encoded, err := json.Marshal(map[string]string{"summary": summary})
+					if err == nil {
+						text = string(encoded)
+					}
+				}
+				fragments = append(fragments, HistoryFragment{EventIndex: index, Role: core.RoleAssistant, Label: call.Name + " arguments", Text: text})
+			}
+		case *core.ToolResult:
+			if event == nil {
+				continue
+			}
+			text := event.Text
+			if replacement, ok := resultMasks[index]; ok {
+				text = replacement
+			}
+			if text != "" {
+				name := callNames[event.CallID]
+				if name == "" {
+					name = "tool"
+				}
+				fragments = append(fragments, HistoryFragment{EventIndex: index, Role: core.RoleTool, Label: name + " result", Text: text})
+			}
+		}
+	}
+	return fragments
+}
+
 // Budget holds the token limits derived from a session's working window.
 type Budget struct {
 	Reserve      int

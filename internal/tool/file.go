@@ -115,6 +115,28 @@ func workspacePath(root, path string) (string, error) {
 	return path, nil
 }
 
+// ReadWorkspaceFile reads a regular file while enforcing the same workspace
+// containment and symlink rules as the read tool.
+func (r *Runner) ReadWorkspaceFile(path string) ([]byte, error) {
+	if r.rootErr != nil {
+		return nil, r.rootErr
+	}
+	relative, err := workspacePath(r.root, path)
+	if err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(r.root)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close() //nolint:errcheck // Root.Close always returns nil.
+	resolved, _, err := resolveFile(root, relative, false)
+	if err != nil {
+		return nil, err
+	}
+	return root.ReadFile(resolved)
+}
+
 func absoluteWorkspacePath(root, path string) (string, error) {
 	// Preserve parent steps after the root prefix. A preceding symlink can
 	// change which directory the step backs out of.

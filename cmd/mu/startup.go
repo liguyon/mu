@@ -187,6 +187,7 @@ func startWithDiagnostics(ctx context.Context, workspace string, diagnostics io.
 		ToolSchemaHash:  head.schemaHash,
 		ToolSchemas:     req.Tools,
 		RequestSettings: &core.RequestSettings{Params: params, MaxTokens: completionLimit},
+		Diagnostics:     head.tokens.diagnostics(head.index),
 		StartedAt:       time.Now().UTC(),
 		Model:           props.Model,
 		W:               props.Window,
@@ -207,7 +208,8 @@ func startWithDiagnostics(ctx context.Context, workspace string, diagnostics io.
 		InitialPrefillRate: initialPrefillRate,
 	})
 	a.ConfigureLifecycle(agent.Lifecycle{
-		Store: workspaceSessionStore{workspace: workspace},
+		Store:       workspaceSessionStore{workspace: workspace},
+		SkillBodies: captureSkillBodies(head.skills),
 		Build: func(buildCtx context.Context) (agent.LifecycleBuild, error) {
 			return buildLifecycle(buildCtx, workspace, diagnostics, resolver)
 		},
@@ -316,16 +318,32 @@ func buildLifecycle(ctx context.Context, workspace string, diagnostics io.Writer
 		return agent.LifecycleBuild{}, fmt.Errorf("report session head budget: %w", err)
 	}
 	start := &core.SessionStart{Head: head.system, ToolSchemaHash: head.schemaHash, ToolSchemas: req.Tools,
+		Diagnostics:     head.tokens.diagnostics(head.index),
 		RequestSettings: &core.RequestSettings{Params: params, MaxTokens: completionLimit}, StartedAt: time.Now().UTC(),
 		Model: props.Model, W: props.Window, Ceiling: cfg.Ceiling, Wq: window}
 	options := agent.Options{Params: params, Budget: budget, MaxTokens: completionLimit, IterationCap: cfg.IterationCap,
 		ToolCallCap: cfg.ToolCallCap, InitialPrefillRate: timings.PrefillPerSec}
 	return agent.LifecycleBuild{Start: start, Options: options, Model: client, ModelName: props.Model, Quant: props.Quant,
+		SkillBodies: captureSkillBodies(head.skills),
 		Activate: func(handle agent.SessionHandle) {
 			if wrapped, ok := handle.(*workspaceLog); ok {
 				resolver.Set(wrapped.Session, head.skills)
 			}
 		}}, nil
+}
+
+func captureSkillBodies(registry *skill.Registry) func() ([]agent.SkillBody, error) {
+	return func() ([]agent.SkillBody, error) {
+		bodies, err := registry.Bodies()
+		if err != nil {
+			return nil, err
+		}
+		result := make([]agent.SkillBody, len(bodies))
+		for i, body := range bodies {
+			result[i] = agent.SkillBody{Name: body.Name, Text: body.Text}
+		}
+		return result, nil
+	}
 }
 
 func startupProbe(ctx context.Context, client *server.Client, probe core.Request, requireReasoning bool) (core.Timings, error) {

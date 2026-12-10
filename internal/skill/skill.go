@@ -22,6 +22,12 @@ type Entry struct {
 	Description string
 }
 
+// Body is a current winning skill body, regardless of whether it is indexed.
+type Body struct {
+	Name string
+	Text string
+}
+
 // Registry locates skills for discovery and live reads.
 type Registry struct {
 	roots []string
@@ -79,6 +85,30 @@ func (r *Registry) Scan() ([]Entry, []string, error) {
 		}
 	}
 	return entries, diagnostics, nil
+}
+
+// Bodies returns current winning skill bodies in name order, including
+// definitions excluded from the model index.
+func (r *Registry) Bodies() ([]Body, error) {
+	winners := make(map[string]discovered)
+	for _, directory := range r.roots {
+		foundSkills, err := scanRoot(directory)
+		if err != nil {
+			return nil, err
+		}
+		for _, found := range foundSkills {
+			if !reserved(found.name) {
+				if _, exists := winners[found.name]; !exists {
+					winners[found.name] = found
+				}
+			}
+		}
+	}
+	bodies := make([]Body, 0, len(winners))
+	for _, name := range slices.Sorted(maps.Keys(winners)) {
+		bodies = append(bodies, Body{Name: name, Text: winners[name].body})
+	}
+	return bodies, nil
 }
 
 func scanRoot(directory string) ([]discovered, error) {

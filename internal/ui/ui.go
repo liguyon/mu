@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"unicode"
@@ -29,6 +30,15 @@ type sessionAgent interface {
 	Reload() error
 	CurrentSession() agent.SessionView
 	Close() error
+}
+
+type statsAgent interface {
+	Stats(string) (agent.StatsReport, error)
+}
+
+type statsCommandResult struct {
+	report agent.StatsReport
+	err    error
 }
 
 type sessionPickerResult struct {
@@ -115,7 +125,7 @@ func (m *model) Init() tea.Cmd {
 	return tea.Batch(m.readEvent, m.refreshBranch(), tea.RequestBackgroundColor)
 }
 
-//nolint:cyclop // Bubble Tea message variants each have a separate transition.
+//nolint:cyclop,gocognit // Bubble Tea message variants each have a separate transition.
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case agent.Event:
@@ -163,6 +173,16 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.quitAfterOp {
 			m.quitAfterOp = false
 			return m, tea.Quit
+		}
+	case statsCommandResult:
+		m.operation = ""
+		if msg.err != nil {
+			m.warn(msg.err)
+		} else {
+			for line := range strings.SplitSeq(formatStats(msg.report), "\n") {
+				m.transcript.add(agent.Trace{Kind: "stats", Text: line})
+			}
+			m.transcript.follow = true
 		}
 	case tea.PasteMsg:
 		m.onPaste(msg.Content)
@@ -381,7 +401,8 @@ func (m *model) applySession(operation string, view agent.SessionView) {
 
 func (m *model) submit() tea.Cmd {
 	input := string(m.input.text)
-	switch strings.TrimSpace(input) {
+	trimmed := strings.TrimSpace(input)
+	switch trimmed {
 	case "":
 		return nil
 	case "/quit":
@@ -392,6 +413,9 @@ func (m *model) submit() tea.Cmd {
 		return m.startSessionPicker()
 	case "/reload":
 		return m.startSessionOperation("reload", "")
+	}
+	if trimmed == "/stats" || strings.HasPrefix(trimmed, "/stats ") || strings.HasPrefix(trimmed, "/stats\t") {
+		return m.startStats(strings.TrimSpace(strings.TrimPrefix(trimmed, "/stats")))
 	}
 
 	agentInput := agent.Input{Text: input}
@@ -429,6 +453,44 @@ func (m *model) submit() tea.Cmd {
 	m.activity = "generating"
 	m.input = editor{}
 	return nil
+}
+
+func (m *model) startStats(path string) tea.Cmd {
+	sa, ok := m.agent.(statsAgent)
+	if !ok {
+		m.warn(errors.New("stats are unavailable"))
+		return nil
+	}
+	m.operation = "stats"
+	m.input = editor{}
+	return func() tea.Msg {
+		report, err := sa.Stats(path)
+		return statsCommandResult{report: report, err: err}
+	}
+}
+
+func formatStats(report agent.StatsReport) string {
+	var output strings.Builder
+	fmt.Fprintf(&output, "head: core %d, schemas %d, user content %d, total %d, cap %d, user allowance %d tokens",
+		report.Head.Core, report.Head.Schemas, report.Head.UserContent, report.Head.Total, report.Head.Cap, report.Head.UserAllowance)
+	for _, cost := range report.Schemas {
+		fmt.Fprintf(&output, "\nschema %s: %d tokens", cost.Name, cost.Tokens)
+	}
+	for _, cost := range report.SkillIndex {
+		fmt.Fprintf(&output, "\nskill index %s: %d tokens", cost.Name, cost.Tokens)
+	}
+	for _, cost := range report.OversizedSkills {
+		fmt.Fprintf(&output, "\noversized skill %s: %d tokens", cost.Name, cost.Tokens)
+	}
+	fmt.Fprintf(&output, "\nfold: Wq %d, trigger %d, committed %d, exhausted %t",
+		report.Wq, report.FoldTrigger, report.FoldCount, report.FoldExhausted)
+	for _, item := range report.History {
+		fmt.Fprintf(&output, "\nhistory %s %s: %d tokens", item.Role, item.Label, item.Tokens)
+	}
+	if report.Path != nil {
+		fmt.Fprintf(&output, "\npath %s: %d tokens", report.Path.Name, report.Path.Tokens)
+	}
+	return output.String()
 }
 
 func splitSkillInvocation(input string) (name, args string, ok bool) {
