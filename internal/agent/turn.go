@@ -76,6 +76,7 @@ func (a *Agent) turn(ctx context.Context, input Input) turnStop {
 	return turnStop{reason: IterationCap}
 }
 
+//nolint:gocognit,cyclop // Preflight and stream sequencing are intentionally kept together.
 func (a *Agent) iterate(ctx context.Context, state *turnState) turnStop {
 	if ctx.Err() != nil {
 		return turnStop{reason: UserInterrupt}
@@ -91,6 +92,65 @@ func (a *Agent) iterate(ctx context.Context, state *turnState) turnStop {
 	}
 	if ctx.Err() != nil {
 		return turnStop{reason: UserInterrupt}
+	}
+	//nolint:nestif // Folding is conditional on the exact measured prompt.
+	if len(pieces) > config.FoldTrigger(budget.PromptCap+budget.Reserve) {
+		var folds []core.Fold
+		var foldCounts []int
+		var foldPieces [][]core.Piece
+		originalPieces := pieces
+		before := len(pieces)
+		working := append([]core.Event(nil), events...)
+		for len(pieces) > config.FoldTarget(budget.PromptCap+budget.Reserve) {
+			meter := ctxmgr.FoldMeter{Counts: a.foldCounts, ArtifactPath: a.log.ArtifactPath, Pieces: func(text string) ([]core.Piece, error) { return a.model.Tokenize(ctx, text) }}
+			fold, planErr := ctxmgr.PlanFold(working, budget, len(pieces), meter)
+			if planErr != nil {
+				return modelFailure(ctx, TokenCountError, planErr)
+			}
+			if len(fold.Masks) == 0 {
+				break
+			}
+			working = append(working, &fold)
+			folds = append(folds, fold)
+			candidate := ctxmgr.Compile(working)
+			applyRequestDefaults(&candidate, working, a.options.Params, a.options.MaxTokens, budget.Reserve, a.schemas)
+			pieces, err = a.countRequest(ctx, candidate)
+			if err != nil {
+				return modelFailure(ctx, TokenCountError, err)
+			}
+			req = candidate
+			foldCounts = append(foldCounts, len(pieces))
+			foldPieces = append(foldPieces, pieces)
+			if ctx.Err() != nil {
+				return turnStop{reason: UserInterrupt}
+			}
+		}
+		for i, fold := range folds {
+			if appendErr := a.log.Append(&fold); appendErr != nil {
+				return failed(PersistenceError, fmt.Errorf("append fold: %w", appendErr))
+			}
+			from := before
+			if i > 0 {
+				from = foldCounts[i-1]
+			}
+			cost := newSuffixTokens(originalPieces, foldPieces[i])
+			text := fmt.Sprintf("prompt %d → %d tokens", from, foldCounts[i])
+			text += fmt.Sprintf(" · %d tokens re-prefill", cost)
+			rate := a.lastPrefillRate
+			if validPrefillRate(rate) {
+				text += fmt.Sprintf(" · %.1fs", float64(cost)/rate)
+			}
+			if stop := a.recordTrace("fold", text); stop != nil {
+				return failed(PersistenceError, fmt.Errorf("append fold trace: %w", stop))
+			}
+		}
+		if len(pieces) > config.FoldTarget(budget.PromptCap+budget.Reserve) && len(pieces) <= budget.PromptCap && !a.foldWarned {
+			room := max(0, budget.PromptCap-len(pieces))
+			if traceErr := a.recordTrace("warn", fmt.Sprintf("fold exhausted; %d tokens of prompt room remain", room)); traceErr != nil {
+				return failed(PersistenceError, fmt.Errorf("append fold warning: %w", traceErr))
+			}
+			a.foldWarned = true
+		}
 	}
 	if len(pieces) > budget.PromptCap {
 		return turnStop{reason: ContextFull, detail: fmt.Sprintf("%d/%d tokens · start a new session", len(pieces), budget.PromptCap)}

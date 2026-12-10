@@ -4,6 +4,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 
 	"github.com/liguyon/mu/internal/config"
@@ -90,17 +91,19 @@ type Input struct {
 // Agent is the UI-facing turn facade.
 type Agent struct {
 	model           Model
-	log             Log
-	tools           Tools
 	policy          Policy
+	tools           Tools
+	log             Log
 	events          chan Event
-	schemas         []core.ToolSchema
 	cancel          context.CancelFunc
 	notified        <-chan struct{}
+	foldCounts      map[string]int
+	schemas         []core.ToolSchema
 	options         Options
-	mu              sync.Mutex
 	lastCache       core.Timings
 	lastPrefillRate float64
+	mu              sync.Mutex
+	foldWarned      bool
 }
 
 // New attaches the agent to an initialized session.
@@ -108,10 +111,18 @@ func New(model Model, log Log, tools Tools, policy Policy, options Options) *Age
 	if options.ToolCallCap <= 0 {
 		options.ToolCallCap = config.Defaults().ToolCallCap
 	}
+	warned := false
+	for _, event := range log.Events() {
+		if trace, ok := event.(*core.Trace); ok && trace != nil && trace.Kind == "warn" && strings.Contains(trace.Text, "fold exhausted") {
+			warned = true
+		}
+	}
 	return &Agent{
 		model: model, log: log, tools: tools, policy: policy, options: options,
 		events: make(chan Event, 1), schemas: tools.Schemas(),
 		lastPrefillRate: options.InitialPrefillRate,
+		foldCounts:      make(map[string]int),
+		foldWarned:      warned,
 	}
 }
 
