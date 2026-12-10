@@ -151,6 +151,9 @@ func (r *Runner) repairPath(name string, args arguments) (string, error) {
 	if name == readTool && isReadAlias(path) {
 		return "", nil
 	}
+	if (name == editTool || name == writeTool) && strings.HasPrefix(path, skillPrefix) {
+		return "", readOnlySkillAlias(path)
+	}
 	if path == "" {
 		return "", errors.New("path is empty. Use a workspace path")
 	}
@@ -181,12 +184,13 @@ func normalizeRepairPath(name, path string) string {
 	if path == "" {
 		return "."
 	}
-	if filepath.VolumeName(path) != "" || (name == readTool && isReadAlias(path)) {
+	if filepath.VolumeName(path) != "" || (name == readTool && isReadAlias(path)) ||
+		((name == editTool || name == writeTool) && strings.HasPrefix(path, skillPrefix)) {
 		return "." + separator + path
 	}
 	return path
 }
 
 func isReadAlias(path string) bool {
-	return isArtifact(path) || strings.HasPrefix(path, "skill:")
+	return isArtifact(path) || strings.HasPrefix(path, skillPrefix)
 }

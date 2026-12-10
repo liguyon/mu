@@ -1,0 +1,262 @@
+// Package skill discovers workspace and user skills.
+package skill
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"go.yaml.in/yaml/v3"
+)
+
+// Entry is the description of a skill included in the model index.
+type Entry struct {
+	Name        string
+	Description string
+}
+
+// Registry locates skills for discovery and live reads.
+type Registry struct {
+	roots []string
+}
+
+// New creates a registry for a workspace and an explicit user skills directory.
+func New(workspace, userSkillsDir string) *Registry {
+	roots := []string{filepath.Join(workspace, ".mu", "skills")}
+	if userSkillsDir != "" {
+		roots = append(roots, userSkillsDir)
+	}
+	return &Registry{roots: roots}
+}
+
+const skillFile = "SKILL.md"
+
+type definition struct {
+	description string
+	body        string
+	index       bool
+}
+
+type discovered struct {
+	name string
+	path string
+	definition
+}
+
+// Scan returns the current index entries and nonfatal collision diagnostics.
+func (r *Registry) Scan() ([]Entry, []string, error) {
+	winners := make(map[string]discovered)
+	var diagnostics []string
+	for _, directory := range r.roots {
+		skills, err := scanRoot(directory)
+		if err != nil {
+			return nil, diagnostics, err
+		}
+		for _, found := range skills {
+			name := found.name
+			switch winner, exists := winners[name]; {
+			case reserved(name):
+				diagnostics = append(diagnostics, fmt.Sprintf("skill %q at %s is shadowed by built-in /%s", name, found.path, name))
+			case exists:
+				diagnostics = append(diagnostics, fmt.Sprintf("skill %q at %s is shadowed by %s", name, found.path, winner.path))
+			default:
+				winners[name] = found
+			}
+		}
+	}
+
+	var entries []Entry
+	for _, name := range slices.Sorted(maps.Keys(winners)) {
+		if winner := winners[name]; winner.index {
+			entries = append(entries, Entry{Name: name, Description: winner.description})
+		}
+	}
+	return entries, diagnostics, nil
+}
+
+func scanRoot(directory string) ([]discovered, error) {
+	root, err := os.OpenRoot(directory)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close() //nolint:errcheck // Root.Close always returns nil.
+
+	children, err := fs.ReadDir(root.FS(), ".")
+	if err != nil {
+		return nil, fmt.Errorf("list skills in %s: %w", directory, err)
+	}
+	var skills []discovered
+	for _, child := range children {
+		name := child.Name()
+		if !validName(name) || (!child.IsDir() && child.Type()&os.ModeSymlink == 0) {
+			continue
+		}
+		found, err := load(root, name)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		skills = append(skills, found)
+	}
+	return skills, nil
+}
+
+// SkillBody loads the current body and directory for a skill name.
+func (r *Registry) SkillBody(name string) (directory, body string, err error) {
+	if !validName(name) {
+		return "", "", fmt.Errorf("invalid skill name %q: use a single directory name", name)
+	}
+	if reserved(name) {
+		return "", "", fmt.Errorf("%q is reserved for a built-in command", name)
+	}
+	for _, directory := range r.roots {
+		found, err := lookup(directory, name)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return "", "", err
+		}
+		return filepath.Dir(found.path), found.body, nil
+	}
+	return "", "", fmt.Errorf("skill %q does not exist: check for %s in %s", name, filepath.Join(name, skillFile), strings.Join(r.roots, " or "))
+}
+
+func lookup(directory, name string) (discovered, error) {
+	root, err := os.OpenRoot(directory)
+	if err != nil {
+		return discovered{}, err
+	}
+	defer root.Close() //nolint:errcheck // Root.Close always returns nil.
+	return load(root, name)
+}
+
+func validName(name string) bool {
+	return name != "." && filepath.IsLocal(name) && !strings.ContainsAny(name, "/\\\x00")
+}
+
+func reserved(name string) bool {
+	switch name {
+	case "new", "resume", "reload", "stats", "quit":
+		return true
+	default:
+		return false
+	}
+}
+
+func load(root *os.Root, name string) (discovered, error) {
+	relative := filepath.Join(name, skillFile)
+	path := filepath.Join(root.Name(), relative)
+	info, err := root.Stat(relative)
+	if err != nil {
+		// A regular file in place of the skill directory has no SKILL.md.
+		if parent, parentErr := root.Stat(name); parentErr == nil && !parent.IsDir() {
+			return discovered{}, fmt.Errorf("%s: %w", path, os.ErrNotExist)
+		}
+		return discovered{}, fmt.Errorf("%s: %w", path, err)
+	}
+	if !info.Mode().IsRegular() {
+		return discovered{}, fmt.Errorf("%s: expected a regular file", path)
+	}
+	content, err := root.ReadFile(relative)
+	if err != nil {
+		return discovered{}, fmt.Errorf("%s: %w", path, err)
+	}
+	parsed, err := parse(string(content))
+	if err != nil {
+		return discovered{}, fmt.Errorf("%s: %w", path, err)
+	}
+	return discovered{name: name, path: path, definition: parsed}, nil
+}
+
+func parse(content string) (definition, error) {
+	result := definition{body: content, index: true}
+	first, rest, _ := strings.Cut(content, "\n")
+	if strings.TrimSuffix(first, "\r") != "---" {
+		return result, nil
+	}
+
+	offset := 0
+	for line := range strings.Lines(rest) {
+		if strings.TrimRight(line, "\r\n") == "---" {
+			result.body = rest[offset+len(line):]
+			err := parseMetadata(rest[:offset], &result)
+			return result, err
+		}
+		offset += len(line)
+	}
+	return definition{}, errors.New("frontmatter is missing its closing --- delimiter")
+}
+
+func parseMetadata(frontmatter string, result *definition) error {
+	decoder := yaml.NewDecoder(strings.NewReader(frontmatter))
+	var document yaml.Node
+	if err := decoder.Decode(&document); err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		return fmt.Errorf("invalid frontmatter: %w", err)
+	}
+	if err := decoder.Decode(&yaml.Node{}); !errors.Is(err, io.EOF) {
+		return errors.New("frontmatter must contain a single YAML mapping")
+	}
+	mapping := document.Content[0]
+	if mapping.Kind != yaml.MappingNode {
+		return errors.New("frontmatter must be a YAML mapping")
+	}
+	seen := make(map[string]bool)
+	for pair := range slices.Chunk(mapping.Content, 2) {
+		key, value := pair[0], pair[1]
+		if key.Kind != yaml.ScalarNode || key.ShortTag() != "!!str" {
+			return errors.New("frontmatter keys must be strings")
+		}
+		if seen[key.Value] {
+			return fmt.Errorf("frontmatter field %q is repeated", key.Value)
+		}
+		seen[key.Value] = true
+		if err := setMetadata(result, key.Value, value); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func setMetadata(result *definition, key string, value *yaml.Node) error {
+	if value.Kind == yaml.AliasNode {
+		value = value.Alias
+	}
+	switch key {
+	case "description":
+		if value.Kind != yaml.ScalarNode || value.ShortTag() != "!!str" {
+			return errors.New("frontmatter description must be a string")
+		}
+		if strings.ContainsAny(value.Value, "\r\n\v\f\u0085\u2028\u2029") {
+			return errors.New("frontmatter description must be a single line")
+		}
+		const maxDescription = 100
+		if utf8.RuneCountInString(value.Value) > maxDescription {
+			return fmt.Errorf("frontmatter description exceeds %d characters", maxDescription)
+		}
+		result.description = value.Value
+	case "index":
+		if value.Kind != yaml.ScalarNode || value.ShortTag() != "!!bool" {
+			return errors.New("frontmatter index must be a boolean")
+		}
+		if err := value.Decode(&result.index); err != nil {
+			return fmt.Errorf("invalid frontmatter index: %w", err)
+		}
+	}
+	return nil
+}

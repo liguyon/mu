@@ -13,7 +13,10 @@ import (
 	"github.com/liguyon/mu/internal/core"
 )
 
-const maxLine = math.MaxInt
+const (
+	maxLine     = math.MaxInt
+	skillPrefix = "skill:"
+)
 
 var errOutside = errors.New("path is outside the workspace")
 
@@ -56,12 +59,44 @@ func (r *Runner) runFile(name, requestedPath string, args arguments) core.ToolOu
 		if hasParentComponent(relative) {
 			retrieval = resolved
 		}
+		if strings.HasPrefix(retrieval, skillPrefix) {
+			retrieval = "." + string(filepath.Separator) + retrieval
+		}
 		return readFile(root, label, retrieval, resolved, args)
 	case editTool:
 		return editFile(root, label, resolved, info.Mode(), args)
 	default:
 		return writeFile(root, label, resolved, info, args)
 	}
+}
+
+func (r *Runner) runSkillAlias(toolName, alias string, args arguments) core.ToolOutput {
+	label := toolName + " " + alias
+	if toolName != readTool {
+		return argumentFailure(label, readOnlySkillAlias(alias))
+	}
+	name := strings.TrimPrefix(alias, skillPrefix)
+	if name == "." || !filepath.IsLocal(name) || strings.ContainsAny(name, "/\\\x00") {
+		return failure(label + " failed because the skill name is invalid. Use skill:<name> with a single directory name.")
+	}
+	resolver, ok := r.resolver.(skillResolver)
+	if !ok {
+		return failure(label + " failed because skill lookup is disabled. Use a workspace path.")
+	}
+	start, end, err := readBounds(args)
+	if err != nil {
+		return argumentFailure(label, err)
+	}
+	directory, body, err := resolver.SkillBody(name)
+	if err != nil {
+		return failure(fmt.Sprintf("%s failed because %v. Check the skill name and its SKILL.md.", label, err))
+	}
+	header := fmt.Sprintf("Skill directory: %q\n", directory)
+	return renderRead(label, "", header, body, start, end)
+}
+
+func readOnlySkillAlias(alias string) error {
+	return fmt.Errorf("skill alias %q is read-only. Use a workspace file path to change a skill", alias)
 }
 
 func isArtifact(path string) bool {
@@ -212,26 +247,38 @@ func fileFailure(label string, err error) core.ToolOutput {
 }
 
 func readFile(root *os.Root, label, relative, resolved string, args arguments) core.ToolOutput {
-	start, err := args.positiveInt(startLineArg, maxLine)
+	start, end, err := readBounds(args)
 	if err != nil {
 		return argumentFailure(label, err)
 	}
-	end, err := args.positiveInt(endLineArg, maxLine)
-	if err != nil {
-		return argumentFailure(label, err)
-	}
-	if end != 0 && end < start {
-		return failure(label + " failed because end_line precedes start_line. Set end_line at or after start_line.")
-	}
-
 	content, err := root.ReadFile(resolved)
 	if err != nil {
 		return fileFailure(label, err)
 	}
+	return renderRead(label, relative, "", string(content), start, end)
+}
+
+func readBounds(args arguments) (int64, int64, error) {
+	start, err := args.positiveInt(startLineArg, maxLine)
+	if err != nil {
+		return 0, 0, err
+	}
+	end, err := args.positiveInt(endLineArg, maxLine)
+	if err != nil {
+		return 0, 0, err
+	}
+	if end != 0 && end < start {
+		return 0, 0, errors.New("end_line precedes start_line. Set end_line at or after start_line")
+	}
+	return start, end, nil
+}
+
+func renderRead(label, relative, header, content string, start, end int64) core.ToolOutput {
 	first := int(max(start, 1))
 	var output strings.Builder
+	output.WriteString(header)
 	line, count := 0, 0
-	for text := range strings.Lines(string(content)) {
+	for text := range strings.Lines(content) {
 		line++
 		if line < first {
 			continue
@@ -243,7 +290,16 @@ func readFile(root *os.Root, label, relative, resolved string, args arguments) c
 		}
 	}
 	if start > int64(line) {
-		return failure(fmt.Sprintf("%s failed because the file has %s. Choose a start_line within the file, or omit it.", label, lineCount(line)))
+		source := "the file"
+		if relative == "" {
+			source = "the skill body"
+		}
+		return failure(fmt.Sprintf("%s failed because %s has %s. Choose a start_line within %s, or omit it.", label, source, lineCount(line), source))
+	}
+	// A skill read is retrieved from the stored result if clipped. Its
+	// directory header and body numbering are part of that result.
+	if relative == "" {
+		return core.ToolOutput{Kind: core.ToolOutputOther, Raw: output.String(), Summary: lineCount(count)}
 	}
 	return core.ToolOutput{
 		Kind: core.ToolOutputFileRead, Raw: output.String(), Summary: lineCount(count),

@@ -44,6 +44,10 @@ type Resolver interface {
 	ArtifactPath(id string) string
 }
 
+type skillResolver interface {
+	SkillBody(name string) (directory, body string, err error)
+}
+
 // Runner exposes the tools for one workspace.
 type Runner struct {
 	rootErr   error
@@ -63,8 +67,8 @@ func (*Runner) Schemas() []core.ToolSchema {
 	path := property{jsonString, "Workspace-relative path or absolute path inside the workspace."}
 	directory := property{jsonString, "Workspace directory to search. Defaults to the workspace root."}
 	return []core.ToolSchema{
-		schema(readTool, "Read numbered lines from a file or artifact.", []string{pathArg}, map[string]property{
-			pathArg:      {jsonString, path.Description + " Also accepts an artifact alias such as @a1."},
+		schema(readTool, "Read numbered lines from a file, artifact, or skill body.", []string{pathArg}, map[string]property{
+			pathArg:      {jsonString, path.Description + " Also accepts artifact aliases such as @a1 and skill bodies via skill:<name>."},
 			startLineArg: {jsonInteger, "First source line to return, one-based. Defaults to the start."},
 			endLineArg:   {jsonInteger, "Last source line to return, inclusive. Defaults to the end."},
 		}),
@@ -163,6 +167,9 @@ func (r *Runner) Run(ctx context.Context, call core.ToolCall) core.ToolOutput {
 	}
 	if path == "" {
 		return failure(call.Name + " failed because path is empty. Provide a workspace path.")
+	}
+	if strings.HasPrefix(path, skillPrefix) {
+		return r.runSkillAlias(call.Name, path, args)
 	}
 	return r.runFile(call.Name, path, args)
 }
