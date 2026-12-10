@@ -1,0 +1,22 @@
+package core
+
+// ToolOutputKind identifies how a raw tool result should be ingested.
+type ToolOutputKind string
+
+// Tool output kinds used by the ingestion gate.
+const (
+	ToolOutputFileRead ToolOutputKind = "file_read"
+	ToolOutputCommand  ToolOutputKind = "command"
+	ToolOutputOther    ToolOutputKind = "other"
+)
+
+// ToolOutput contains the raw result and metadata for ingestion and display.
+type ToolOutput struct {
+	Raw       string
+	Kind      ToolOutputKind
+	Summary   string
+	FilePath  string // Workspace-relative retrieval path for a file read.
+	FirstLine int    // One-based source line for a file read.
+	ExitCode  int    // Command exit status, or -1 if unavailable.
+	IsError   bool
+}

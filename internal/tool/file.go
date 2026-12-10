@@ -1,0 +1,348 @@
+package tool
+
+import (
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/liguyon/mu/internal/core"
+)
+
+const maxLine = math.MaxInt
+
+var errOutside = errors.New("path is outside the workspace")
+
+func (r *Runner) runFile(name, requestedPath string, args arguments) core.ToolOutput {
+	label := name + " " + requestedPath
+	path := requestedPath
+	if name == readTool && isArtifact(path) {
+		if r.resolver == nil {
+			return failure(label + " failed because artifact lookup is disabled. Use a workspace path.")
+		}
+		path = r.resolver.ArtifactPath(path[1:])
+		if path == "" {
+			return failure(label + " failed because the artifact could not be resolved. Use an existing artifact.")
+		}
+	}
+	if r.rootErr != nil {
+		return failure(fmt.Sprintf("%s failed because the workspace path is invalid (%v). Set a valid workspace root.", label, r.rootErr))
+	}
+	relative, err := workspacePath(r.root, path)
+	if err != nil {
+		return fileFailure(label, err)
+	}
+	root, err := os.OpenRoot(r.root)
+	if err != nil {
+		return failure(fmt.Sprintf("%s failed because the workspace could not be opened (%v). Check the workspace root.", label, err))
+	}
+	defer root.Close() //nolint:errcheck // Root.Close always returns nil.
+
+	if name != readTool {
+		r.mutations.Lock()
+		defer r.mutations.Unlock()
+	}
+	resolved, info, err := resolveFile(root, relative, name == writeTool)
+	if err != nil {
+		return fileFailure(label, err)
+	}
+	switch name {
+	case readTool:
+		retrieval := filepath.Clean(relative)
+		if hasParentComponent(relative) {
+			retrieval = resolved
+		}
+		return readFile(root, label, retrieval, resolved, args)
+	case editTool:
+		return editFile(root, label, resolved, info.Mode(), args)
+	default:
+		return writeFile(root, label, resolved, info, args)
+	}
+}
+
+func isArtifact(path string) bool {
+	digits, ok := strings.CutPrefix(path, "@a")
+	return ok && digits != "" && strings.Trim(digits, "0123456789") == ""
+}
+
+func workspacePath(root, path string) (string, error) {
+	path = filepath.FromSlash(path)
+	if filepath.IsAbs(path) {
+		return absoluteWorkspacePath(root, path)
+	}
+	if filepath.VolumeName(path) != "" || strings.HasPrefix(path, string(filepath.Separator)) {
+		return "", errOutside
+	}
+	return path, nil
+}
+
+func absoluteWorkspacePath(root, path string) (string, error) {
+	// Preserve parent steps after the root prefix. A preceding symlink can
+	// change which directory the step backs out of.
+	separator := string(filepath.Separator)
+	prefix := strings.TrimSuffix(root, separator) + separator
+	if relative, ok := strings.CutPrefix(path, prefix); ok {
+		return strings.TrimLeft(relative, separator), nil
+	}
+	if hasParentComponent(path) {
+		return "", errOutside
+	}
+	relative, err := filepath.Rel(root, path)
+	if err != nil || !filepath.IsLocal(relative) {
+		return "", errOutside
+	}
+	return relative, nil
+}
+
+func hasParentComponent(path string) bool {
+	for part := range strings.SplitSeq(path, string(filepath.Separator)) {
+		if part == ".." {
+			return true
+		}
+	}
+	return false
+}
+
+// resolveFile follows links using only root-scoped lookups. Returning the
+// referent lets an atomic rename update the file and leave its links intact.
+func resolveFile(root *os.Root, path string, create bool) (string, os.FileInfo, error) {
+	const maxLinks = 40
+	pending := strings.Split(path, string(filepath.Separator))
+	current := "."
+	links := 0
+	for len(pending) > 0 {
+		part := pending[0]
+		pending = pending[1:]
+		switch part {
+		case "", ".":
+			continue
+		case "..":
+			if current == "." {
+				return "", nil, errOutside
+			}
+			current = filepath.Dir(current)
+			continue
+		}
+
+		candidate := filepath.Join(current, part)
+		info, err := root.Lstat(candidate)
+		if err != nil {
+			return missingFile(candidate, err, create, len(pending) == 0)
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			links++
+			if links > maxLinks {
+				return "", nil, errLinkLoop
+			}
+			base, target, err := linkTarget(root, current, candidate)
+			if err != nil {
+				return "", nil, err
+			}
+			current = base
+			pending = append(strings.Split(target, string(filepath.Separator)), pending...)
+			continue
+		}
+		if info.IsDir() {
+			current = candidate
+			continue
+		}
+		return regularFile(candidate, info, len(pending) == 0)
+	}
+	return "", nil, errDirectory
+}
+
+func missingFile(path string, err error, create, last bool) (string, os.FileInfo, error) {
+	if !create || !errors.Is(err, os.ErrNotExist) {
+		return "", nil, err
+	}
+	if !last {
+		return "", nil, errMissingParent
+	}
+	return path, nil, nil
+}
+
+func regularFile(path string, info os.FileInfo, last bool) (string, os.FileInfo, error) {
+	if last && info.Mode().IsRegular() {
+		return path, info, nil
+	}
+	return "", nil, errNotFile
+}
+
+func linkTarget(root *os.Root, base, path string) (string, string, error) {
+	target, err := root.Readlink(path)
+	if err != nil {
+		return "", "", err
+	}
+	target = filepath.FromSlash(target)
+	if !filepath.IsAbs(target) {
+		return base, target, nil
+	}
+	relative, err := absoluteWorkspacePath(root.Name(), target)
+	return ".", relative, err
+}
+
+var (
+	errMissingParent = errors.New("parent directory does not exist")
+	errLinkLoop      = errors.New("too many symbolic links")
+	errNotFile       = errors.New("path does not refer to a regular file")
+	errDirectory     = errors.New("path is a directory")
+)
+
+func fileFailure(label string, err error) core.ToolOutput {
+	var reason, next string
+	switch {
+	case errors.Is(err, errOutside):
+		reason, next = errOutside.Error(), "Use a path inside the workspace"
+	case errors.Is(err, errMissingParent):
+		reason, next = errMissingParent.Error(), "Create the directory first"
+	case errors.Is(err, os.ErrNotExist):
+		reason, next = "the file does not exist", "Check the path"
+	case errors.Is(err, errDirectory), errors.Is(err, errNotFile):
+		reason, next = err.Error(), "Use a file path"
+	case errors.Is(err, errLinkLoop):
+		reason, next = errLinkLoop.Error(), "Use a direct path to the file"
+	default:
+		reason, next = err.Error(), "Check the path and its permissions inside the workspace"
+	}
+	return failure(fmt.Sprintf("%s failed because %s. %s.", label, reason, next))
+}
+
+func readFile(root *os.Root, label, relative, resolved string, args arguments) core.ToolOutput {
+	start, err := args.positiveInt(startLineArg, maxLine)
+	if err != nil {
+		return argumentFailure(label, err)
+	}
+	end, err := args.positiveInt(endLineArg, maxLine)
+	if err != nil {
+		return argumentFailure(label, err)
+	}
+	if end != 0 && end < start {
+		return failure(label + " failed because end_line precedes start_line. Set end_line at or after start_line.")
+	}
+
+	content, err := root.ReadFile(resolved)
+	if err != nil {
+		return fileFailure(label, err)
+	}
+	first := int(max(start, 1))
+	var output strings.Builder
+	line, count := 0, 0
+	for text := range strings.Lines(string(content)) {
+		line++
+		if line < first {
+			continue
+		}
+		count++
+		fmt.Fprintf(&output, "%d: %s\n", line, strings.TrimSuffix(text, "\n"))
+		if int64(line) == end {
+			break
+		}
+	}
+	if start > int64(line) {
+		return failure(fmt.Sprintf("%s failed because the file has %s. Choose a start_line within the file, or omit it.", label, lineCount(line)))
+	}
+	return core.ToolOutput{
+		Kind: core.ToolOutputFileRead, Raw: output.String(), Summary: lineCount(count),
+		FilePath: relative, FirstLine: first,
+	}
+}
+
+func lineCount(count int) string {
+	if count == 1 {
+		return "1 line"
+	}
+	return fmt.Sprintf("%d lines", count)
+}
+
+func editFile(root *os.Root, label, path string, mode os.FileMode, args arguments) core.ToolOutput {
+	old, err := args.text(oldStringArg)
+	if err != nil {
+		return argumentFailure(label, err)
+	}
+	if old == "" {
+		return failure(label + " failed because old_string is empty. Provide a nonempty old_string.")
+	}
+	replacement, err := args.text(newStringArg)
+	if err != nil {
+		return argumentFailure(label, err)
+	}
+	data, err := root.ReadFile(path)
+	if err != nil {
+		return fileFailure(label, err)
+	}
+	content := string(data)
+	first, lines := matchLines(content, old)
+	switch len(lines) {
+	case 0:
+		return failure(label + " failed because old_string does not match. Copy the exact text from the file.")
+	case 1:
+		updated := content[:first] + replacement + content[first+len(old):]
+		if err := replaceFile(root, path, updated, mode.Perm()); err != nil {
+			return fileFailure(label, err)
+		}
+	default:
+		return failure(fmt.Sprintf("%s failed because old_string matches %d places (lines %s). Add surrounding lines to make it unique.", label, len(lines), strings.Join(lines, ", ")))
+	}
+	return core.ToolOutput{Kind: core.ToolOutputOther, Raw: "1 replacement", Summary: "1 replacement"}
+}
+
+// matchLines includes overlapping occurrences and reports their starting lines.
+func matchLines(content, old string) (int, []string) {
+	first := 0
+	var lines []string
+	line := 1
+	for offset := 0; offset < len(content); {
+		index := strings.Index(content[offset:], old)
+		if index < 0 {
+			break
+		}
+		if len(lines) == 0 {
+			first = offset + index
+		}
+		line += strings.Count(content[offset:offset+index], "\n")
+		lines = append(lines, strconv.Itoa(line))
+		offset += index + 1
+		if content[offset-1] == '\n' {
+			line++
+		}
+	}
+	return first, lines
+}
+
+func writeFile(root *os.Root, label, path string, info os.FileInfo, args arguments) core.ToolOutput {
+	content, err := args.text(contentArg)
+	if err != nil {
+		return argumentFailure(label, err)
+	}
+	mode := os.FileMode(0o600)
+	action := "Created"
+	if info != nil {
+		mode = info.Mode().Perm()
+		action = "Overwrite"
+	}
+	if err := replaceFile(root, path, content, mode); err != nil {
+		return fileFailure(label, err)
+	}
+	summary := fmt.Sprintf("%s file (%d bytes)", action, len(content))
+	return core.ToolOutput{Kind: core.ToolOutputOther, Raw: summary, Summary: summary}
+}
+
+func replaceFile(root *os.Root, path, content string, mode os.FileMode) error {
+	temp := filepath.Join(filepath.Dir(path), ".mu-write-"+rand.Text())
+	file, err := root.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, writeErr := file.WriteString(content)
+	if err := errors.Join(writeErr, file.Chmod(mode), file.Close()); err != nil {
+		return errors.Join(err, root.Remove(temp))
+	}
+	if err := root.Rename(temp, path); err != nil {
+		return errors.Join(err, root.Remove(temp))
+	}
+	return nil
+}

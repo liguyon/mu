@@ -56,12 +56,12 @@ Target: start the binary, chat with the model, it reads and edits files and runs
 - Done when: golden tests (same log gives same bytes) and ingest tests with the fake `Counter` (bytes/4) pass.
 
 ### M1.4 `tool`: four tools, simple
-- [ ] Workspace root confinement and path normalization (`./`, absolute inside root).
-- [ ] `read` (path, line range, line numbers; `@aN` alias through a `Resolver` interface, D13; the `skill:` alias is added in M5).
-- [ ] `edit` (exact unique match, error says line numbers of all matches, spec §5.4) and `write` (flags overwrite).
-- [ ] `bash` with timeout, own process group, kill group on cancel (D17).
-- [ ] `Describe(call)` and `ToolOutput.Summary` (D19), `Schemas()`, an unknown-tool error that lists the tools.
-- [ ] Error contract: *what happened, why, one next step*.
+- [x] Workspace root confinement and path normalization (`./`, absolute inside root).
+- [x] `read` (path, line range, line numbers; `@aN` alias through a `Resolver` interface, D13; the `skill:` alias is added in M5).
+- [x] `edit` (exact unique match, error says line numbers of all matches, spec §5.4) and `write` (flags overwrite).
+- [x] `bash` with timeout, own process group, kill group on cancel (D17).
+- [x] `Describe(call)` and `ToolOutput.Summary` (D19), `Schemas()`, an unknown-tool error that lists the tools.
+- [x] Error contract: *what happened, why, one next step*.
 - Done when: table tests against a temp dir for each tool, including the error messages and the cancel-kills-process-group case.
 
 ### M1.5 `agent`: facade and turn loop
