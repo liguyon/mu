@@ -111,6 +111,19 @@ func (r *Registry) Bodies() ([]Body, error) {
 	return bodies, nil
 }
 
+// Names returns the names of current winning skills, including unindexed skills.
+func (r *Registry) Names() ([]string, error) {
+	bodies, err := r.Bodies()
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(bodies))
+	for _, body := range bodies {
+		names = append(names, body.Name)
+	}
+	return names, nil
+}
+
 func scanRoot(directory string) ([]discovered, error) {
 	root, err := os.OpenRoot(directory)
 	if errors.Is(err, os.ErrNotExist) {
@@ -177,13 +190,13 @@ func validName(name string) bool {
 	return name != "." && filepath.IsLocal(name) && !strings.ContainsAny(name, "/\\\x00")
 }
 
+// BuiltinNames returns the slash command names reserved by the terminal UI.
+func BuiltinNames() []string {
+	return []string{"new", "quit", "reload", "resume", "stats"}
+}
+
 func reserved(name string) bool {
-	switch name {
-	case "new", "resume", "reload", "stats", "quit":
-		return true
-	default:
-		return false
-	}
+	return slices.Contains(BuiltinNames(), name)
 }
 
 func load(root *os.Root, name string) (discovered, error) {

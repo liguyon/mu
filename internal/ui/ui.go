@@ -72,6 +72,7 @@ type model struct {
 	operation       string
 	activity        string
 	input           editor
+	completion      completion
 	transcript      transcript
 	footer          footer
 	branchRevision  int
@@ -84,6 +85,7 @@ type model struct {
 // FooterInfo holds workspace, model and budget metadata supplied at startup.
 type FooterInfo struct {
 	SkillBody   func(string) (string, string, error)
+	SkillNames  func() ([]string, error)
 	Workspace   string
 	Model       string
 	Quant       string
@@ -142,7 +144,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.BackgroundColorMsg:
 		m.lightBackground = msg.Color != nil && !msg.IsDark()
 	case tea.KeyPressMsg:
-		return m, m.onKey(msg)
+		cmd := m.onKey(msg)
+		m.refreshCompletion()
+		return m, cmd
 	case sessionPickerResult:
 		m.operation = ""
 		switch {
@@ -173,6 +177,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case tea.PasteMsg:
 		m.onPaste(msg.Content)
+		m.refreshCompletion()
 	}
 	return m, nil
 }
@@ -250,6 +255,9 @@ func (m *model) onKey(key tea.KeyPressMsg) tea.Cmd {
 }
 
 func (m *model) onInputKey(key tea.KeyPressMsg) tea.Cmd {
+	if m.onCompletionKey(key.Keystroke()) {
+		return nil
+	}
 	switch key.Keystroke() {
 	case "ctrl+d":
 		if len(m.input.text) == 0 {

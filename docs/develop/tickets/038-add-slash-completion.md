@@ -30,3 +30,7 @@ Manual terminal checks.
 ## Decisions
 
 - Build on ticket 036. Ticket 037 can be implemented independently.
+- Match the whole initial slash token with a case-sensitive prefix. Sort names alphabetically, include unindexed skills, and reset selection to the first match when the token changes.
+- Take a registry snapshot on entering a slash token. Keep built-in completions available if discovery fails, and resolve the skill body live on submission.
+- Keep an Escape dismissal until the token changes. Hide the list when there is no transcript space and route keys through normal prompt handling.
+- Show at most six rows with selection clamped at either end. Give the editor, agent state, and footer their usual rows before allocating transcript space to the list.

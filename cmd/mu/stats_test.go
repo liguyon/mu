@@ -131,7 +131,9 @@ func TestStatsTerminal(t *testing.T) {
 		t.Errorf("terminal report did not show %s with %d tokens", statsPath, statsFileTokens)
 	}
 
-	f.submit("/stats")
+	f.typeDraft("/stats")
+	f.key(tea.KeyPressMsg{Code: tea.KeyTab})
+	f.submit("")
 	got := strings.ReplaceAll(f.m.View().Content, ",", "")
 	if !strings.Contains(got, strconv.Itoa(config.FoldTrigger(config.MinimumWindow))) ||
 		!strings.Contains(got, strconv.Itoa(config.MinimumWindow)) {

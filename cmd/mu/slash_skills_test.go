@@ -29,7 +29,9 @@ func TestSlashSkillLiveAndReplay(t *testing.T) {
 
 	const invocation = "/guide sample  $ARGUMENTS"
 	const expanded = "Preview sample  $ARGUMENTS then sample  $ARGUMENTS. Keep $HOME.\n"
-	f.turn(invocation)
+	f.typeDraft("/gui")
+	f.key(tea.KeyPressMsg{Code: tea.KeyTab})
+	f.turn("sample  $ARGUMENTS")
 	user := f.checkRecord(invocation, expanded)
 	if user.Text != expanded {
 		t.Errorf("logged expansion = %q, want %q", user.Text, expanded)
@@ -45,7 +47,9 @@ func TestSlashSkillLiveAndReplay(t *testing.T) {
 	}
 
 	putFile(t, path, "Updated ($ARGUMENTS) body.\n")
-	f.turn("/guide")
+	f.typeDraft("/guide")
+	f.key(tea.KeyPressMsg{Code: tea.KeyEscape})
+	f.turn("")
 	user = f.checkRecord("/guide", "Updated () body.\n")
 	if user.Text != "Updated () body.\n" {
 		t.Errorf("updated body without arguments = %q", user.Text)
@@ -183,17 +187,17 @@ func (f *slashSkillFixture) key(key tea.KeyPressMsg) tea.Cmd {
 	return cmd
 }
 
-func (f *slashSkillFixture) typeInput(input string) tea.Cmd {
+func (f *slashSkillFixture) typeDraft(input string) {
 	f.t.Helper()
 	for _, char := range input {
 		f.key(tea.KeyPressMsg{Code: char, Text: string(char)})
 	}
-	return f.key(tea.KeyPressMsg{Code: tea.KeyEnter})
 }
 
 func (f *slashSkillFixture) submit(input string) {
 	f.t.Helper()
-	if cmd := f.typeInput(input); cmd != nil {
+	f.typeDraft(input)
+	if cmd := f.key(tea.KeyPressMsg{Code: tea.KeyEnter}); cmd != nil {
 		f.applyCommand(runSlashCommand(cmd))
 	}
 }
@@ -300,11 +304,11 @@ func slashDisplay(invocation, expanded string) string {
 func (f *slashSkillFixture) resumePrevious() {
 	f.t.Helper()
 	id := f.a.CurrentSession().ID
-	f.submit("/new")
+	f.submit("/new ")
 	if f.a.CurrentSession().ID == id {
 		f.t.Fatal("/new did not create a fresh session")
 	}
-	f.submit("/resume")
+	f.submit("/resume ")
 	f.key(tea.KeyPressMsg{Code: tea.KeyDown})
 	cmd := f.key(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if cmd == nil {

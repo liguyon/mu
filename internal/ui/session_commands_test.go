@@ -23,6 +23,7 @@ func TestSessionCommandNew(t *testing.T) {
 	d.event(agent.Done{Reason: agent.ModelFinished})
 
 	d.typeText("/new")
+	d.key(tea.KeyEnter, 0)
 	d.runSessionCommand(d.key(tea.KeyEnter, 0))
 	d.hides("previous conversation", "previous answer", "old-model", "/new")
 	d.shows("new-model", "Wq 32.0K", "Session head (core 3)")
@@ -98,6 +99,7 @@ func TestSessionCommandReload(t *testing.T) {
 	a.current.Events = []core.Event{&core.User{Text: "keep this conversation"}}
 
 	d.typeText("/reload")
+	d.key(tea.KeyEnter, 0)
 	result := d.beginSessionConfirmation(a, d.key(tea.KeyEnter, 0), "reload")
 	d.shows("Re-prefill cost: 37 tok", "old-model")
 	d.typeText("n")
@@ -106,6 +108,7 @@ func TestSessionCommandReload(t *testing.T) {
 	d.hides("reload: new snapshot", "Re-prefill cost")
 
 	d.typeText("/reload")
+	d.key(tea.KeyEnter, 0)
 	result = d.beginSessionConfirmation(a, d.key(tea.KeyEnter, 0), "reload")
 	d.typeText("y")
 	d.finishSessionCommand(result)
@@ -201,6 +204,7 @@ func (a *sessionUIAgent) confirm(operation, label string) bool {
 func (d *uiDriver) openSessionPicker() {
 	d.t.Helper()
 	d.typeText("/resume")
+	d.key(tea.KeyEnter, 0)
 	d.runSessionCommand(d.key(tea.KeyEnter, 0))
 	d.shows("2026", "first-model", "first session preview", "913", "second-model", "second session preview", "827")
 }

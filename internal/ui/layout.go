@@ -9,14 +9,19 @@ import (
 )
 
 type layout struct {
-	cursor                            *tea.Cursor
-	transcript, state, prompt, footer []string
-	transcriptRows, previewStart      int
+	cursor                                         *tea.Cursor
+	transcript, state, completions, prompt, footer []string
+	transcriptRows, previewStart                   int
 }
 
 func (m *model) layout() layout {
-	lines := m.transcript.lines(m.width, m.lightBackground)
+	result := m.inputLayout()
+	result.transcript = m.transcript.lines(m.width, m.lightBackground)
+	result.previewStart = m.transcript.previewStart
+	return result
+}
 
+func (m *model) inputLayout() layout {
 	// Drop the inset when it would leave no room for content.
 	inset := min(1, (m.width-1)/2)
 	prompt, cursor := m.prompt(m.width-2*inset, max(1, m.height-1))
@@ -53,10 +58,29 @@ func (m *model) layout() layout {
 	if padded && len(footer) > 0 && footer[0] == "" {
 		footer = footer[1:]
 	}
+	transcriptRows := m.height - len(state) - len(prompt) - len(footer)
+	completions := m.completionRows(inset, transcriptRows)
 	return layout{
-		transcript: lines, state: state, prompt: prompt, footer: footer, cursor: cursor,
-		transcriptRows: m.height - len(state) - len(prompt) - len(footer), previewStart: m.transcript.previewStart,
+		state: state, completions: completions, prompt: prompt, footer: footer, cursor: cursor,
+		transcriptRows: transcriptRows - len(completions),
 	}
+}
+
+func (m *model) completionRows(inset, available int) []string {
+	menu := &m.completion
+	const maxRows = 6
+	count := min(available, maxRows, len(menu.matches))
+	if count <= 0 || menu.dismissed || m.busy || m.operation != "" || m.picker || m.confirmation != nil || m.approval != nil {
+		return nil
+	}
+	start := max(0, menu.selected-count+1)
+	rows := make([]string, count)
+	style := inputStyle(m.width, m.lightBackground)
+	for i, name := range menu.matches[start : start+count] {
+		row := strings.Repeat(" ", inset) + "/" + terminalText(name)
+		rows[i] = style.Reverse(start+i == menu.selected).Render(ansi.Truncate(row, m.width-inset, ""))
+	}
+	return rows
 }
 
 func (m *model) prompt(width, maxRows int) ([]string, *tea.Cursor) {
@@ -95,15 +119,19 @@ func (m *model) pickerRows(width, maxRows int) []string {
 }
 
 func styleInputRows(rows []string, width int, lightBackground bool) {
+	style := inputStyle(width, lightBackground)
+	for i, row := range rows {
+		rows[i] = style.Render(ansi.Truncate(row, width, ""))
+	}
+}
+
+func inputStyle(width int, lightBackground bool) lipgloss.Style {
 	bg, fg := lipgloss.ANSIColor(236), lipgloss.ANSIColor(255)
 	if lightBackground {
 		bg, fg = lipgloss.ANSIColor(254), lipgloss.ANSIColor(234)
 	}
 	// The editor and transcript already wrapped the text. Inline mode skips rewrapping.
-	style := lipgloss.NewStyle().Background(bg).Foreground(fg).Inline(true).Width(width)
-	for i, row := range rows {
-		rows[i] = style.Render(ansi.Truncate(row, width, ""))
-	}
+	return lipgloss.NewStyle().Background(bg).Foreground(fg).Inline(true).Width(width)
 }
 
 func (m *model) View() tea.View {
@@ -116,6 +144,7 @@ func (m *model) View() tea.View {
 		rows = append(rows, strings.Split(placed, "\n")...)
 	}
 	rows = append(rows, layout.state...)
+	rows = append(rows, layout.completions...)
 	rows = append(rows, layout.prompt...)
 	rows = append(rows, layout.footer...)
 	// Wrapping can leave a grapheme wider than the terminal on its own row.
@@ -125,7 +154,7 @@ func (m *model) View() tea.View {
 	view := tea.NewView(strings.Join(rows, "\n"))
 	view.AltScreen = true
 	if layout.cursor != nil {
-		layout.cursor.Y += layout.transcriptRows + len(layout.state)
+		layout.cursor.Y += layout.transcriptRows + len(layout.state) + len(layout.completions)
 		view.Cursor = layout.cursor
 	}
 	return view
