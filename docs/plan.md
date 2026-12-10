@@ -1,129 +1,22 @@
-# Implementation Plan
-
-## Milestone map
-
-| # | Milestone | Outcome |
-| --- | --- | --- |
-| M0 | Spikes and scaffolding | Unknowns resolved, repo builds |
-| M1 | Walking skeleton (MVP) | Can do real coding work, with sessions logged |
-| M2 | Safe and robust tools | Real approval, repair, loop control, all six tools |
-| M3 | Context compiler | Folds, cache-cost estimates, exhaustion handling |
-| M4 | Session lifecycle | `/new`, `/resume`, `/reload`, locking, full startup checks |
-| M5 | Extension | Skills, slash commands, user `AGENTS.md`, `/stats` |
-| M6 | UX completion | Footer, metrics, traces, input niceties |
-| M7 | Reasoning mode | Budgeted reasoning |
-| M8 | Tuning and hardening | 16k tier measurements, constants, cleanup |
-
-M2 to M6 are largely independent after M1 and can be reordered by what hurts most during dogfooding. M3 is the one to pull forward if you hit context walls.
-
----
-
-
-## M2. Safe and robust tools
-
-- [ ] **`policy` parser**: parse commands into segments across pipes, `;`, `&&`, `||`, redirects and substitutions; unparseable always prompts; redirect to a file prompts except `/dev/null` (spec §5.6). Table tests for every case in arch §9.
-- [ ] **Allowlist**: default patterns from spec §5.6 as argument patterns; flags that execute or mutate fall outside (`find -exec/-delete`, `rg --pre`, `git diff --output`-style flags). Table tests.
-- [ ] **`allow.toml`** (D15): `AllowAlways` appends a pattern, `Check` stats both files and reloads on mtime change. UI gains the "allow always" choice.
-- [ ] **`edit_write_approval`** setting (`prompt` or `auto`), live (spec §10.5).
-- [ ] **`grep`** (native regex, result cap, D18) and **`glob`**: file enumeration via `git ls-files -co --exclude-standard` in a repo, `WalkDir` skipping `.git` elsewhere. Free inside the workspace.
-- [ ] **Repair** (spec §5.3): JSON syntax, scalar coercion, unknown params stripped with a `repair:` trace, path normalization, `edit` whitespace tolerance only when unambiguous. Table tests with many malformed samples; add real failures from dogfooding as fixtures.
-- [ ] **Malformed output** (spec §6.4): unparseable call returns an error with that tool's schema; empty response gets one re-request, then stops; plain-text tool call treated as final.
-- [ ] **`tool_call_cap`**: overflow calls get a legible error result (spec §5.5).
-- [ ] **Loop detection** (spec §6.3): third consecutive identical call or A-B-A-B is not executed and gets a corrective error; recurrence stops the loop.
-- [ ] **Truncation** (spec §7.8): `finish_reason=length` mid tool call (args `{}`, error result, partial text as artifact, second consecutive stops) and mid prose (final message plus trace).
-- [ ] **Logged traces**: every `repair:`, `cut:`, `warn:`, `stop:` is a logged `trace` event.
-- [ ] **Compare `usage.prompt_tokens` with the count**; emit `warn:` if the server's figure is higher (spec §7.3).
-
-Done when: agent tests with scripted completions (length, empty, malformed, repeated) all pass.
-
-**Gate:** approval prompts are now rare for normal work.
-
----
-
-## M3. Context compiler (folds)
-
-Pull this forward if dogfooding hits "context full" often.
-
-- [ ] **Per-fragment token count cache** stored next to the mirrored events (D11).
-- [ ] **Masking rules** (spec §7.5): old tool results become one line (tool, short args, outcome, size, artifact ID, error first line up to 120 characters); old `edit`/`write` calls become one line; masked file reads point to path and range.
-- [ ] **Protected set**: pinned current user request, latest turn group, recent groups up to the tail size. Turn-group integrity: never leave a call without a result.
-- [ ] **`PlanFold`**: trigger above `floor(0.80*Wq) - R`, target `floor(0.55*Wq) - R`; estimate savings from cached fragment counts, confirm with one real count, loop if still over target. Returns a `Fold` event listing exactly what was masked.
-- [ ] **`Compile` applies recorded folds** and stays pure and byte-deterministic. Golden tests: same log with folds gives the same bytes; prefix of the request is stable between folds.
-- [ ] **Cache-cost estimate** (arch §6): render old and new request, find first differing byte, tokenize the common prefix once, `cost = new - prefix`, seconds from last measured prefill t/s. Shared helper for fold, `/reload` and resume.
-- [ ] **Fold trace**: `fold: 22.4k -> 13.1k (mask) · about 9k tokens to re-prefill, ~40s`.
-- [ ] **Exhaustion** (spec §7.7): still over P after a fold, or nothing maskable, stops with `context full`; one-time warning when a fold becomes a no-op while under P.
-- [ ] **Best-effort at 16k**: a test where head, tail, pinned message and masked lines exceed the target must not loop or crash.
-
-Done when: a long scripted session with a fake model folds correctly, never orphans a call, and recompiles to identical bytes from the log alone.
-
-**Gate:** a long real session survives past the first fold and keeps working.
-
----
-
-## M4. Session lifecycle
-
-- [ ] **Lockfile**: per session directory, PID-based, stale detection, clear refusal message.
-- [ ] **Resume load**: replay `events.jsonl`, drop a torn last line.
-- [ ] **Interrupted sessions**: on resume, unpaired tool calls get synthetic `interrupted before completion; the command may or may not have run` results, logged.
-- [ ] **`Agent.New()`**: near-instant fresh session, `BuildHead` closure from `main` (D16).
-- [ ] **`Agent.Sessions()`**: listing derived from the log (start time, model, first user line truncated, peak tokens).
-- [ ] **`Agent.Resume(id)`**: refuse if W < session's Wq, naming the value needed; warn and log on model-name change; ignore ceiling changes; `Ask{confirm}` with the re-prefill cost from the M3 helper.
-- [ ] **`Agent.Reload()`**: rebuild head, log a new head snapshot, `Ask{confirm}` with cost (head, ceiling and reasoning mode refreeze here, spec §10.5).
-- [ ] **Full startup checks**: head cap with breakdown (harness-owned vs user-owned remainder), W minimum, tool-bearing request probe, all with specific error text.
-- [ ] **UI**: `/new`, `/resume` (list and pick), `/reload`, confirm modal. Resume renders replayed events with the live block code.
-- [ ] **Quit while running** does the interrupt path then releases the lock.
-
-Done when: kill -9 mid-turn, relaunch, resume: transcript rebuilds, unpaired call is closed, and the first request is announced and confirmed.
-
----
-
-## M5. Extension
-
-- [ ] **`skill` discovery**: `.mu/skills/<name>/SKILL.md` and `~/.config/mu/skills/<name>/SKILL.md`, frontmatter (`description`, `index: false`), project wins, built-ins beat both, collisions reported at startup, description over 100 chars is a startup error naming the file.
-- [ ] **Head index**: `name: description` lines for indexed skills, part of the frozen head.
-- [ ] **`read skill:<name>`** through the `Resolver` (first result line states the skill's directory).
-- [ ] **`/name args`** expansion in the UI: `$ARGUMENTS` only, expanded text logged, transcript shows `/name args · N tok`, input cap applies. Live at invocation (spec §10.5).
-- [ ] **User-level `AGENTS.md`** (`~/.config/mu/AGENTS.md`, user-level first) in the head.
-- [ ] **`Agent.Stats(path)` and `/stats`**: head breakdown, per-schema cost, per-skill index cost, biggest history items, fold status, Wq and trigger, token count of a typed path, flag skill bodies over the per-result cap.
-- [ ] Write the first real workflow skills you want (plan, implement) as the end-to-end test of this milestone.
-
-Done when: a `/implement TICKET.md` style skill runs a full task in a fresh session.
-
----
-
-## M6. UX completion
-
-- [ ] **Transcript performance**: cache rendered strings for finished blocks, re-render only the in-flight block, invalidate on resize, follow-bottom unless scrolled up (arch §7).
-- [ ] **Input**: history across sessions, `@path` completion (inserts text only), paste handling under the input cap with the "stored as artifact" notice.
-
----
-
-## M7. Reasoning mode
-
-- [ ] Use the parameter names captured in M0. If unsupported, refuse at startup.
-- [ ] `B = min(4096, floor(min(W, ceiling)/8))` (user can only lower), `Wq = min(W - B, ceiling)`, refuse if Wq < 16,384 naming the window needed. `max_tokens = R + B`.
-- [ ] Fixed non-empty "answer now" message sent each request; `chat_template_kwargs` off by default.
-- [ ] `ReasoningProgress` events and the collapsed live block with token count against B; expandable for the current turn; **never logged, never sent back**.
-- [ ] Backstop: past `1.25 x B` cancel, discard the turn, stop with a trace.
-- [ ] Test that a compiled request never contains reasoning text.
-
----
-
-## M8. Tuning and hardening
-
-- [ ] Measure the **16k tier** fold behavior (spec §12.6): how often folds are productive, how often the head, tail and pins exceed the target. Adjust constants in the single constants file.
-- [ ] Re-evaluate the `grep`/`glob` removal question using `/stats` at 16k (spec §12.1).
-- [ ] Iterate the core system prompt and tool descriptions against real failure transcripts; add each failure as a repair or agent-test fixture.
-- [ ] Verify that the cache-hit ratio stays high between folds on real sessions (principle 5); fix any non-determinism found in `Compile`.
-- [ ] Audit every reduction, truncation, repair and stop for a visible one-line trace (principle 9).
-- [ ] README: install, server flags (`--jinja`), config reference, `AGENTS.md` guidance (mention `rg`/`fd` availability).
-
----
-
-## Cross-cutting rules
-
-- Keep the dependency direction of arch §3: `core` imports nothing; only `ui` imports bubbletea; only `server` knows the wire format.
-- No mutexes in `session` or `ctxmgr` (D7). If a task seems to need one, the state-ownership rule is being broken.
-- Any new log event field must be backward compatible; never rewrite old logs.
-- Every new tool error message gets a test asserting *what happened, why, one next step*.
-- Defer anything on the arch §10 "left out" list and spec §1.3 non-goals.
+1. Add workspace-scoped native `grep` and `glob` with capped regex results, pattern and directory listing, and shared file enumeration using Git's ignore rules in repositories and a walk that skips `.git` elsewhere. Register both tools in the schema and tool summaries. [Spec §5.1](spec.md#51-surface) · [Architecture §2, D18–D19](architecture.md#2-decisions)
+2. Add deterministic tool argument repair for JSON syntax, scalar types, unknown fields, and workspace paths. Make `edit` tolerate trailing whitespace, CRLF, and uniform indentation changes only for a unique match. Return the expected schema for irreparable calls and the available names for unknown tools. [Spec §§5.3–5.4](spec.md#53-repair), [§6.4](spec.md#64-malformed-output) · [Architecture §4](architecture.md#4-interfaces), [§9](architecture.md#9-testing-boundary)
+3. Repair calls before approval and execution, log original and repaired calls, and emit repair traces. Enforce the configured per-assistant call cap in order, pairing rejected and overflow calls with actionable results. [Spec §§5.3–5.5](spec.md#53-repair), [§8](spec.md#8-sessions) · [Architecture §6](architecture.md#one-turn)
+4. Replace the temporary approval policy with parsed shell command checks and the default argument patterns. Require every segment to match, prompt for unparseable commands and file redirects other than `/dev/null`, and exclude flags that execute commands or mutate files. Reload the user allowlist and edit/write approval setting live, and allow workspace reads and searches. [Spec §5.6](spec.md#56-bounds-and-approval), [§§10.4–10.5](spec.md#104-configuration-trust), [§11](spec.md#11-configuration-reference) · [Architecture §2, D14–D15](architecture.md#2-decisions), [§9](architecture.md#9-testing-boundary)
+5. Complete the approval flow with allow once, allow always for the exact command pattern, and denial with an optional reason. Persist allow-always entries immediately in the user-level `allow.toml`, and return actionable denial errors to the model. [Spec §5.4](spec.md#54-error-contract), [§9.5](spec.md#95-approval), [§10.5](spec.md#105-what-takes-effect-when) · [Architecture §2, D15](architecture.md#2-decisions), [§6](architecture.md#approval)
+6. Detect repeated normalized calls before execution. Return a corrective result on the third identical call or an A–B–A–B sequence, then stop on recurrence. Retry an empty response once and keep plain-text calls as final prose. [Spec §§6.2–6.4](spec.md#62-stops) · [Architecture §6](architecture.md#one-turn), [§9](architecture.md#9-testing-boundary)
+7. Handle `finish_reason=length`: keep a cut-off tool call paired with a recovery result and `{}` arguments, retain partial output as an artifact, and stop on consecutive tool-call truncations. Finish cut-off prose with a trace. [Spec §7.8](spec.md#78-truncation) · [Architecture §6](architecture.md#one-turn), [§9](architecture.md#9-testing-boundary)
+8. Complete turn accounting and traces. Compare returned prompt usage with the preflight count and log a warning when it is higher. Persist usage for replay and session peaks, log tool-result cuts and overwrites, and include result sizes and retrieval details in tool summaries and preview markers. [Spec §§7.3–7.4](spec.md#73-token-meter-and-cache-discipline), [§8](spec.md#8-sessions), [§§9.3–9.4](spec.md#93-traces) · [Architecture §2, D12 and D19](architecture.md#2-decisions), [§§5–6](architecture.md#5-events-out-agent-to-ui)
+9. Discover workspace and user skills, validate frontmatter and the 100-character description limit, and report collisions with project and built-in precedence. Expose live bodies for slash expansion and read-only `read skill:<name>` through the resolver, with the skill directory in the first result line. [Spec §5.1](spec.md#51-surface), [§10.1](spec.md#101-skills-and-commands), [§10.5](spec.md#105-what-takes-effect-when) · [Architecture §2, D13](architecture.md#2-decisions), [§3](architecture.md#3-package-layout)
+10. Build reusable head assembly and measurement in `cmd/mu`. Combine the core prompt, user then workspace `AGENTS.md`, the indexed skill descriptions, and the tool schemas. Measure the rendered head, expose the owned costs and remaining user allowance, and enforce the head cap with a breakdown. [Spec §7.2](spec.md#72-window-and-budget), [§§10.1–10.2](spec.md#101-skills-and-commands) · [Architecture §2, D16](architecture.md#2-decisions), [§4](architecture.md#4-interfaces)
+11. Complete startup and freeze the request settings. Check the per-slot minimum and probe a tool-bearing request before creating a session. Wire the existing reasoning budget and pinned server parameters into opt-in startup validation, including support checks, the minimum window after reserving B, the fixed answer-now message, and `max_tokens = R + B`. Snapshot the head, schema identity and frozen request settings so they can be reconstructed from the log. [Spec §5.2](spec.md#52-native-tool-calling), [§§7.2–7.3](spec.md#72-window-and-budget), [§7.9](spec.md#79-reasoning-mode), [§8](spec.md#8-sessions) · [Architecture §2, D9–D10 and D16](architecture.md#2-decisions), [§4](architecture.md#4-interfaces)
+12. Stream reasoning separately and count it against B. Show it as a collapsed, expandable current-turn block, discard the completion and stop with a trace above 1.25 × B, and keep reasoning text out of the log and compiled requests. [Spec §7.9](spec.md#79-reasoning-mode), [§9.6](spec.md#96-reasoning-display) · [Architecture §§5–7](architecture.md#5-events-out-agent-to-ui)
+13. Apply recorded head snapshots and fold substitutions in pure, deterministic request compilation. Preserve every call/result pair and keep existing session logs readable, with golden coverage for replay and stable prefixes between folds. [Spec §§7.1–7.3](spec.md#71-model), [§7.5](spec.md#75-fold), [§8](spec.md#8-sessions) · [Architecture §2, D8–D9](architecture.md#2-decisions), [§9](architecture.md#9-testing-boundary)
+14. Add the shared re-prefill estimate from rendered prompt differences and the last measured prefill speed, including a full-prefill estimate for resume. [Spec §7.3](spec.md#73-token-meter-and-cache-discipline), [§8](spec.md#8-sessions), [§9.3](spec.md#93-traces) · [Architecture §6](architecture.md#cache-cost-estimates)
+15. Plan and commit folds before generation. Cache fragment counts and mask eligible tool results and edit/write calls oldest first, protecting the current user request, latest turn group, and budgeted tail. Preserve outcome and retrieval details in masks. Recount against the target, log masks and cost traces, and after folding stop above the prompt ceiling or warn once when no masks remain. Cover best-effort folds at 16k. [Spec §§7.2–7.3](spec.md#72-window-and-budget), [§§7.5–7.7](spec.md#75-fold) · [Architecture §2, D9–D11](architecture.md#2-decisions), [§6](architecture.md#one-turn), [§9](architecture.md#9-testing-boundary)
+16. Complete session storage with exclusive PID lockfiles, stale-lock detection, and clear refusal when a session is held. Recover torn final records before further appends, preserve complete records and artifact numbering, and derive listings from the log with start time, model, first user line, and peak tokens. [Spec §8](spec.md#8-sessions) · [Architecture §2, D8 and D20](architecture.md#2-decisions), [§3](architecture.md#3-package-layout)
+17. Add the idle-only Agent lifecycle operations. Create a fresh locked session from the reusable head builder for `/new`. For resume, retain the recorded ceiling, refuse a server window below the recorded Wq, and warn on a model change. For reload, validate the rebuilt head, ceiling, and reasoning settings. Confirm the re-prefill cost before switching sessions or recording the new snapshot, and close unpaired calls on resume using the live interrupt results. [Spec §8](spec.md#8-sessions), [§9.3](spec.md#93-traces), [§10.5](spec.md#105-what-takes-effect-when) · [Architecture §2, D3 and D16–D17](architecture.md#2-decisions), [§4](architecture.md#4-interfaces), [§6](architecture.md#cache-cost-estimates)
+18. Wire `/new`, `/resume` and its session picker, `/reload`, and cache-cost confirmations into the TUI. Rebuild resumed transcripts through the live block renderer and refresh the session footer. Route `/quit` and terminal shutdown through interrupt, completion, and lock release. [Spec §6.6](spec.md#66-interrupt-and-input), [§8](spec.md#8-sessions), [§9.3](spec.md#93-traces), [§9.7](spec.md#97-slash-commands) · [Architecture §6](architecture.md#interrupt), [§§7–8](architecture.md#7-ui-design-bubbletea-v2)
+19. Invoke skills from `/name args` using live body lookup and `$ARGUMENTS` substitution. Log expanded input through the existing ingestion gate and show the original invocation and its token count in both live and replayed transcripts. [Spec §7.4](spec.md#74-ingestion-gate), [§9.7](spec.md#97-slash-commands), [§10.1](spec.md#101-skills-and-commands), [§10.5](spec.md#105-what-takes-effect-when) · [Architecture §4](architecture.md#4-interfaces), [§7](architecture.md#7-ui-design-bubbletea-v2)
+20. Add Agent diagnostics and `/stats [path]` for head breakdown, per-schema and per-skill index costs, oversized skill bodies, largest history items, fold status and trigger, Wq, and path token counts. [Spec §7.2](spec.md#72-window-and-budget), [§9.7](spec.md#97-slash-commands), [§10.1](spec.md#101-skills-and-commands) · [Architecture §4](architecture.md#4-interfaces), [§7](architecture.md#7-ui-design-bubbletea-v2)
+21. Add input recall across sessions and text-only `@path` completion. Send pasted input through the existing cap and present the stored-artifact notice when it is clipped. [Spec §7.4](spec.md#74-ingestion-gate), [§9.8](spec.md#98-input) · [Architecture §4](architecture.md#4-interfaces), [§7](architecture.md#7-ui-design-bubbletea-v2)
+22. Validate the integrated harness with scripted failures and real llama-server sessions, including interrupted resume, prompt-cache reuse between folds, trace coverage, and the terminal layout and live metrics. Use `/stats` to measure productive folds and head pressure at 16k and tune the shared budget defaults and prompts from the results. Check the final package wiring against the dependency rules. [Spec §2](spec.md#2-design-principles), [§7.3](spec.md#73-token-meter-and-cache-discipline), [§12](spec.md#12-open-items) · [Architecture §3](architecture.md#dependency-direction), [§9](architecture.md#9-testing-boundary)
