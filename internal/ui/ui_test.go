@@ -117,11 +117,57 @@ func TestAllowAlwaysChoice(t *testing.T) {
 	}
 }
 
+func TestEscapeQuits(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"idle with draft", "active turn"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d := openUI(t)
+			d.typeText("example prompt")
+			wantInputs := 0
+			if name == "active turn" {
+				d.key(tea.KeyEnter, 0)
+				wantInputs = 1
+			}
+			msg := runCommand(t, d.key(tea.KeyEscape, 0))
+			if _, ok := msg.(tea.QuitMsg); !ok {
+				t.Errorf("Escape message = %T, want tea.QuitMsg", msg)
+			}
+			if len(d.agent.inputs) != wantInputs {
+				t.Errorf("submitted inputs = %+v, want %d", d.agent.inputs, wantInputs)
+			}
+		})
+	}
+}
+
+func TestCtrlCClearsPrompt(t *testing.T) {
+	t.Parallel()
+	d := openUI(t)
+	if cmd := d.key('c', tea.ModCtrl); cmd != nil {
+		t.Fatal("Ctrl+C on an empty prompt returned a command")
+	}
+	d.typeText("discard first line")
+	d.key(tea.KeyEnter, tea.ModAlt)
+	d.typeText("discard second line")
+	d.key('c', tea.ModCtrl)
+	d.hides("discard first line", "discard second line")
+	d.key(tea.KeyEnter, 0)
+	if len(d.agent.inputs) != 0 || d.agent.interrupts != 0 {
+		t.Fatalf("idle Ctrl+C left a submittable draft or interrupted the agent: inputs=%+v interrupts=%d", d.agent.inputs, d.agent.interrupts)
+	}
+	d.typeText("fresh input")
+	d.key(tea.KeyEnter, 0)
+	if len(d.agent.inputs) != 1 || d.agent.inputs[0].Text != "fresh input" {
+		t.Errorf("submitted inputs = %+v, want only fresh input", d.agent.inputs)
+	}
+}
+
 func TestInterruptAndQuit(t *testing.T) {
 	t.Parallel()
 	d := openUI(t)
 	reply := d.approval("bash", `{"command":"echo unfinished"}`)
 	d.shows("echo unfinished")
+	d.key('c', tea.ModCtrl)
 	d.key('c', tea.ModCtrl)
 	if d.agent.interrupts != 1 {
 		t.Fatalf("interrupt calls = %d, want one", d.agent.interrupts)

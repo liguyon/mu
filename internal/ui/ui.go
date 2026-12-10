@@ -125,6 +125,8 @@ func (m *model) onEvent(event agent.Event) {
 
 func (m *model) onKey(key tea.KeyPressMsg) tea.Cmd {
 	switch key.Keystroke() {
+	case "esc":
+		return tea.Quit
 	case "pgup":
 		m.scroll(-1)
 	case "pgdown":
@@ -134,6 +136,8 @@ func (m *model) onKey(key tea.KeyPressMsg) tea.Cmd {
 			m.canceled = true
 			m.clearApproval()
 			m.agent.Interrupt()
+		} else if !m.busy {
+			m.input = editor{}
 		}
 	case "ctrl+r":
 		if m.approval == nil && m.transcript.reasoningText != "" {
