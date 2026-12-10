@@ -17,7 +17,7 @@ import (
 
 func TestPromptStaysAboveFooter(t *testing.T) {
 	t.Parallel()
-	d := openUI(t)
+	d := openUIWithFooter(t, ui.FooterInfo{Workspace: t.TempDir(), Model: "test-model"})
 	d.typeText("initial request")
 	d.key(tea.KeyEnter, 0)
 	d.event(agent.TextDelta{Text: "short reply"})
@@ -52,15 +52,18 @@ func checkPromptRow(t *testing.T, d *uiDriver, height int, text string) {
 		t.Errorf("rendered rows = %d, want %d", len(rows), height)
 		return
 	}
-	promptRow := height - 5
+	promptRow := height - 4
 	if !strings.Contains(rows[promptRow], text) {
 		t.Errorf("prompt row = %q, want %q", rows[promptRow], text)
 	}
 	if view.Cursor == nil || view.Cursor.Y != promptRow {
 		t.Errorf("cursor = %+v, want row %d", view.Cursor, promptRow)
 	}
-	if strings.TrimSpace(rows[height-4]) != "" || strings.TrimSpace(rows[height-1]) != "" {
-		t.Errorf("want blank rows above and below the footer, got %q and %q", rows[height-4], rows[height-1])
+	if strings.TrimSpace(rows[height-3]) != "" {
+		t.Errorf("want a blank row above the footer, got %q", rows[height-3])
+	}
+	if !strings.Contains(rows[height-1], "test-model") {
+		t.Errorf("want footer status on the last row, got %q", rows[height-1])
 	}
 }
 
@@ -84,7 +87,7 @@ func TestFooterStatusAlignmentAndNarrowResize(t *testing.T) {
 			continue
 		}
 		checkRowWidths(t, rows, width)
-		status := rows[len(rows)-2]
+		status := rows[len(rows)-1]
 		if !strings.HasPrefix(status, " ") || strings.HasPrefix(status, "  ") ||
 			!strings.HasSuffix(status, "Wq 32.0K ") || ansi.StringWidth(status) != width {
 			t.Errorf("width %d: want status aligned to both one-column insets, got %q", width, status)
@@ -92,7 +95,7 @@ func TestFooterStatusAlignmentAndNarrowResize(t *testing.T) {
 		parts := []string{"8.2K/28.0K (29%)", "Wq 32.0K"}
 		if width == 120 {
 			parts = append(parts, "↑142.5", "↓38.2", "┃", "hit 94%", "Qwen4-35B-A3B (IQ4_XS)")
-			if got, want := strings.TrimRight(rows[len(rows)-3], " "), " "+filepath.Base(workspace); got != want {
+			if got, want := strings.TrimRight(rows[len(rows)-2], " "), " "+filepath.Base(workspace); got != want {
 				t.Errorf("workspace row = %q, want %q", got, want)
 			}
 		}

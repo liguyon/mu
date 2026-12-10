@@ -66,11 +66,6 @@ func (f footer) rows(width, available int) []string {
 	}
 	status := inset(f.status(max(0, width-2)), width)
 	workspace := inset(f.workspace(), width)
-	// Use vertical padding when there are two extra rows beyond the
-	// minimum transcript row and room for both padding rows.
-	if available >= 6 {
-		return []string{"", workspace, status, ""}
-	}
 	var rows []string
 	if workspace != "" && available >= 2 {
 		rows = append(rows, workspace)

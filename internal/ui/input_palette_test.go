@@ -34,11 +34,15 @@ func TestInputPaletteRefreshesCachedRows(t *testing.T) {
 		if theme.background != nil {
 			d.model, _ = d.model.Update(tea.BackgroundColorMsg{Color: theme.background})
 		}
-		rows := strings.Split(d.model.View().Content, "\n")
+		view := d.model.View()
+		if view.Cursor == nil {
+			t.Fatal("expected a prompt cursor")
+		}
+		rows := strings.Split(view.Content, "\n")
 		for i, want := range []string{"› 12345", "  界", "", "  last", " ›"} {
 			row := rows[i]
 			if i == 4 {
-				row = rows[len(rows)-5]
+				row = rows[view.Cursor.Y]
 			}
 			if strings.TrimRight(ansi.Strip(row), " ") != want || ansi.StringWidth(row) != width || !strings.Contains(row, theme.sgr) {
 				t.Errorf("want full-width row %q with background %s, got %q", want, theme.sgr, row)

@@ -54,10 +54,6 @@ func (m *model) inputLayout() layout {
 		state = []string{fitLine(terminalText(activity), m.width)}
 	}
 	footer := m.footer.rows(m.width, available-len(state))
-	// The prompt's bottom padding already separates the editor from the footer.
-	if padded && len(footer) > 0 && footer[0] == "" {
-		footer = footer[1:]
-	}
 	transcriptRows := m.height - len(state) - len(prompt) - len(footer)
 	completions := m.completionRows(inset, transcriptRows)
 	return layout{

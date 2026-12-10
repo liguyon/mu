@@ -10,11 +10,12 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/liguyon/mu/internal/agent"
+	"github.com/liguyon/mu/internal/ui"
 )
 
 func TestTranscriptStartsAtTopAndFollowsWhenFull(t *testing.T) {
 	t.Parallel()
-	d := openUI(t)
+	d := openUIWithFooter(t, ui.FooterInfo{Workspace: t.TempDir(), Model: "test-model"})
 	d.typeText("initial request")
 	d.key(tea.KeyEnter, 0)
 	d.event(agent.TextDelta{Text: "short reply"})

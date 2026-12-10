@@ -46,7 +46,7 @@ func footerStatus(t *testing.T, d *uiDriver, width int, parts ...string) string 
 		t.Fatalf("width %d: rendered rows = %d, want %d", width, len(rows), height)
 	}
 	checkRowWidths(t, rows, width)
-	status := rows[height-2]
+	status := rows[height-1]
 	for _, part := range parts {
 		if !strings.Contains(status, part) {
 			t.Errorf("width %d: status %q lacks %q", width, status, part)
