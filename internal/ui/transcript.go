@@ -16,6 +16,7 @@ const (
 	toolKind      = "tool"
 	assistantKind = "assistant"
 	userKind      = "user"
+	reasoningKind = "reasoning"
 )
 
 var traceStyle = lipgloss.NewStyle().Faint(true)
@@ -26,18 +27,50 @@ type block struct {
 }
 
 type transcript struct {
-	calls               map[string]int
-	blocks              []block
-	width, top          int
-	follow, showPreview bool
-	lightBackground     bool
+	reasoningText                    string
+	calls                            map[string]int
+	blocks                           []block
+	width, top                       int
+	reasoningTokens, reasoningBudget int
+	follow, showPreview              bool
+	lightBackground                  bool
+	reasoningOpen                    bool
+	turnStart                        int
 }
 
 func (t *transcript) addUser(text string) {
+	t.closeReasoning()
+	t.reasoningText = ""
+	t.reasoningTokens, t.reasoningBudget = 0, 0
 	t.blocks = append(t.blocks, block{kind: userKind, text: "› " + text})
 }
 
+func (t *transcript) closeReasoning() { t.reasoningOpen = false }
+
+func (t *transcript) reasoning(event agent.ReasoningProgress) {
+	t.reasoningText += event.Text
+	t.reasoningTokens, t.reasoningBudget = event.Tokens, event.Budget
+	t.refreshReasoning()
+}
+
+func (t *transcript) refreshReasoning() {
+	text := "reasoning " + strconv.Itoa(t.reasoningTokens) + "/" + strconv.Itoa(t.reasoningBudget) + " tok · ctrl+r"
+	if t.reasoningOpen {
+		text += "\n" + t.reasoningText
+	}
+	for i := range t.blocks {
+		if t.blocks[i].kind == reasoningKind {
+			t.blocks[i].text, t.blocks[i].lines = text, nil
+			return
+		}
+	}
+	t.blocks = append(t.blocks, block{kind: reasoningKind, text: text})
+}
+
 func (t *transcript) add(event agent.Event) bool {
+	if t.addLifecycle(event) {
+		return false
+	}
 	switch event := event.(type) {
 	case agent.TextDelta:
 		if last := len(t.blocks) - 1; last >= 0 && t.blocks[last].kind == assistantKind {
@@ -57,6 +90,29 @@ func (t *transcript) add(event agent.Event) bool {
 		}
 	case agent.Trace:
 		t.blocks = append(t.blocks, block{kind: traceKind, text: event.Kind + ": " + event.Text})
+	case agent.ReasoningProgress:
+		t.reasoning(event)
+	default:
+		return false
+	}
+	return true
+}
+
+func (t *transcript) addLifecycle(event agent.Event) bool {
+	switch event := event.(type) {
+	case agent.State:
+		if event.Activity == "generating" {
+			t.turnStart = len(t.blocks)
+		}
+	case agent.Done:
+		if event.Reason == agent.ReasoningOverrun {
+			for i := len(t.blocks) - 1; i >= t.turnStart; i-- {
+				if t.blocks[i].kind == assistantKind {
+					t.blocks = append(t.blocks[:i], t.blocks[i+1:]...)
+					break
+				}
+			}
+		}
 	default:
 		return false
 	}
@@ -101,6 +157,8 @@ func (b block) render(width int, lightBackground bool) []string {
 		return []string{fitLine(text, width), fitLine("  "+result, width)}
 	case traceKind:
 		return []string{traceStyle.Render(fitLine(text, width))}
+	case reasoningKind:
+		return strings.Split(traceStyle.Render(ansi.Wrap(text, width, "")), "\n")
 	case userKind:
 		lines := strings.Split(ansi.Hardwrap(text, width, true), "\n")
 		styleInputRows(lines, width, lightBackground)

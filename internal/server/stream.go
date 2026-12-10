@@ -124,7 +124,11 @@ func (c *Client) Stream(ctx context.Context, req core.Request, onDelta func(core
 }
 
 func readStream(ctx context.Context, body io.Reader, onDelta func(core.Delta)) (core.Completion, error) {
-	completion, _, err := readStreamWithReasoning(ctx, body, onDelta, nil)
+	completion, _, err := readStreamWithReasoning(ctx, body, onDelta, func(fragment string) {
+		if onDelta != nil {
+			onDelta(core.Delta{Reasoning: fragment})
+		}
+	})
 	return completion, err
 }
 

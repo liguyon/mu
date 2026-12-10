@@ -135,6 +135,11 @@ func (m *model) onKey(key tea.KeyPressMsg) tea.Cmd {
 			m.clearApproval()
 			m.agent.Interrupt()
 		}
+	case "ctrl+r":
+		if m.approval == nil && m.transcript.reasoningText != "" {
+			m.transcript.reasoningOpen = !m.transcript.reasoningOpen
+			m.transcript.refreshReasoning()
+		}
 	default:
 		if m.approval != nil {
 			m.onApprovalKey(key)
@@ -168,6 +173,10 @@ func (m *model) submit() tea.Cmd {
 	}
 
 	m.busy = true
+	m.transcript.closeReasoning()
+	m.transcript.reasoningText = ""
+	m.transcript.reasoningTokens, m.transcript.reasoningBudget = 0, 0
+	m.transcript.blocks = removeKind(m.transcript.blocks, reasoningKind)
 	if err := m.agent.Submit(agent.Input{Text: input}); err != nil {
 		m.busy = false
 		m.transcript.add(agent.Trace{Kind: "warn", Text: err.Error()})
@@ -179,6 +188,15 @@ func (m *model) submit() tea.Cmd {
 	m.activity = "generating"
 	m.input = editor{}
 	return nil
+}
+
+func removeKind(blocks []block, kind string) []block {
+	for i := range blocks {
+		if blocks[i].kind == kind {
+			return append(blocks[:i], blocks[i+1:]...)
+		}
+	}
+	return blocks
 }
 
 func (m *model) onPaste(text string) {

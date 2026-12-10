@@ -92,13 +92,17 @@ func (c *Client) StartupProbe(ctx context.Context, req core.Request, marker stri
 
 // Tokenize returns the ordered token IDs and their pieces.
 func (c *Client) Tokenize(ctx context.Context, text string) ([]core.Piece, error) {
+	return c.tokenize(ctx, text, true, true)
+}
+
+func (c *Client) tokenize(ctx context.Context, text string, addSpecial, parseSpecial bool) ([]core.Piece, error) {
 	var result struct {
 		Tokens []struct {
 			Piece tokenPiece `json:"piece"`
 			ID    int        `json:"id"`
 		} `json:"tokens"`
 	}
-	body := map[string]any{"content": text, "add_special": true, "parse_special": true, "with_pieces": true}
+	body := map[string]any{"content": text, "add_special": addSpecial, "parse_special": parseSpecial, "with_pieces": true}
 	if err := c.readJSON(ctx, http.MethodPost, "/tokenize", body, &result); err != nil {
 		return nil, err
 	}
@@ -111,7 +115,7 @@ func (c *Client) Tokenize(ctx context.Context, text string) ([]core.Piece, error
 
 // TokenizeReasoning returns the token pieces for a streamed reasoning prefix.
 func (c *Client) TokenizeReasoning(ctx context.Context, text string) ([]core.Piece, error) {
-	return c.Tokenize(ctx, text)
+	return c.tokenize(ctx, text, false, false)
 }
 
 // llama-server sends pieces that aren't valid UTF-8 on their own as byte arrays.

@@ -103,7 +103,10 @@ func (a *Agent) iterate(ctx context.Context, state *turnState) turnStop {
 		return turnStop{reason: ContextFull, detail: fmt.Sprintf("%d/%d tokens · start a new session", len(pieces), budget.PromptCap)}
 	}
 
-	completion, metrics, err := a.stream(ctx, req, len(pieces), &state.timings)
+	completion, metrics, stop, err := a.stream(ctx, req, len(pieces), &state.timings)
+	if stop.reason != "" {
+		return stop
+	}
 	if err != nil {
 		return modelFailure(ctx, ServerError, err)
 	}
@@ -241,30 +244,47 @@ func (a *Agent) recordTrace(kind, text string) error {
 	return nil
 }
 
-func (a *Agent) stream(ctx context.Context, req core.Request, renderedTokens int, totals *turnTimings) (core.Completion, core.RequestMetrics, error) {
+func (a *Agent) stream(ctx context.Context, req core.Request, renderedTokens int, totals *turnTimings) (core.Completion, core.RequestMetrics, turnStop, error) {
 	budget := a.options.Budget
 	metrics := Metrics{
 		PromptTokens: renderedTokens, PromptCap: budget.PromptCap,
 		FoldTrigger: config.FoldTrigger(budget.PromptCap + budget.Reserve),
 	}
 	request := requestMetrics{rendered: renderedTokens, used: renderedTokens}
+	streamCtx := ctx
+	streamCancel := func() {}
+	reasoningBudget := a.options.Params.ReasoningBudget
+	var reasoning strings.Builder
+	var overrun *turnStop
+	meterErr := false
+	if reasoningBudget != nil {
+		streamCtx, streamCancel = context.WithCancel(ctx)
+	}
+	defer streamCancel()
 	emit := func(event Event) {
 		select {
 		case a.events <- event:
-		case <-ctx.Done():
+		case <-streamCtx.Done():
 		}
 	}
-	completion, err := a.model.Stream(ctx, req, func(delta core.Delta) {
-		if delta.PromptProgress != nil || delta.Timings != nil || delta.Usage != nil {
-			request.update(delta)
-			emit(request.event(metrics, *totals, a.lastCache))
+	completion, err := a.model.Stream(streamCtx, req, func(delta core.Delta) {
+		if delta.Reasoning != "" && reasoningBudget != nil && overrun == nil && !meterErr {
+			stop, failed := a.measureReasoning(streamCtx, ctx, delta.Reasoning, *reasoningBudget, &reasoning, emit)
+			if failed {
+				meterErr = true
+				streamCancel()
+				return
+			}
+			if stop != nil {
+				overrun = stop
+				streamCancel()
+				return
+			}
 		}
-		if delta.Content != "" {
-			emit(TextDelta{Text: delta.Content})
-		}
+		a.streamDelta(delta, &request, metrics, totals, emit)
 	})
-	if err != nil {
-		return completion, core.RequestMetrics{}, err
+	if stop, done, streamErr := stoppedStream(ctx, err, overrun, meterErr); done {
+		return core.Completion{}, core.RequestMetrics{}, stop, streamErr
 	}
 	request.finish(completion)
 	if !completion.TimingsProvisional && completion.Timings.CachedTokens+completion.Timings.PrefillTokens > 0 {
@@ -272,5 +292,54 @@ func (a *Agent) stream(ctx context.Context, req core.Request, renderedTokens int
 	}
 	emit(request.event(metrics, *totals, a.lastCache))
 	totals.add(request.timings)
-	return completion, request.record(), nil
+	return completion, request.record(), turnStop{}, nil
+}
+
+func (a *Agent) streamDelta(delta core.Delta, request *requestMetrics, metrics Metrics, totals *turnTimings, emit func(Event)) {
+	if delta.PromptProgress != nil || delta.Timings != nil || delta.Usage != nil {
+		request.update(delta)
+		emit(request.event(metrics, *totals, a.lastCache))
+	}
+	if delta.Content != "" {
+		emit(TextDelta{Text: delta.Content})
+	}
+}
+
+func stoppedStream(ctx context.Context, err error, overrun *turnStop, meterErr bool) (turnStop, bool, error) {
+	switch {
+	case overrun != nil:
+		return *overrun, true, nil
+	case meterErr:
+		return turnStop{reason: TokenCountError, detail: "reasoning meter failed"}, true, nil
+	case err != nil && ctx.Err() != nil:
+		return turnStop{reason: UserInterrupt}, true, err
+	case err != nil:
+		return turnStop{}, true, err
+	default:
+		return turnStop{}, false, nil
+	}
+}
+
+func (a *Agent) measureReasoning(streamCtx, turnCtx context.Context, fragment string, budget int, reasoning *strings.Builder, emit func(Event)) (*turnStop, bool) {
+	if turnCtx.Err() != nil {
+		return nil, false
+	}
+	reasoning.WriteString(fragment)
+	pieces, err := a.model.TokenizeReasoning(streamCtx, reasoning.String())
+	if err != nil {
+		if turnCtx.Err() != nil {
+			return nil, false
+		}
+		return nil, true
+	}
+	if turnCtx.Err() != nil {
+		return nil, false
+	}
+	tokens := len(pieces)
+	emit(ReasoningProgress{Text: fragment, Tokens: tokens, Budget: budget})
+	if tokens > (budget*5)/4 {
+		stop := turnStop{reason: ReasoningOverrun, detail: fmt.Sprintf("%d tokens with budget %d", tokens, budget)}
+		return &stop, false
+	}
+	return nil, false
 }
