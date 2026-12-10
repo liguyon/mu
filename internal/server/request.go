@@ -22,7 +22,7 @@ type message struct {
 	ToolCalls  []toolCall `json:"tool_calls,omitempty"`
 }
 
-func requestBody(req core.Request) any {
+func requestBody(req core.Request, liveMetrics bool) any {
 	messages := make([]message, 0, len(req.Messages))
 	for _, input := range req.Messages {
 		calls := make([]toolCall, 0, len(input.ToolCalls))
@@ -53,11 +53,14 @@ func requestBody(req core.Request) any {
 		Slot             int              `json:"id_slot"`
 		Stream           bool             `json:"stream"`
 		CachePrompt      bool             `json:"cache_prompt"`
+		ReturnProgress   bool             `json:"return_progress,omitzero"`
+		TimingsPerToken  bool             `json:"timings_per_token,omitzero"`
 	}{
 		Messages: messages, Tools: tools, Template: req.Params.ChatTemplateKwargs,
 		Stream: true, StreamOptions: map[string]bool{"include_usage": true},
 		Temperature: req.Params.Temperature, TopP: req.Params.TopP, TopK: req.Params.TopK, MinP: req.Params.MinP,
 		Seed: req.Params.Seed, MaxTokens: req.MaxTokens, CachePrompt: true, Slot: req.Params.Slot,
 		ReasoningBudget: req.Params.ReasoningBudget, ReasoningMessage: req.Params.ReasoningBudgetMessage,
+		ReturnProgress: liveMetrics, TimingsPerToken: liveMetrics,
 	}
 }

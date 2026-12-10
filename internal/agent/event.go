@@ -36,8 +36,10 @@ type Trace struct {
 	Text string
 }
 
-// Metrics carries generation and prompt measurements.
+// Metrics carries turn speeds, cache measurements from the last completed
+// request, and the active request's context usage.
 type Metrics struct {
+	UsedContext  *int
 	Timings      core.Timings
 	Usage        core.Usage
 	PromptTokens int

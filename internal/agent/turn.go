@@ -59,15 +59,16 @@ func (a *Agent) turn(ctx context.Context, input Input) turnStop {
 	if stop := a.recordInput(ctx, input); stop.reason != "" {
 		return stop
 	}
+	var totals turnTimings
 	for range a.options.IterationCap {
-		if stop := a.iterate(ctx); stop.reason != "" {
+		if stop := a.iterate(ctx, &totals); stop.reason != "" {
 			return stop
 		}
 	}
 	return turnStop{reason: IterationCap}
 }
 
-func (a *Agent) iterate(ctx context.Context) turnStop {
+func (a *Agent) iterate(ctx context.Context, totals *turnTimings) turnStop {
 	if ctx.Err() != nil {
 		return turnStop{reason: UserInterrupt}
 	}
@@ -90,18 +91,9 @@ func (a *Agent) iterate(ctx context.Context) turnStop {
 		return turnStop{reason: ContextFull, detail: fmt.Sprintf("%d/%d tokens · start a new session", len(pieces), budget.PromptCap)}
 	}
 
-	completion, err := a.model.Stream(ctx, req, func(delta core.Delta) {
-		select {
-		case a.events <- TextDelta{Text: delta.Content}:
-		case <-ctx.Done():
-		}
-	})
+	completion, err := a.stream(ctx, req, len(pieces), totals)
 	if err != nil {
 		return modelFailure(ctx, ServerError, err)
-	}
-	a.events <- Metrics{
-		Timings: completion.Timings, Usage: completion.Usage, PromptTokens: len(pieces),
-		PromptCap: budget.PromptCap, FoldTrigger: config.FoldTrigger(budget.PromptCap + budget.Reserve),
 	}
 	if err := a.log.Append(&core.Assistant{
 		Content: completion.Content, RawToolCalls: completion.ToolCalls, ToolCalls: completion.ToolCalls,
@@ -118,4 +110,38 @@ func (a *Agent) iterate(ctx context.Context) turnStop {
 		return turnStop{reason: ModelFinished}
 	}
 	return turnStop{}
+}
+
+func (a *Agent) stream(ctx context.Context, req core.Request, renderedTokens int, totals *turnTimings) (core.Completion, error) {
+	budget := a.options.Budget
+	metrics := Metrics{
+		PromptTokens: renderedTokens, PromptCap: budget.PromptCap,
+		FoldTrigger: config.FoldTrigger(budget.PromptCap + budget.Reserve),
+	}
+	request := requestMetrics{rendered: renderedTokens, used: renderedTokens}
+	emit := func(event Event) {
+		select {
+		case a.events <- event:
+		case <-ctx.Done():
+		}
+	}
+	completion, err := a.model.Stream(ctx, req, func(delta core.Delta) {
+		if delta.PromptProgress != nil || delta.Timings != nil || delta.Usage != nil {
+			request.update(delta)
+			emit(request.event(metrics, *totals, a.lastCache))
+		}
+		if delta.Content != "" {
+			emit(TextDelta{Text: delta.Content})
+		}
+	})
+	if err != nil {
+		return completion, err
+	}
+	request.finish(completion)
+	if !completion.TimingsProvisional && completion.Timings.CachedTokens+completion.Timings.PrefillTokens > 0 {
+		a.lastCache = completion.Timings
+	}
+	emit(request.event(metrics, *totals, a.lastCache))
+	totals.add(request.timings)
+	return completion, nil
 }

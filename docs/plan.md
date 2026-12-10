@@ -18,72 +18,6 @@ M2 to M6 are largely independent after M1 and can be reordered by what hurts mos
 
 ---
 
-## M0. Spikes and scaffolding
-
-- [x] **Repo skeleton**: `go.mod`, directory layout from architecture §3, empty packages with `doc.go`, `cmd/mu/main.go` that prints a version. Done when `go build ./...` and `go vet ./...` pass.
-- [x] **Spike: llama-server wire shapes**: with a real server, capture and save as golden fixtures: `/props`, `/apply-template` request and response (with tools and `chat_template_kwargs`), `/tokenize` with `add_special` and `parse_special`, a streamed `/v1/chat/completions` including a tool call, a `finish_reason=length` case and the `timings` object. Done when the fixtures are committed and the reasoning parameter names are written down (needed later for M7, but capture now).
-- [x] **`core` package, complete**: all event types (`SessionStart`, `User`, `Assistant`, `ToolResult`, `Fold`, `Trace`) with their full JSON shapes (spec §8), `Message`, `ToolCall`, `ToolSchema`, `Request`, `Params`, `Piece`, `Completion`. `SessionStart` carries model name, W, ceiling, Wq, frozen head text and tool-schema hash. Done when every event round-trips through JSON in a test.
-- [x] **`config` package, minimal**: load `~/.config/mu/config.toml` with defaults for every key in spec §11, plus the budget constants in one source file (spec §7.2 formulas as pure functions: `Wq`, `R`, `P`, head cap, per-result cap, input cap, fold trigger/target, tail). Done when a table test reproduces the three rows of the spec §7.2 table exactly.
-
-**Gate:** `go test ./...` green. See the [wire fixtures and reasoning probe](../internal/server/testdata/llama-server/README.md).
-
----
-
-## M1. Walking skeleton (MVP)
-
-Target: start the binary, chat with the model, it reads and edits files and runs commands with your approval, everything is logged, and it never silently blows the context.
-
-### M1.1 `server`
-- [x] `Props()` returning W, model name and quant; startup failure if W < 16,384 naming the value and `--ctx-size` (spec §7.2).
-- [x] One private function building the wire body, used by both `Render` and `Stream` (D10, enforces the "same object" rule). `cache_prompt` on and `id_slot` pinned.
-- [x] `Render(req)` (`/apply-template`) and `Tokenize(text)` (`/tokenize`, returns `[]Piece`).
-- [x] `Stream(ctx, req, onDelta)`: parse SSE, accumulate content and tool calls, return `Completion` (finish reason, usage, timings). Context cancellation aborts promptly.
-- [x] Counter adapter: `Count(req) = len(Tokenize(Render(req)))` and `Pieces(text)`.
-- [x] Startup probe that a tool-bearing request is accepted (spec §5.2).
-- Done when: integration test against the real server (skipped if unreachable) plus replay tests against the M0 fixtures.
-
-### M1.2 `session` (minimal)
-- [x] Create `.mu/sessions/<timestamp>-<id>/` with `events.jsonl` and `artifacts/`.
-- [x] `Append` (write, flush per event, mirror in memory, D8), `Events()`.
-- [x] `ReserveArtifact()` (`a1`, `a2`, never reused), `WriteArtifact`, `ArtifactPath`.
-- Done when: a test appends events, reopens the directory and gets identical events. Torn-last-line handling and locking are deferred to M4.
-
-### M1.3 `ctxmgr` (minimal)
-- [x] `Budget` built from `config` constants.
-- [x] `Compile(events) core.Request`: pure, deterministic, head + history from the log, no folds yet (it must already ignore nothing and apply nothing, but the `Fold` event type exists).
-- [x] `Ingest(raw, kind, ref, budget, counter)`: pass-through under the per-result cap, otherwise preview by kind (file read window / command 25-75 / other 70-30), cut on token boundaries using `Pieces`, with the elision marker naming `@aN` and the real artifact path (spec §7.4).
-- [x] Input cap for user messages (artifact plus preview).
-- Done when: golden tests (same log gives same bytes) and ingest tests with the fake `Counter` (bytes/4) pass.
-
-### M1.4 `tool`: four tools, simple
-- [x] Workspace root confinement and path normalization (`./`, absolute inside root).
-- [x] `read` (path, line range, line numbers; `@aN` alias through a `Resolver` interface, D13; the `skill:` alias is added in M5).
-- [x] `edit` (exact unique match, error says line numbers of all matches, spec §5.4) and `write` (flags overwrite).
-- [x] `bash` with timeout, own process group, kill group on cancel (D17).
-- [x] `Describe(call)` and `ToolOutput.Summary` (D19), `Schemas()`, an unknown-tool error that lists the tools.
-- [x] Error contract: *what happened, why, one next step*.
-- Done when: table tests against a temp dir for each tool, including the error messages and the cancel-kills-process-group case.
-
-### M1.5 `agent`: facade and turn loop
-- [x] Consumer interfaces `Model`, `Log`, `Tools`, `Policy` (D2) and the sealed `Event` type with all event kinds from arch §5 (emit the ones that exist so far).
-- [x] Idle/running state, `Submit`, `Interrupt`, `Events()` (D4 to D7).
-- [x] Turn goroutine per arch §6: append user, loop to iteration cap, compile, count, **stop with `context full: N/P` if over P**, stream, append assistant, run calls sequentially, ingest, write artifact, append result.
-- [x] `Ask` events with reply channel; approval wait selects on `ctx.Done` (D17).
-- [x] Interrupt path: cancel, synthetic results for unpaired calls, `stop:` trace, `Done`.
-- [x] Stops implemented now: model finished, user interrupt, iteration cap, context full, server error, token-count failure.
-- [x] Temporary `Policy` stub: **always prompt** for `bash`, `edit`, `write`; allow `read`.
-- Done when: agent tests with a scripted fake `Model` cover a multi-call turn, interrupt during stream, interrupt during approval wait, iteration cap and context full.
-
-### M1.6 `ui` (minimal) and `main`
-- [x] Top-level model: transcript viewport, multiline input, one-word state indicator, event pump (arch §7).
-- [x] Block rendering: user, assistant prose (plain wrapped text), two-line tool pairs (spec §9.4), dim traces.
-- [x] Inline approval prompt: shows the full `bash` command or an `edit` diff from `old_string` and `new_string`; allow once or deny with reason (allow-always comes in M2).
-- [x] Interrupt key, `/quit`. Input accepted only when idle.
-- [x] `main`: load config, `Props`, compute budget, build head (core prompt + workspace `AGENTS.md`), create session, wire concrete types, start the UI. Fail with a clear message if the server is unreachable.
-- [x] Minimal core system prompt text (iterate on it constantly from here on).
-- Done when: you can launch it in a real repo and ask the model to fix a small bug.
-
----
 
 ## M2. Safe and robust tools
 
@@ -159,13 +93,8 @@ Done when: a `/implement TICKET.md` style skill runs a full task in a fresh sess
 
 ## M6. UX completion
 
-- [ ] **Footer row 1**: directory and git branch (`git rev-parse` as a Cmd when the agent goes idle).
-- [ ] **Footer row 2**: from `Metrics`: prefill and generation t/s, context bar spanning 0 to P with the fixed fold-trigger tick, `used/P (pct)`, cache-hit ratio, model name and quant, `Wq`. ASCII fallback for the bar.
-- [ ] **`Metrics` event** emitted after every completion.
 - [ ] **Transcript performance**: cache rendered strings for finished blocks, re-render only the in-flight block, invalidate on resize, follow-bottom unless scrolled up (arch §7).
 - [ ] **Input**: history across sessions, `@path` completion (inserts text only), paste handling under the input cap with the "stored as artifact" notice.
-- [ ] **State indicator** with all four states.
-- [ ] UI smoke test.
 
 ---
 

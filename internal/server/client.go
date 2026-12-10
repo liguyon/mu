@@ -63,7 +63,7 @@ func (c *Client) Render(ctx context.Context, req core.Request) (string, error) {
 	var result struct {
 		Prompt string `json:"prompt"`
 	}
-	err := c.readJSON(ctx, http.MethodPost, "/apply-template", requestBody(req), &result)
+	err := c.readJSON(ctx, http.MethodPost, "/apply-template", requestBody(req, false), &result)
 	return result.Prompt, err
 }
 

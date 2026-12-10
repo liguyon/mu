@@ -74,16 +74,17 @@ type Input struct {
 
 // Agent is the UI-facing turn facade.
 type Agent struct {
-	model    Model
-	log      Log
-	tools    Tools
-	policy   Policy
-	events   chan Event
-	schemas  []core.ToolSchema
-	cancel   context.CancelFunc
-	notified <-chan struct{}
-	options  Options
-	mu       sync.Mutex
+	model     Model
+	log       Log
+	tools     Tools
+	policy    Policy
+	events    chan Event
+	schemas   []core.ToolSchema
+	cancel    context.CancelFunc
+	notified  <-chan struct{}
+	options   Options
+	mu        sync.Mutex
+	lastCache core.Timings
 }
 
 // New attaches the agent to an initialized session.

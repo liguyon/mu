@@ -82,7 +82,7 @@ func TestStartupProbe(t *testing.T) {
 			mux := http.NewServeMux()
 			mux.HandleFunc("GET "+propsPath, replay(t, nil, jsonContent, fixturePropsWindow(t, "16384")))
 			var calls atomic.Int32
-			probeHandler := replayStatus(t, probe, tc.contentType, tc.status, tc.response)
+			probeHandler := replayStatus(t, withLiveMetrics(probe), tc.contentType, tc.status, tc.response)
 			mux.HandleFunc("POST "+chatPath, func(w http.ResponseWriter, r *http.Request) {
 				calls.Add(1)
 				probeHandler(w, r)
@@ -113,13 +113,13 @@ func fixturePropsWindow(t *testing.T, window string) []byte {
 }
 
 func TestRenderAndStreamReplay(t *testing.T) {
-	// Both M0 captures have the same request body. Check both endpoints
-	// against it to cover the full shared contract, including a zero slot.
+	// The captures predate live metrics. Both endpoints still share the
+	// original prompt fields, including a zero slot.
 	body := fixture(t, "apply-template.request.json")
 	renderBody := fixture(t, "apply-template.response.json")
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST "+renderPath, replay(t, body, jsonContent, renderBody))
-	mux.HandleFunc("POST "+chatPath, replay(t, body, eventStream, fixture(t, "chat-tool-call.response.sse")))
+	mux.HandleFunc("POST "+chatPath, replay(t, withLiveMetrics(body), eventStream, fixture(t, "chat-tool-call.response.sse")))
 	client := testClient(t, mux)
 	req := toolRequest()
 
@@ -168,21 +168,22 @@ func TestRenderAndStreamSendStableJSON(t *testing.T) {
 	if _, err := client.Render(t.Context(), req); err != nil {
 		t.Fatal(err)
 	}
-	want := <-bodies
+	wantRender := <-bodies
+	wantChat := withLiveMetrics(wantRender)
 
 	// The chat template renders tool schema fields in their wire order.
 	for range 12 {
 		if _, err := client.Render(t.Context(), req); err != nil {
 			t.Fatal(err)
 		}
-		if got := <-bodies; !bytes.Equal(got, want) {
-			t.Fatalf("Render sent different JSON for the same request:\nfirst: %s\nagain: %s", want, got)
+		if got := <-bodies; !bytes.Equal(got, wantRender) {
+			t.Fatalf("Render sent different JSON for the same request:\nfirst: %s\nagain: %s", wantRender, got)
 		}
 		if _, err := client.Stream(t.Context(), req, nil); err != nil {
 			t.Fatal(err)
 		}
-		if got := <-bodies; !bytes.Equal(got, want) {
-			t.Fatalf("Render and Stream sent different JSON for the same request:\nrender: %s\nstream: %s", want, got)
+		if got := <-bodies; !bytes.Equal(got, wantChat) {
+			t.Fatalf("Stream changed the shared prompt fields or live options:\nwant: %s\ngot: %s", wantChat, got)
 		}
 	}
 }
@@ -282,7 +283,7 @@ func TestStreamReplay(t *testing.T) {
 				req.Params.ReasoningBudgetMessage = "Answer now."
 			}
 			mux := http.NewServeMux()
-			mux.HandleFunc("POST "+chatPath, replay(t, fixture(t, tc.fixture+".request.json"),
+			mux.HandleFunc("POST "+chatPath, replay(t, withLiveMetrics(fixture(t, tc.fixture+".request.json")),
 				eventStream, fixture(t, tc.fixture+".response.sse")))
 			var prose strings.Builder
 			completion, err := testClient(t, mux).Stream(t.Context(), req, func(delta core.Delta) { prose.WriteString(delta.Content) })
@@ -404,6 +405,11 @@ func replayStatus(t *testing.T, request []byte, contentType string, status int, 
 			t.Errorf("write fixture response for %s: %v", r.URL.Path, err)
 		}
 	}
+}
+
+func withLiveMetrics(body []byte) []byte {
+	return append(bytes.Clone(bytes.TrimSuffix(bytes.TrimSpace(body), []byte("}"))),
+		[]byte(`,"return_progress":true,"timings_per_token":true}`)...)
 }
 
 func fixturePrompt(t *testing.T, body []byte) string {

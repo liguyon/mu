@@ -145,20 +145,22 @@ func (f footer) withMeter(width int, left, right, speeds, usage, hit string) str
 		return left
 	}
 	// Reserve space for changing measurements so the tick stays put as they update.
-	capacity := tokenCount(f.metrics.PromptCap)
-	fullUsage := capacity + "/" + capacity + " (100%)"
+	fullUsage := contextUsage(max(f.info.Wq, f.metrics.PromptCap), f.metrics.PromptCap)
 	reserved := measurementGroup(strings.Repeat(" ", speedColumns), "", fullUsage, "hit 100%")
-	room := min(width-statusWidth(reserved, right), width-statusWidth(left, right)) - 1
+	room := width - statusWidth(reserved, right) - 1
 	if room < meterMin {
 		return left
 	}
 	meter := f.meter(min(room, meterMax))
+	withMeter := measurementGroup(speeds+strings.Repeat(" ", speedColumns-ansi.StringWidth(speeds)), meter, usage, hit)
 	if speeds == "" {
-		// Keep the meter in place when a completion supplies no speeds.
-		return strings.Repeat(" ", speedColumns+ansi.StringWidth(statusSeparator)) + measurementGroup("", meter, usage, hit)
+		// Leave room for the speed columns without drawing their separator.
+		withMeter = strings.Repeat(" ", speedColumns+ansi.StringWidth(statusSeparator)) + measurementGroup("", meter, usage, hit)
 	}
-	speeds += strings.Repeat(" ", speedColumns-ansi.StringWidth(speeds))
-	return measurementGroup(speeds, meter, usage, hit)
+	if statusWidth(withMeter, right) > width {
+		return left
+	}
+	return withMeter
 }
 
 func (f footer) modelLabel() string {
@@ -179,8 +181,7 @@ func footerMeasurements(m agent.Metrics, startup bool) (speeds, usage, hit strin
 		speedsList = append(speedsList, fmt.Sprintf("↓%.1f t/s", t.GenerationPerSec))
 	}
 	if m.PromptCap > 0 {
-		usage = fmt.Sprintf("%s/%s (%.0f%%)", tokenCount(m.PromptTokens), tokenCount(m.PromptCap),
-			100*float64(m.PromptTokens)/float64(m.PromptCap))
+		usage = contextUsage(usedContext(m), m.PromptCap)
 	}
 	if total := float64(t.CachedTokens) + float64(t.PrefillTokens); total > 0 {
 		hit = fmt.Sprintf("hit %.0f%%", 100*float64(t.CachedTokens)/total)
@@ -188,6 +189,17 @@ func footerMeasurements(m agent.Metrics, startup bool) (speeds, usage, hit strin
 		hit = "hit 0%"
 	}
 	return strings.Join(speedsList, " "), usage, hit
+}
+
+func usedContext(m agent.Metrics) int {
+	if m.UsedContext != nil {
+		return *m.UsedContext
+	}
+	return m.PromptTokens
+}
+
+func contextUsage(used, capacity int) string {
+	return fmt.Sprintf("%s/%s (%.0f%%)", tokenCount(used), tokenCount(capacity), 100*float64(used)/float64(capacity))
 }
 
 func tokenCount(n int) string {
@@ -203,7 +215,7 @@ func (f footer) meter(width int) string {
 		fill, empty, tick = "#", "-", "|"
 	}
 	capacity := float64(f.metrics.PromptCap)
-	filled := min(width, max(0, int(math.Round(float64(f.metrics.PromptTokens)/capacity*float64(width)))))
+	filled := int(math.Round(float64(min(f.metrics.PromptCap, max(0, usedContext(f.metrics)))) / capacity * float64(width)))
 	span := func(start, end int) string {
 		count := max(0, min(filled, end)-start)
 		return meterFill.Render(strings.Repeat(fill, count)) +

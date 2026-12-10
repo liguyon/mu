@@ -325,9 +325,10 @@ my-llm-project (main)
 ```
 
 - Row 1: workspace directory name and git branch.
-- Row 2 left: prefill (`↑`) and generation (`↓`) t/s from `timings`; a context bar; `used/P (pct)`; cache-hit ratio of the last request.
-- Row 2 right: model name and quant as the server reports them; `Wq` as a number.
-- The bar spans 0 to P, so a full bar means "context full". The fold trigger is a fixed tick (about 77 to 79% of P on every tier). It uses plain Unicode block characters (no external assets), with an ASCII fallback (`#`, `-`, `|`).
+- The left side of row 2 shows live prefill (`↑`) and generation (`↓`) speeds in tokens per second, a context bar, `used/P (pct)`, and the last measured cache-hit ratio from a completed request. The speeds average the current turn's model requests, weighted by the server-measured duration of each phase.
+- During prefill, used context includes cached tokens and follows the server's processed count. During generation, it includes the full prompt and generated tokens. The server's total token count takes precedence when available. Streams without live measurements update the footer on completion.
+- The right side of row 2 shows the model name and quant reported by the server and the working window `Wq`.
+- The bar spans 0 to the prompt ceiling `P`. The numeric usage can exceed `P` as generation consumes the output reserve, and the bar stays full above `P`. A fixed tick marks the fold trigger. The bar uses Unicode block characters with an ASCII fallback (`#`, `-`, `|`).
 
 ### 9.3 Traces
 

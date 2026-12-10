@@ -70,6 +70,8 @@ type Completion struct {
 	ToolCalls    []ToolCall
 	Usage        Usage
 	Timings      Timings
+	// TimingsProvisional marks a live snapshot when the stream omitted final timings.
+	TimingsProvisional bool
 }
 
 // Usage reports token counts for one completion.
@@ -79,7 +81,7 @@ type Usage struct {
 	TotalTokens      int
 }
 
-// Timings reports cache and generation metrics for one completion.
+// Timings reports cumulative cache and generation metrics for one request.
 type Timings struct {
 	CachedTokens     int
 	PrefillTokens    int
@@ -90,7 +92,17 @@ type Timings struct {
 	GenerationPerSec float64
 }
 
-// Delta carries a fragment of assistant prose.
+// PromptProgress reports the total prompt size and how much is already
+// processed, including cached tokens.
+type PromptProgress struct {
+	Total     int
+	Processed int
+}
+
+// Delta carries assistant prose and any measurements in the same stream event.
 type Delta struct {
-	Content string
+	PromptProgress *PromptProgress
+	Timings        *Timings
+	Usage          *Usage
+	Content        string
 }

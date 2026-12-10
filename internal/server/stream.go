@@ -15,6 +15,10 @@ import (
 )
 
 type chunk struct {
+	PromptProgress *struct {
+		Total     int `json:"total"`
+		Processed int `json:"processed"`
+	} `json:"prompt_progress"`
 	Usage *struct {
 		Prompt     int `json:"prompt_tokens"`
 		Completion int `json:"completion_tokens"`
@@ -52,6 +56,13 @@ type streamResult struct {
 }
 
 func (s *streamResult) add(c chunk, onDelta func(core.Delta)) {
+	delta := c.measurements()
+	if delta.Usage != nil {
+		s.completion.Usage = *delta.Usage
+	}
+	if delta.Timings != nil {
+		s.completion.Timings = *delta.Timings
+	}
 	for _, choice := range c.Choices {
 		if choice.Finish != "" {
 			s.completion.FinishReason = choice.Finish
@@ -59,7 +70,9 @@ func (s *streamResult) add(c chunk, onDelta func(core.Delta)) {
 		if content := choice.Delta.Content; content != "" {
 			s.prose.WriteString(content)
 			if onDelta != nil {
-				onDelta(core.Delta{Content: content})
+				delta.Content = content
+				onDelta(delta)
+				delta = core.Delta{}
 			}
 		}
 		for _, fragment := range choice.Delta.Calls {
@@ -70,20 +83,35 @@ func (s *streamResult) add(c chunk, onDelta func(core.Delta)) {
 			s.calls[fragment.Index] = call
 		}
 	}
+	if onDelta != nil && delta != (core.Delta{}) {
+		onDelta(delta)
+	}
+	// Final timings arrive with usage, on the finish chunk, or after it.
+	if c.Timings != nil {
+		s.completion.TimingsProvisional = c.Usage == nil && s.completion.FinishReason == ""
+	}
+}
+
+func (c chunk) measurements() core.Delta {
+	var delta core.Delta
+	if p := c.PromptProgress; p != nil {
+		delta.PromptProgress = &core.PromptProgress{Total: p.Total, Processed: p.Processed}
+	}
 	if u := c.Usage; u != nil {
-		s.completion.Usage = core.Usage{PromptTokens: u.Prompt, CompletionTokens: u.Completion, TotalTokens: u.Total}
+		delta.Usage = &core.Usage{PromptTokens: u.Prompt, CompletionTokens: u.Completion, TotalTokens: u.Total}
 	}
 	if t := c.Timings; t != nil {
-		s.completion.Timings = core.Timings{
+		delta.Timings = &core.Timings{
 			CachedTokens: t.Cached, PrefillTokens: t.Prefill, PrefillMillis: t.PrefillMillis, PrefillPerSec: t.PrefillPerSec,
 			GeneratedTokens: t.Generated, GenerationMillis: t.GenerationMillis, GenerationPerSec: t.GenerationPerSec,
 		}
 	}
+	return delta
 }
 
-// Stream reads assistant prose and collects the final completion and metrics.
+// Stream reads assistant prose and live metrics and collects the final completion.
 func (c *Client) Stream(ctx context.Context, req core.Request, onDelta func(core.Delta)) (core.Completion, error) {
-	response, err := c.open(ctx, http.MethodPost, "/v1/chat/completions", requestBody(req))
+	response, err := c.open(ctx, http.MethodPost, "/v1/chat/completions", requestBody(req, true))
 	if err != nil {
 		return core.Completion{}, err
 	}
