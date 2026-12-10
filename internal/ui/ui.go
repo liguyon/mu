@@ -172,17 +172,16 @@ func (m *model) submit() tea.Cmd {
 		return tea.Quit
 	}
 
+	if err := m.agent.Submit(agent.Input{Text: input}); err != nil {
+		m.transcript.add(agent.Trace{Kind: "warn", Text: err.Error()})
+		m.transcript.follow = true
+		return nil
+	}
 	m.busy = true
 	m.transcript.closeReasoning()
 	m.transcript.reasoningText = ""
 	m.transcript.reasoningTokens, m.transcript.reasoningBudget = 0, 0
 	m.transcript.blocks = removeKind(m.transcript.blocks, reasoningKind)
-	if err := m.agent.Submit(agent.Input{Text: input}); err != nil {
-		m.busy = false
-		m.transcript.add(agent.Trace{Kind: "warn", Text: err.Error()})
-		m.transcript.follow = true
-		return nil
-	}
 	m.transcript.addUser(input)
 	m.transcript.follow = true
 	m.activity = "generating"

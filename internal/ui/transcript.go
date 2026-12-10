@@ -109,7 +109,6 @@ func (t *transcript) addLifecycle(event agent.Event) bool {
 			for i := len(t.blocks) - 1; i >= t.turnStart; i-- {
 				if t.blocks[i].kind == assistantKind {
 					t.blocks = append(t.blocks[:i], t.blocks[i+1:]...)
-					break
 				}
 			}
 		}
