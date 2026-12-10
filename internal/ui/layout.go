@@ -4,17 +4,18 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
 type layout struct {
-	cursor                       *tea.Cursor
-	transcript, prompt, footer   []string
-	transcriptRows, previewStart int
+	cursor                            *tea.Cursor
+	transcript, state, prompt, footer []string
+	transcriptRows, previewStart      int
 }
 
 func (m *model) layout() layout {
-	lines := m.transcript.lines(m.width)
+	lines := m.transcript.lines(m.width, m.lightBackground)
 	previewStart := len(lines)
 	if m.approval != nil {
 		preview := ansi.Hardwrap(terminalText(m.approval.preview), m.width, true)
@@ -22,11 +23,20 @@ func (m *model) layout() layout {
 	}
 
 	prompt, cursor := m.prompt()
-	// Reserve a transcript row whenever possible, including during approval.
-	footer := m.footer.rows(m.width, m.height-len(prompt)-1)
+	// Give the transcript or preview a row before adding state and footer rows.
+	available := m.height - len(prompt) - 1
+	var state []string
+	if available > 0 {
+		activity := m.activity
+		if m.approval != nil {
+			activity = "awaiting approval"
+		}
+		state = []string{fitLine(terminalText(activity), m.width)}
+	}
+	footer := m.footer.rows(m.width, available-len(state))
 	return layout{
-		transcript: lines, prompt: prompt, footer: footer, cursor: cursor,
-		transcriptRows: m.height - len(prompt) - len(footer), previewStart: previewStart,
+		transcript: lines, state: state, prompt: prompt, footer: footer, cursor: cursor,
+		transcriptRows: m.height - len(state) - len(prompt) - len(footer), previewStart: previewStart,
 	}
 }
 
@@ -41,22 +51,38 @@ func (m *model) prompt() ([]string, *tea.Cursor) {
 			return []string{fitLine("y/n", m.width)}, nil
 		}
 		return []string{choices}, nil
-	case m.busy:
-		return []string{fitLine(m.activity, m.width)}, nil
 	default:
-		prefix := "› "
-		if m.width >= 12 {
-			prefix = m.activity + " " + prefix
+		rows, cursor := m.input.view("› ", m.width, editorRows)
+		if m.busy {
+			cursor = nil
 		}
-		return m.input.view(prefix, m.width, editorRows)
+		styleInputRows(rows, m.width, m.lightBackground)
+		return rows, cursor
+	}
+}
+
+func styleInputRows(rows []string, width int, lightBackground bool) {
+	bg, fg := lipgloss.ANSIColor(236), lipgloss.ANSIColor(255)
+	if lightBackground {
+		bg, fg = lipgloss.ANSIColor(254), lipgloss.ANSIColor(234)
+	}
+	// The editor and transcript already wrapped the text. Inline mode skips rewrapping.
+	style := lipgloss.NewStyle().Background(bg).Foreground(fg).Inline(true).Width(width)
+	for i, row := range rows {
+		rows[i] = style.Render(ansi.Truncate(row, width, ""))
 	}
 }
 
 func (m *model) View() tea.View {
 	layout := m.layout()
-	top, bottom := m.transcript.visible(len(layout.transcript), layout.transcriptRows, layout.previewStart)
-	rows := make([]string, layout.transcriptRows-(bottom-top), m.height)
-	rows = append(rows, layout.transcript[top:bottom]...)
+	rows := make([]string, 0, m.height)
+	if layout.transcriptRows > 0 {
+		top, bottom := m.transcript.visible(len(layout.transcript), layout.transcriptRows, layout.previewStart)
+		visible := strings.Join(layout.transcript[top:bottom], "\n")
+		placed := lipgloss.PlaceVertical(layout.transcriptRows, lipgloss.Top, visible)
+		rows = append(rows, strings.Split(placed, "\n")...)
+	}
+	rows = append(rows, layout.state...)
 	rows = append(rows, layout.prompt...)
 	rows = append(rows, layout.footer...)
 	// Wrapping can leave a grapheme wider than the terminal on its own row.
@@ -66,7 +92,7 @@ func (m *model) View() tea.View {
 	view := tea.NewView(strings.Join(rows, "\n"))
 	view.AltScreen = true
 	if layout.cursor != nil {
-		layout.cursor.Y += layout.transcriptRows
+		layout.cursor.Y += layout.transcriptRows + len(layout.state)
 		view.Cursor = layout.cursor
 	}
 	return view

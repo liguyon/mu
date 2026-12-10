@@ -18,17 +18,18 @@ type Agent interface {
 }
 
 type model struct {
-	agent          Agent
-	readEvent      tea.Cmd
-	lookupBranch   func() string
-	approval       *approval
-	activity       string
-	input          editor
-	transcript     transcript
-	footer         footer
-	branchRevision int
-	width, height  int
-	busy, canceled bool
+	agent           Agent
+	readEvent       tea.Cmd
+	lookupBranch    func() string
+	approval        *approval
+	activity        string
+	input           editor
+	transcript      transcript
+	footer          footer
+	branchRevision  int
+	width, height   int
+	busy, canceled  bool
+	lightBackground bool
 }
 
 // FooterInfo holds workspace and model metadata supplied at startup.
@@ -64,7 +65,9 @@ func newModel(ctx context.Context, a Agent, info FooterInfo) *model {
 	}
 }
 
-func (m *model) Init() tea.Cmd { return tea.Batch(m.readEvent, m.refreshBranch()) }
+func (m *model) Init() tea.Cmd {
+	return tea.Batch(m.readEvent, m.refreshBranch(), tea.RequestBackgroundColor)
+}
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
@@ -80,6 +83,8 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case tea.WindowSizeMsg:
 		m.width, m.height = max(1, msg.Width), max(1, msg.Height)
+	case tea.BackgroundColorMsg:
+		m.lightBackground = msg.Color != nil && !msg.IsDark()
 	case tea.KeyPressMsg:
 		return m, m.onKey(msg)
 	case tea.PasteMsg:
@@ -96,7 +101,7 @@ func (m *model) onEvent(event agent.Event) {
 	case agent.Metrics:
 		m.footer.metrics = event
 	case agent.State:
-		m.activity, _, _ = strings.Cut(event.Activity, " ")
+		m.activity = event.Activity
 	case agent.Ask:
 		if m.busy && !m.canceled && event.Kind == agent.Approval {
 			m.approval = &approval{preview: approvalPreview(event.Call), reply: event.Reply}

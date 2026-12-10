@@ -311,7 +311,9 @@ Off by default (`chat_template_kwargs` disables reasoning where supported). Opt-
 
 ### 9.1 Layout
 
-Three regions: a scrolling transcript, a multiline input, and a two-row footer. No panes, sidebars or tabs. A one-word loop-state indicator sits beside the input (`generating`, `running bash`, `awaiting approval`).
+The transcript starts at the top and fills downward. The viewport follows new output at the bottom and holds its position while paged back. Below the transcript, a dedicated state row shows the full activity label when it fits (`idle`, `generating`, `running bash`, `awaiting approval`). The multiline prompt and two-row footer stay pinned at the bottom. The textarea stays visible during a turn with editing disabled and its cursor hidden. It shares a full-width, theme-aware background with submitted user messages. Other transcript rows use the ordinary terminal background.
+
+During approval, the call preview is scrollable in the transcript. The approval choices or denial editor take the prompt's place. On short terminals, the active controls take priority, followed by at least one transcript row when space permits. The state row and footer can disappear to make room.
 
 ### 9.2 Footer
 
@@ -348,7 +350,7 @@ A long `bash` command is truncated to terminal width. An error result line carri
 
 ### 9.5 Approval
 
-A single inline prompt shows the exact call (the full `bash` command, or the `edit` as a diff); this is the one place full call content appears. Choices: allow once; allow always for this exact pattern (written to the user config, effective immediately); deny with an optional reason returned to the model as an error.
+The scrollable approval preview shows the exact call (the full `bash` command, or the `edit` as a diff). Full call content appears here. Choices: allow once; allow always for this exact pattern (written to the user config, effective immediately); deny with an optional reason returned to the model as an error.
 
 ### 9.6 Reasoning display
 

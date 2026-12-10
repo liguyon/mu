@@ -15,12 +15,10 @@ const (
 	traceKind     = "trace"
 	toolKind      = "tool"
 	assistantKind = "assistant"
+	userKind      = "user"
 )
 
-var (
-	traceStyle = lipgloss.NewStyle().Faint(true)
-	userStyle  = lipgloss.NewStyle().Foreground(lipgloss.ANSIColor(6))
-)
+var traceStyle = lipgloss.NewStyle().Faint(true)
 
 type block struct {
 	kind, text, result string
@@ -32,10 +30,11 @@ type transcript struct {
 	blocks              []block
 	width, top          int
 	follow, showPreview bool
+	lightBackground     bool
 }
 
 func (t *transcript) addUser(text string) {
-	t.blocks = append(t.blocks, block{text: "› " + text})
+	t.blocks = append(t.blocks, block{kind: userKind, text: "› " + text})
 }
 
 func (t *transcript) add(event agent.Event) bool {
@@ -77,20 +76,21 @@ func toolSummary(event agent.ToolDone) string {
 	return line
 }
 
-func (t *transcript) lines(width int) []string {
+func (t *transcript) lines(width int, lightBackground bool) []string {
 	var lines []string
 	for i := range t.blocks {
 		b := &t.blocks[i]
-		if width != t.width || b.lines == nil {
-			b.lines = b.render(width)
+		if width != t.width || b.lines == nil || b.kind == userKind && lightBackground != t.lightBackground {
+			b.lines = b.render(width, lightBackground)
 		}
 		lines = append(lines, b.lines...)
 	}
 	t.width = width
+	t.lightBackground = lightBackground
 	return lines
 }
 
-func (b block) render(width int) []string {
+func (b block) render(width int, lightBackground bool) []string {
 	text := terminalText(b.text)
 	switch b.kind {
 	case toolKind:
@@ -101,12 +101,12 @@ func (b block) render(width int) []string {
 		return []string{fitLine(text, width), fitLine("  "+result, width)}
 	case traceKind:
 		return []string{traceStyle.Render(fitLine(text, width))}
-	case assistantKind:
-		return strings.Split(ansi.Wrap(text, width, ""), "\n")
-	default:
+	case userKind:
 		lines := strings.Split(ansi.Hardwrap(text, width, true), "\n")
-		lines[0] = userStyle.Render("›") + strings.TrimPrefix(lines[0], "›")
+		styleInputRows(lines, width, lightBackground)
 		return lines
+	default:
+		return strings.Split(ansi.Wrap(text, width, ""), "\n")
 	}
 }
 

@@ -1,0 +1,21 @@
+package ui_test
+
+import (
+	"testing"
+
+	tea "charm.land/bubbletea/v2"
+)
+
+func TestApprovalPagingWithZeroTranscriptRows(t *testing.T) {
+	t.Parallel()
+	d := openUI(t)
+	d.approval("bash", `{"command":"echo preview"}`)
+	d.model, _ = d.model.Update(tea.WindowSizeMsg{Width: 80, Height: 1})
+	view := d.model.View()
+	if view.Content != "y allow once · n deny" || view.Cursor != nil {
+		t.Fatalf("one-row approval view = %q, cursor = %+v", view.Content, view.Cursor)
+	}
+	d.key(tea.KeyPgDown, 0)
+	d.model, _ = d.model.Update(tea.WindowSizeMsg{Width: 80, Height: 2})
+	d.shows("approval · bash", "y allow once · n deny")
+}
