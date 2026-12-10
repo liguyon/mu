@@ -249,6 +249,24 @@ func TestCounterReplay(t *testing.T) {
 	})
 }
 
+func TestTokenizeBytePieces(t *testing.T) {
+	const input = "hello 🦄"
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST "+tokenizePath, replay(t,
+		[]byte(`{"content":"hello 🦄","add_special":true,"parse_special":true,"with_pieces":true}`),
+		jsonContent,
+		[]byte(`{"tokens":[{"id":14556,"piece":"hello"},{"id":10838,"piece":[32,240,159]},{"id":99,"piece":[166]},{"id":226,"piece":[132]}]}`),
+	))
+
+	pieces, err := testClient(t, mux).Tokenize(t.Context(), input)
+	checkPieces(t, pieces, err, []core.Piece{
+		{ID: 14556, Text: "hello"},
+		{ID: 10838, Text: " \xf0\x9f"},
+		{ID: 99, Text: "\xa6"},
+		{ID: 226, Text: "\x84"},
+	})
+}
+
 func TestStreamReplay(t *testing.T) {
 	for _, tc := range []struct {
 		fixture, input, finish, content string

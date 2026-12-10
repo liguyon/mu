@@ -4,10 +4,12 @@ package server
 import (
 	"bytes"
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/liguyon/mu/internal/core"
@@ -71,8 +73,8 @@ func (c *Client) Render(ctx context.Context, req core.Request) (string, error) {
 func (c *Client) Tokenize(ctx context.Context, text string) ([]core.Piece, error) {
 	var result struct {
 		Tokens []struct {
-			Piece string `json:"piece"`
-			ID    int    `json:"id"`
+			Piece tokenPiece `json:"piece"`
+			ID    int        `json:"id"`
 		} `json:"tokens"`
 	}
 	body := map[string]any{"content": text, "add_special": true, "parse_special": true, "with_pieces": true}
@@ -81,9 +83,41 @@ func (c *Client) Tokenize(ctx context.Context, text string) ([]core.Piece, error
 	}
 	pieces := make([]core.Piece, 0, len(result.Tokens))
 	for _, token := range result.Tokens {
-		pieces = append(pieces, core.Piece{ID: token.ID, Text: token.Piece})
+		pieces = append(pieces, core.Piece{ID: token.ID, Text: string(token.Piece)})
 	}
 	return pieces, nil
+}
+
+// llama-server sends pieces that aren't valid UTF-8 on their own as byte arrays.
+type tokenPiece string
+
+func (p *tokenPiece) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	if dec.PeekKind() != jsontext.KindBeginArray {
+		return json.UnmarshalDecode(dec, (*string)(p))
+	}
+	if _, err := dec.ReadToken(); err != nil {
+		return err
+	}
+	var piece strings.Builder
+	for dec.PeekKind() != jsontext.KindEndArray {
+		tok, err := dec.ReadToken()
+		if err != nil {
+			return err
+		}
+		if tok.Kind() != jsontext.KindNumber {
+			return fmt.Errorf("token piece byte must be a number, got %v", tok.Kind())
+		}
+		value, err := strconv.ParseUint(tok.String(), 10, 8)
+		if err != nil {
+			return fmt.Errorf("invalid token piece byte: %w", err)
+		}
+		piece.WriteByte(byte(value))
+	}
+	if _, err := dec.ReadToken(); err != nil {
+		return err
+	}
+	*p = tokenPiece(piece.String())
+	return nil
 }
 
 func (c *Client) readJSON(ctx context.Context, method, path string, body any, dst any) error {
