@@ -98,6 +98,11 @@ func newFixture(t *testing.T, model agent.Model, iterationCap int) fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if err := log.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	const window = 16384
 	start := &core.SessionStart{W: window, Wq: window}
 	start.Head = "System prompt"

@@ -39,7 +39,7 @@ func TestRequestAccounting(t *testing.T) {
 		})
 	}
 	f := newFixture(t, model, 2)
-	if peak := reopenSession(t, f.log).PeakTokens(); peak != 0 {
+	if peak := f.log.PeakTokens(); peak != 0 {
 		t.Errorf("peak before requests = %d, want zero", peak)
 	}
 
@@ -257,10 +257,18 @@ func checkSummaryParts(t *testing.T, text string, parts ...string) {
 func reopenSession(t *testing.T, log *session.Session) *session.Session {
 	t.Helper()
 	dir := filepath.Dir(filepath.Dir(log.ArtifactPath("a1")))
+	if err := log.Close(); err != nil {
+		t.Fatal(err)
+	}
 	replayed, err := session.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if err := replayed.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	return replayed
 }
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -19,7 +20,6 @@ import (
 	"github.com/liguyon/mu/internal/agent"
 	"github.com/liguyon/mu/internal/config"
 	"github.com/liguyon/mu/internal/core"
-	"github.com/liguyon/mu/internal/session"
 	"github.com/liguyon/mu/internal/ui"
 )
 
@@ -315,11 +315,19 @@ func readStartupEvents(t *testing.T, workspace string) []core.Event {
 	if len(entries) != 1 {
 		t.Fatalf("found %d sessions under %s, want one", len(entries), root)
 	}
-	log, err := session.Open(filepath.Join(root, entries[0].Name()))
+	data, err := os.ReadFile(filepath.Join(root, entries[0].Name(), "events.jsonl"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return log.Events()
+	var events []core.Event
+	for line := range bytes.Lines(data) {
+		event, err := core.UnmarshalEvent(line)
+		if err != nil {
+			t.Fatal(err)
+		}
+		events = append(events, event)
+	}
+	return events
 }
 
 func checkStartupFailure(t *testing.T, url string, fragments ...string) {

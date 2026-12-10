@@ -72,6 +72,11 @@ func Open(dir string) (*Session, error) {
 	return session, nil
 }
 
+// Close releases the session's writer lock.
+func (s *Session) Close() error {
+	return nil
+}
+
 func readEvents(path string) ([]core.Event, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {

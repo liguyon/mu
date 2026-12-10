@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -26,9 +27,11 @@ func TestCreateSession(t *testing.T) {
 		t.Fatalf("new artifacts directory has %d entries, want 0", len(entries))
 	}
 
-	if _, err := session.Create(workspace); err != nil {
+	second, err := session.Create(workspace)
+	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { closeSession(t, second) })
 	if entries := readDir(t, filepath.Join(workspace, ".mu", "sessions")); len(entries) != 2 {
 		t.Fatalf("successive creations produced %d entries, want 2", len(entries))
 	}
@@ -58,10 +61,12 @@ func TestSessionEventReplay(t *testing.T) {
 		assertEvents(t, readEvents(t, eventPath), want[:i+1])
 	}
 
+	closeSession(t, log)
 	reopened, err := session.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { closeSession(t, reopened) })
 	assertEvents(t, reopened.Events(), want)
 
 	next := &core.User{Text: "Continue"}
@@ -99,10 +104,12 @@ func TestSessionArtifacts(t *testing.T) {
 		t.Fatalf("artifact = %v, want %v", got, payload)
 	}
 
+	closeSession(t, log)
 	reopened, err := session.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { closeSession(t, reopened) })
 	if got := reopened.ArtifactPath(first); got != path {
 		t.Fatalf("reopened artifact path = %q, want %q", got, path)
 	}
@@ -124,6 +131,7 @@ func createSession(t *testing.T, workspace string) (*session.Session, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { closeSession(t, log) })
 	root := filepath.Join(workspace, ".mu", "sessions")
 	entries := readDir(t, root)
 	if len(entries) != 1 {
@@ -134,6 +142,25 @@ func createSession(t *testing.T, workspace string) (*session.Session, string) {
 		t.Fatalf("entry %q is not a timestamp-ID session directory", entry.Name())
 	}
 	return log, filepath.Join(root, entry.Name())
+}
+
+func closeSession(t *testing.T, log *session.Session) {
+	t.Helper()
+	if err := log.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertHeld(t *testing.T, dir string) {
+	t.Helper()
+	log, err := session.Open(dir)
+	if err == nil {
+		closeSession(t, log)
+		t.Fatalf("Open(%q) succeeded while held", dir)
+	}
+	if !strings.Contains(err.Error(), filepath.Base(dir)) || !strings.Contains(strings.ToLower(err.Error()), "lock") {
+		t.Errorf("Open(%q) error = %v, want the session and its lock named", dir, err)
+	}
 }
 
 func readDir(t *testing.T, path string) []os.DirEntry {
