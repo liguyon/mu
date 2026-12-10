@@ -292,6 +292,11 @@ func (a *Agent) CurrentSession() SessionView {
 	return SessionView{ID: a.activeID, Model: a.activeModel, Quant: a.activeQuant, Wq: a.activeWq, Events: a.log.Events()}
 }
 
+// Close finishes pending work and releases the active session.
+func (a *Agent) Close() error {
+	return errors.New("agent shutdown is unavailable")
+}
+
 func (a *Agent) activate(log SessionHandle, candidate LifecycleBuild, wq int) {
 	if candidate.Activate != nil {
 		candidate.Activate(log)

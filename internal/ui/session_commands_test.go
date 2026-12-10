@@ -1,0 +1,228 @@
+package ui_test
+
+import (
+	"errors"
+	"slices"
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/liguyon/mu/internal/agent"
+	"github.com/liguyon/mu/internal/core"
+	"github.com/liguyon/mu/internal/ui"
+)
+
+func TestSessionCommandNew(t *testing.T) {
+	t.Parallel()
+	d, a := openSessionUI(t)
+	d.typeText("previous conversation")
+	d.key(tea.KeyEnter, 0)
+	d.event(agent.TextDelta{Text: "previous answer"})
+	d.event(agent.Done{Reason: agent.ModelFinished})
+
+	d.typeText("/new")
+	d.runSessionCommand(d.key(tea.KeyEnter, 0))
+	d.hides("previous conversation", "previous answer", "old-model", "/new")
+	d.shows("new-model", "Wq 32.0K")
+	if got := a.CurrentSession().ID; got != "fresh" {
+		t.Errorf("current session = %q, want fresh", got)
+	}
+	if len(a.inputs) != 1 {
+		t.Fatalf("submitted inputs = %+v, want only the previous conversation", a.inputs)
+	}
+	d.typeText("next conversation")
+	d.key(tea.KeyEnter, 0)
+	if len(a.inputs) != 2 || a.inputs[1].Text != "next conversation" {
+		t.Errorf("submitted inputs = %+v, want the new conversation", a.inputs)
+	}
+}
+
+func TestSessionCommandResume(t *testing.T) {
+	t.Parallel()
+	d, a := openSessionUI(t)
+	d.typeText("current conversation")
+	d.key(tea.KeyEnter, 0)
+	d.event(agent.Done{Reason: agent.ModelFinished})
+
+	d.openSessionPicker()
+	d.key(tea.KeyDown, 0)
+	result := d.beginSessionConfirmation(a, d.key(tea.KeyEnter, 0), "second")
+	d.shows("Re-prefill cost: 37 tok", "1.5s", "current conversation", "old-model")
+	d.hides("saved assistant reply", "resumed-model")
+	d.typeText("n")
+	d.finishSessionCommand(result)
+	d.shows("current conversation", "old-model")
+	d.hides("saved assistant reply", "Re-prefill cost")
+	if got := a.CurrentSession().ID; got != "original" {
+		t.Errorf("current session after declining = %q, want original", got)
+	}
+
+	d.openSessionPicker()
+	d.key(tea.KeyDown, 0)
+	result = d.beginSessionConfirmation(a, d.key(tea.KeyEnter, 0), "second")
+	d.typeText("y")
+	d.finishSessionCommand(result)
+	d.shows("saved user message", "saved assistant reply", "warn: model changed",
+		"resume:", "resumed-model", "Wq 24.0K")
+	d.hides("current conversation", "old-model", "private raw output", "/resume")
+	d.toolPair("✗ read  note.txt", "interrupted before completion")
+	if got := a.CurrentSession().ID; got != "second" {
+		t.Errorf("current session after accepting = %q, want second", got)
+	}
+	if len(a.inputs) != 1 {
+		t.Errorf("submitted inputs = %+v, want only the original conversation", a.inputs)
+	}
+}
+
+func TestSessionCommandReload(t *testing.T) {
+	t.Parallel()
+	d, a := openSessionUI(t)
+	d.typeText("keep this conversation")
+	d.key(tea.KeyEnter, 0)
+	d.event(agent.Done{Reason: agent.ModelFinished})
+	a.current.Events = []core.Event{&core.User{Text: "keep this conversation"}}
+
+	d.typeText("/reload")
+	result := d.beginSessionConfirmation(a, d.key(tea.KeyEnter, 0), "reload")
+	d.shows("Re-prefill cost: 37 tok", "old-model")
+	d.typeText("n")
+	d.finishSessionCommand(result)
+	d.shows("keep this conversation", "old-model")
+	d.hides("reload: new snapshot", "Re-prefill cost")
+
+	d.typeText("/reload")
+	result = d.beginSessionConfirmation(a, d.key(tea.KeyEnter, 0), "reload")
+	d.typeText("y")
+	d.finishSessionCommand(result)
+	d.shows("keep this conversation", "reload: new snapshot", "reloaded-model", "Wq 32.0K")
+	d.hides("old-model", "/reload")
+	if len(a.inputs) != 1 {
+		t.Errorf("submitted inputs = %+v, want only the conversation", a.inputs)
+	}
+}
+
+type sessionUIAgent struct {
+	*fakeAgent
+	done    <-chan struct{}
+	asks    chan sessionUIAsk
+	current agent.SessionView
+}
+
+type sessionUIAsk struct {
+	operation string
+	event     agent.Ask
+}
+
+func openSessionUI(t *testing.T) (*uiDriver, *sessionUIAgent) {
+	t.Helper()
+	a := &sessionUIAgent{
+		done:      t.Context().Done(),
+		fakeAgent: &fakeAgent{events: make(chan agent.Event, 1)},
+		current:   agent.SessionView{ID: "original", Model: "old-model", Wq: 16384},
+		asks:      make(chan sessionUIAsk, 1),
+	}
+	m := ui.New(a, ui.FooterInfo{Model: "old-model", Wq: 16384})
+	pump := m.Init()
+	m, _ = m.Update(tea.WindowSizeMsg{Width: 100, Height: 40})
+	return &uiDriver{t: t, model: m, agent: a.fakeAgent, pump: pump}, a
+}
+
+func (a *sessionUIAgent) New() error {
+	a.current = agent.SessionView{ID: "fresh", Model: "new-model", Wq: 32768}
+	return nil
+}
+
+func (a *sessionUIAgent) Sessions() ([]agent.SessionInfo, error) {
+	return []agent.SessionInfo{
+		{ID: "first", StartedAt: time.Date(2026, 12, 10, 14, 30, 0, 0, time.UTC), Model: "first-model", FirstUserLine: "first session preview", PeakTokens: 913},
+		{ID: "second", StartedAt: time.Date(2026, 10, 9, 15, 20, 0, 0, time.UTC), Model: "second-model", FirstUserLine: "second session preview", PeakTokens: 827},
+	}, nil
+}
+
+func (a *sessionUIAgent) Resume(id string) error {
+	if id != "second" {
+		return errors.New("wrong session selected: " + id)
+	}
+	if a.confirm(id, "Resume") {
+		a.current = agent.SessionView{ID: id, Model: "resumed-model", Wq: 24576, Events: []core.Event{
+			&core.SessionStart{Model: "saved-model", W: 32768, Wq: 24576, Ceiling: 24576},
+			&core.User{Text: "saved user message"},
+			&core.Assistant{Content: "saved assistant reply", ToolCalls: []core.ToolCall{
+				{ID: "saved-call", Name: "read", Arguments: `{"path":"note.txt"}`},
+			}},
+			&core.ToolResult{CallID: "saved-call", Text: "private raw output", Summary: "interrupted before completion", IsError: true},
+			&core.Trace{Kind: "warn", Text: "model changed"},
+			&core.Trace{Kind: "resume", Text: "replayed records"},
+		}}
+	}
+	return nil
+}
+
+func (a *sessionUIAgent) Reload() error {
+	if a.confirm("reload", "Reload") {
+		a.current.Model, a.current.Wq = "reloaded-model", 32768
+		a.current.Events = append(slices.Clone(a.current.Events), &core.Trace{Kind: "reload", Text: "new snapshot"})
+	}
+	return nil
+}
+
+func (a *sessionUIAgent) CurrentSession() agent.SessionView { return a.current }
+
+func (a *sessionUIAgent) Close() error { return nil }
+
+func (a *sessionUIAgent) confirm(operation, label string) bool {
+	reply := make(chan agent.Answer, 1)
+	a.asks <- sessionUIAsk{operation: operation, event: agent.Ask{
+		Kind: agent.Confirm, Message: label + " session? Re-prefill cost: 37 tok · 1.5s", Reply: reply,
+	}}
+	select {
+	case answer := <-reply:
+		return answer.Allow
+	case <-a.done:
+		return false
+	}
+}
+
+func (d *uiDriver) openSessionPicker() {
+	d.t.Helper()
+	d.typeText("/resume")
+	d.runSessionCommand(d.key(tea.KeyEnter, 0))
+	d.shows("2026", "first-model", "first session preview", "913", "second-model", "second session preview", "827")
+}
+
+func (d *uiDriver) runSessionCommand(cmd tea.Cmd) {
+	d.t.Helper()
+	d.model, _ = d.model.Update(runCommand(d.t, cmd))
+}
+
+func (d *uiDriver) beginSessionConfirmation(a *sessionUIAgent, cmd tea.Cmd, operation string) <-chan tea.Msg {
+	d.t.Helper()
+	if cmd == nil {
+		d.t.Fatal("UI did not schedule the session operation")
+	}
+	result := make(chan tea.Msg, 1)
+	go func() { result <- cmd() }()
+	select {
+	case ask := <-a.asks:
+		if ask.operation != operation {
+			d.t.Fatalf("operation = %q, want %q", ask.operation, operation)
+		}
+		d.event(ask.event)
+	case <-result:
+		d.t.Fatal("session operation ended before asking for confirmation")
+	case <-time.After(2 * time.Second):
+		d.t.Fatal("session operation did not ask for confirmation")
+	}
+	return result
+}
+
+func (d *uiDriver) finishSessionCommand(result <-chan tea.Msg) {
+	d.t.Helper()
+	select {
+	case msg := <-result:
+		d.model, _ = d.model.Update(msg)
+	case <-time.After(2 * time.Second):
+		d.t.Fatal("session operation did not finish after answering confirmation")
+	}
+}

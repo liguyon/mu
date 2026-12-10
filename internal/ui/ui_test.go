@@ -119,24 +119,39 @@ func TestAllowAlwaysChoice(t *testing.T) {
 
 func TestEscapeQuits(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{"idle with draft", "active turn"} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			d := openUI(t)
-			d.typeText("example prompt")
-			wantInputs := 0
-			if name == "active turn" {
-				d.key(tea.KeyEnter, 0)
-				wantInputs = 1
-			}
-			msg := runCommand(t, d.key(tea.KeyEscape, 0))
-			if _, ok := msg.(tea.QuitMsg); !ok {
-				t.Errorf("Escape message = %T, want tea.QuitMsg", msg)
-			}
-			if len(d.agent.inputs) != wantInputs {
-				t.Errorf("submitted inputs = %+v, want %d", d.agent.inputs, wantInputs)
-			}
-		})
+	t.Run("idle with draft", func(t *testing.T) {
+		t.Parallel()
+		d := openUI(t)
+		d.typeText("example prompt")
+		d.checkQuit(d.key(tea.KeyEscape, 0), 0)
+	})
+	t.Run("active turn", func(t *testing.T) {
+		t.Parallel()
+		d := openUI(t)
+		d.typeText("example prompt")
+		d.key(tea.KeyEnter, 0)
+		if cmd := d.key(tea.KeyEscape, 0); cmd != nil || d.agent.interrupts != 1 {
+			t.Fatalf("Escape during turn returned a command or missed interrupt: interrupts=%d", d.agent.interrupts)
+		}
+		d.key(tea.KeyEscape, 0)
+		d.model, _ = d.model.Update(agent.State{Activity: "idle"})
+		if d.agent.interrupts != 1 {
+			t.Errorf("repeated Escape interrupted %d times, want one", d.agent.interrupts)
+		}
+		var cmd tea.Cmd
+		d.model, cmd = d.model.Update(agent.Done{Reason: agent.UserInterrupt})
+		d.checkQuit(cmd, 1)
+	})
+}
+
+func (d *uiDriver) checkQuit(cmd tea.Cmd, wantInputs int) {
+	d.t.Helper()
+	msg := runCommand(d.t, cmd)
+	if _, ok := msg.(tea.QuitMsg); !ok {
+		d.t.Errorf("Escape message = %T, want tea.QuitMsg", msg)
+	}
+	if len(d.agent.inputs) != wantInputs {
+		d.t.Errorf("submitted inputs = %+v, want %d", d.agent.inputs, wantInputs)
 	}
 }
 
