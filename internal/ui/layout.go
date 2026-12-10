@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"image/color"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -23,6 +24,19 @@ func (m *model) layout() layout {
 	}
 
 	prompt, cursor := m.prompt()
+	padding := promptPadding(m.lightBackground, m.width)
+	paddingRows := padding.GetVerticalFrameSize()
+	// Keep one transcript row visible when deciding whether to pad the live editor.
+	if m.approval != nil || len(prompt)+paddingRows+1 > m.height {
+		paddingRows = 0
+	}
+	if paddingRows > 0 {
+		pad := lipgloss.NewStyle().Background(promptBackground(m.lightBackground)).Width(m.width).Render(strings.Repeat(" ", m.width))
+		prompt = append(append([]string{pad}, prompt...), pad)
+		if cursor != nil {
+			cursor.Y += padding.GetPaddingTop()
+		}
+	}
 	// Give the transcript or preview a row before adding state and footer rows.
 	available := m.height - len(prompt) - 1
 	var state []string
@@ -34,10 +48,27 @@ func (m *model) layout() layout {
 		state = []string{fitLine(terminalText(activity), m.width)}
 	}
 	footer := m.footer.rows(m.width, available-len(state))
+	// The prompt's bottom padding already separates the editor from the footer.
+	if paddingRows > 0 && len(footer) > 0 && footer[0] == "" {
+		footer = footer[1:]
+	}
 	return layout{
 		transcript: lines, state: state, prompt: prompt, footer: footer, cursor: cursor,
 		transcriptRows: m.height - len(state) - len(prompt) - len(footer), previewStart: previewStart,
 	}
+}
+
+func promptPadding(lightBackground bool, width int) lipgloss.Style {
+	bg := promptBackground(lightBackground)
+	style := lipgloss.NewStyle().Background(bg).PaddingTop(1).PaddingBottom(1)
+	return style.Width(max(0, width-style.GetHorizontalFrameSize()))
+}
+
+func promptBackground(lightBackground bool) color.Color {
+	if lightBackground {
+		return lipgloss.ANSIColor(254)
+	}
+	return lipgloss.ANSIColor(236)
 }
 
 func (m *model) prompt() ([]string, *tea.Cursor) {

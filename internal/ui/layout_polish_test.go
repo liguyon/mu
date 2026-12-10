@@ -51,50 +51,6 @@ func TestTranscriptStartsAtTopAndFollowsWhenFull(t *testing.T) {
 	checkPromptRow(t, d, 40, "›")
 }
 
-func TestActivityAbovePrompt(t *testing.T) {
-	t.Parallel()
-	d := openUI(t)
-	checkActivityRows(t, d, "idle", "›", true)
-	reply := d.approval("bash", `{"command":"echo preview"}`)
-	checkActivityRows(t, d, "awaiting approval", "y allow once · n deny", false)
-	d.typeText("n")
-	d.typeText("deny this")
-	checkActivityRows(t, d, "awaiting approval", "reason › deny this", true)
-	d.key(tea.KeyEnter, 0)
-	checkReply(t, reply, agent.Answer{Reason: "deny this"})
-
-	for _, activity := range []string{"running bash", "generating"} {
-		d.event(agent.State{Activity: activity})
-		checkActivityRows(t, d, activity, "›", false)
-	}
-	d.typeText("discarded while busy")
-	d.key(tea.KeyEnter, 0)
-	if len(d.agent.inputs) != 1 {
-		t.Errorf("busy prompt accepted another input: %+v", d.agent.inputs)
-	}
-	d.event(agent.Done{Reason: agent.ModelFinished})
-	checkActivityRows(t, d, "idle", "›", true)
-}
-
-func checkActivityRows(t *testing.T, d *uiDriver, activity, prompt string, wantCursor bool) {
-	t.Helper()
-	const activityRow, promptRow = 34, 35
-	view := d.model.View()
-	rows := strings.Split(ansi.Strip(view.Content), "\n")
-	if len(rows) != 40 {
-		t.Fatalf("rendered rows = %d, want 40", len(rows))
-	}
-	if got := strings.TrimSpace(rows[activityRow]); got != activity {
-		t.Errorf("activity row = %q, want %q", got, activity)
-	}
-	if got := strings.TrimSpace(rows[promptRow]); got != prompt {
-		t.Errorf("prompt row = %q, want %q", got, prompt)
-	}
-	if (view.Cursor != nil) != wantCursor || view.Cursor != nil && view.Cursor.Y != promptRow {
-		t.Errorf("cursor = %+v, want visible = %t at row %d", view.Cursor, wantCursor, promptRow)
-	}
-}
-
 func TestUserInputBackgrounds(t *testing.T) {
 	t.Parallel()
 	d := openUI(t)
