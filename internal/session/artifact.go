@@ -12,6 +12,11 @@ import (
 
 // ReserveArtifact persists the next artifact ID as an empty file.
 func (s *Session) ReserveArtifact() (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return "", errors.New("session is closed")
+	}
 	if s.lastArtifact == math.MaxUint64 {
 		return "", errors.New("artifact IDs exhausted")
 	}
@@ -29,6 +34,11 @@ func (s *Session) ReserveArtifact() (string, error) {
 
 // WriteArtifact replaces a reserved artifact's contents.
 func (s *Session) WriteArtifact(id string, data []byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return errors.New("session is closed")
+	}
 	path := s.ArtifactPath(id)
 	if path == "" || artifactNumber(id) > s.lastArtifact {
 		return fmt.Errorf("unreserved artifact ID %q", id)

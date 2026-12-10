@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -119,7 +120,7 @@ func startWithDiagnostics(ctx context.Context, workspace string, diagnostics io.
 		Ceiling:         cfg.Ceiling,
 		Wq:              window,
 	}); err != nil {
-		return nil, ui.FooterInfo{}, fmt.Errorf("record session start: %w", err)
+		return nil, ui.FooterInfo{}, errors.Join(fmt.Errorf("record session start: %w", err), log.Close())
 	}
 	*resolver = startupResolver{Session: log, Registry: head.skills}
 	initialPrefillRate := probeTimings.PrefillPerSec

@@ -9,6 +9,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
 	"time"
 
 	"github.com/liguyon/mu/internal/core"
@@ -21,10 +25,13 @@ const (
 
 // Session stores a single-owner event log and its artifacts.
 type Session struct {
-	appendErr    error
 	dir          string
+	appendErr    error
+	lock         *os.File
 	events       []core.Event
 	lastArtifact uint64
+	closed       bool
+	mu           sync.Mutex
 }
 
 // Create initializes an empty session under the workspace.
@@ -40,13 +47,17 @@ func Create(workspace string) (*Session, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := os.Mkdir(filepath.Join(dir, artifactsDir), 0o700); err != nil {
+	lock, err := acquireLock(dir)
+	if err != nil {
 		return nil, errors.Join(err, os.RemoveAll(dir))
+	}
+	if err := os.Mkdir(filepath.Join(dir, artifactsDir), 0o700); err != nil {
+		return nil, errors.Join(err, releaseLock(dir, lock), os.RemoveAll(dir))
 	}
 	if err := os.WriteFile(filepath.Join(dir, eventLogName), nil, 0o600); err != nil {
-		return nil, errors.Join(err, os.RemoveAll(dir))
+		return nil, errors.Join(err, releaseLock(dir, lock), os.RemoveAll(dir))
 	}
-	return &Session{dir: dir}, nil
+	return &Session{dir: dir, lock: lock}, nil
 }
 
 // Open replays the event log and finds the latest artifact reservation.
@@ -55,15 +66,25 @@ func Open(dir string) (*Session, error) {
 	if err != nil {
 		return nil, err
 	}
-	events, err := readEvents(filepath.Join(dir, eventLogName))
+	lock, err := acquireLock(dir)
 	if err != nil {
 		return nil, err
+	}
+	logPath := filepath.Join(dir, eventLogName)
+	events, completeBytes, torn, err := scanEvents(logPath)
+	if err != nil {
+		return nil, errors.Join(err, releaseLock(dir, lock))
+	}
+	if torn {
+		if err = os.Truncate(logPath, completeBytes); err != nil {
+			return nil, errors.Join(err, releaseLock(dir, lock))
+		}
 	}
 	entries, err := os.ReadDir(filepath.Join(dir, artifactsDir))
 	if err != nil {
-		return nil, err
+		return nil, errors.Join(err, releaseLock(dir, lock))
 	}
-	session := &Session{dir: dir, events: events}
+	session := &Session{dir: dir, events: events, lock: lock}
 	for _, entry := range entries {
 		if entry.Type().IsRegular() {
 			session.lastArtifact = max(session.lastArtifact, artifactNumber(entry.Name()))
@@ -74,30 +95,42 @@ func Open(dir string) (*Session, error) {
 
 // Close releases the session's writer lock.
 func (s *Session) Close() error {
-	return nil
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return nil
+	}
+	err := releaseLock(s.dir, s.lock)
+	s.closed = true
+	return err
 }
 
-func readEvents(path string) ([]core.Event, error) {
+func scanEvents(path string) ([]core.Event, int64, bool, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, err
+		return nil, 0, false, err
 	}
+	lastNewline := bytes.LastIndexByte(data, '\n')
+	complete := data[:lastNewline+1]
+	torn := lastNewline != len(data)-1
 	var events []core.Event
-	for line := range bytes.Lines(data) {
-		if line[len(line)-1] != '\n' {
-			return nil, fmt.Errorf("%s:%d: missing event newline", path, len(events)+1)
-		}
+	for _, line := range bytes.Split(complete, []byte{'\n'})[:max(0, bytes.Count(complete, []byte{'\n'}))] {
 		event, err := core.UnmarshalEvent(line)
 		if err != nil {
-			return nil, fmt.Errorf("%s:%d: %w", path, len(events)+1, err)
+			return nil, 0, false, fmt.Errorf("%s:%d: %w", path, len(events)+1, err)
 		}
 		events = append(events, event)
 	}
-	return events, nil
+	return events, int64(lastNewline + 1), torn, nil
 }
 
 // Append writes a complete JSON line before updating the event mirror.
 func (s *Session) Append(event core.Event) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return errors.New("session is closed")
+	}
 	if s.appendErr != nil {
 		return s.appendErr
 	}
@@ -127,11 +160,15 @@ func (s *Session) Append(event core.Event) error {
 
 // Events returns a copy of the ordered event slice. Its entries are read-only.
 func (s *Session) Events() []core.Event {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return slices.Clone(s.events)
 }
 
 // PeakTokens returns the highest recorded context usage for a completed request.
 func (s *Session) PeakTokens() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	peak := 0
 	for _, event := range s.events {
 		if metrics, ok := event.(*core.RequestMetrics); ok {
@@ -139,4 +176,115 @@ func (s *Session) PeakTokens() int {
 		}
 	}
 	return peak
+}
+
+func acquireLock(dir string) (*os.File, error) {
+	lockPath := filepath.Join(dir, "session.lock")
+	for {
+		file, err := os.OpenFile(lockPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err == nil {
+			if _, err = fmt.Fprintln(file, os.Getpid()); err == nil {
+				err = file.Sync()
+			}
+			if err == nil {
+				return file, nil
+			}
+			return nil, errors.Join(fmt.Errorf("write session lock %s: %w", lockPath, err), removeOwnedLock(lockPath, file), file.Close())
+		}
+		if !errors.Is(err, os.ErrExist) {
+			return nil, err
+		}
+		stale, lockErr := reclaimStaleLock(lockPath)
+		if lockErr != nil {
+			return nil, lockErr
+		}
+		if !stale {
+			return nil, fmt.Errorf("session %s is held by another writer (lock %s)", filepath.Base(dir), lockPath)
+		}
+	}
+}
+
+// reclaimStaleLock serializes contenders on the existing inode. A waiter must
+// recheck that the path still names that inode before it can reclaim it.
+func reclaimStaleLock(path string) (bool, error) {
+	file, err := os.OpenFile(path, os.O_RDWR, 0)
+	if errors.Is(err, os.ErrNotExist) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if err = syscall.Flock(int(file.Fd()), syscall.LOCK_EX); err != nil {
+		return false, errors.Join(fmt.Errorf("inspect session lock %s: %w", path, err), file.Close())
+	}
+	stale, inspectErr := inspectStaleLock(path, file)
+	unlockErr := syscall.Flock(int(file.Fd()), syscall.LOCK_UN)
+	closeErr := file.Close()
+	return stale, errors.Join(inspectErr, unlockErr, closeErr)
+}
+
+func inspectStaleLock(path string, file *os.File) (bool, error) {
+	openedInfo, err := file.Stat()
+	if err != nil {
+		return false, err
+	}
+	currentInfo, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !os.SameFile(openedInfo, currentInfo) {
+		return true, nil
+	}
+	if !currentInfo.Mode().IsRegular() {
+		return false, fmt.Errorf("session lock %s is not a regular file; ownership is uncertain", path)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false, fmt.Errorf("read session lock %s: %w", path, err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil || pid <= 0 {
+		return false, fmt.Errorf("session lock %s has missing or invalid PID data; ownership is uncertain", path)
+	}
+	err = syscall.Kill(pid, 0)
+	if err == nil || errors.Is(err, syscall.EPERM) {
+		return false, fmt.Errorf("session %s is held by pid %d (lock %s)", filepath.Base(filepath.Dir(path)), pid, path)
+	}
+	if !errors.Is(err, syscall.ESRCH) {
+		return false, fmt.Errorf("cannot determine whether pid %d from session lock %s is alive: %w", pid, path, err)
+	}
+	if err := removeOwnedLock(path, file); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return true, nil
+		}
+		return false, err
+	}
+	return true, nil
+}
+
+func removeOwnedLock(path string, file *os.File) error {
+	openedInfo, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	currentInfo, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(openedInfo, currentInfo) {
+		return fmt.Errorf("session lock %s was replaced before release", path)
+	}
+	return os.Remove(path)
+}
+
+func releaseLock(dir string, file *os.File) error {
+	if file == nil {
+		return nil
+	}
+	path := filepath.Join(dir, "session.lock")
+	removeErr := removeOwnedLock(path, file)
+	return errors.Join(removeErr, file.Close())
 }

@@ -38,3 +38,4 @@
 - Treat missing or invalid PID data in an existing lock as uncertain ownership. Preserve the lock and report the problem. A concurrent opener can see a lock just before its PID is written.
 - An absent sessions directory lists as empty. Skip unrelated entries with no event log and session logs without a start event. Surface unreadable logs and malformed complete events with their session paths.
 - Use the first logged user text for the preview. The slash command UI and shutdown behavior are covered by later plan items.
+- Serialize stale-lock reclamation with an advisory lock on the lockfile inode, then recheck the path identity before removing it. Existing agent history checks use the live event mirror when the session remains active; reopening now correctly requires releasing the writer first.

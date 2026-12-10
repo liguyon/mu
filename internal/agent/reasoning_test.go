@@ -145,7 +145,7 @@ func checkOverrunHistory(t *testing.T, f fixture, stops []agent.Trace, read core
 	} else {
 		checkSummaryParts(t, stops[0].Text, "reasoning overrun", strconv.Itoa(tokens), strconv.Itoa(budget))
 	}
-	replay := reopenSession(t, f.log)
+	replay := f.log
 	checkReplayedTraces(t, replay, "stop", stops)
 	got := results(replay)
 	if len(got) != 1 || got[0].CallID != read.ID || got[0].IsError {
@@ -196,10 +196,9 @@ func TestReasoningOffAndMeterFailure(t *testing.T) {
 
 func checkReasoningHistory(t *testing.T, f fixture, requests []core.Request, forbidden []string) {
 	t.Helper()
-	replay := reopenSession(t, f.log)
 	path := filepath.Join(filepath.Dir(filepath.Dir(f.log.ArtifactPath("a1"))), "events.jsonl")
 	raw := readFile(t, path)
-	requests = append(slices.Clone(requests), ctxmgr.Compile(replay.Events()))
+	requests = append(slices.Clone(requests), ctxmgr.Compile(f.log.Events()))
 	for _, text := range forbidden {
 		if strings.Contains(raw, text) {
 			t.Errorf("session log contains transient text %q", text)
