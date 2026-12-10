@@ -99,10 +99,11 @@ type PromptProgress struct {
 	Processed int
 }
 
-// Delta carries assistant prose and any measurements in the same stream event.
+// Delta carries separate assistant prose, transient reasoning and measurements.
 type Delta struct {
 	PromptProgress *PromptProgress
 	Timings        *Timings
 	Usage          *Usage
 	Content        string
+	Reasoning      string
 }

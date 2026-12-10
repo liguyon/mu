@@ -15,6 +15,7 @@ import (
 type Model interface {
 	Render(context.Context, core.Request) (string, error)
 	Tokenize(context.Context, string) ([]core.Piece, error)
+	TokenizeReasoning(context.Context, string) ([]core.Piece, error)
 	Stream(context.Context, core.Request, func(core.Delta)) (core.Completion, error)
 }
 

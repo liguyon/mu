@@ -54,6 +54,10 @@ func (m *scriptedModel) Tokenize(ctx context.Context, text string) ([]core.Piece
 	return pieces, nil
 }
 
+func (m *scriptedModel) TokenizeReasoning(ctx context.Context, text string) ([]core.Piece, error) {
+	return m.Tokenize(ctx, text)
+}
+
 func (m *scriptedModel) Stream(ctx context.Context, req core.Request, delta func(core.Delta)) (core.Completion, error) {
 	m.streamed = append(m.streamed, req)
 	if len(m.streamed) > len(m.steps) {
@@ -217,15 +221,17 @@ func TestMultiCallTurn(t *testing.T) {
 }
 
 type turnTranscript struct {
-	prose    string
-	done     agent.Done
-	tools    []agent.Event
-	repairs  []agent.Trace
-	cuts     []agent.Trace
-	warnings []agent.Trace
-	asks     int
-	idle     bool
-	stopped  bool
+	prose     string
+	done      agent.Done
+	tools     []agent.Event
+	reasoning []agent.ReasoningProgress
+	stops     []agent.Trace
+	repairs   []agent.Trace
+	cuts      []agent.Trace
+	warnings  []agent.Trace
+	asks      int
+	idle      bool
+	stopped   bool
 }
 
 func collectTurn(t *testing.T, f fixture, approved ...core.ToolCall) turnTranscript {
@@ -237,6 +243,8 @@ func collectTurn(t *testing.T, f fixture, approved ...core.ToolCall) turnTranscr
 		switch event := nextEvent(ctx, t, f.agent).(type) {
 		case agent.TextDelta:
 			transcript.prose += event.Text
+		case agent.ReasoningProgress:
+			transcript.reasoning = append(transcript.reasoning, event)
 		case agent.ToolCall, agent.ToolDone:
 			transcript.tools = append(transcript.tools, event)
 		case agent.Ask:
@@ -250,20 +258,25 @@ func collectTurn(t *testing.T, f fixture, approved ...core.ToolCall) turnTranscr
 		case agent.State:
 			transcript.idle = event.Activity == "idle"
 		case agent.Trace:
-			if event.Kind == "repair" {
-				transcript.repairs = append(transcript.repairs, event)
-			}
-			if event.Kind == "cut" {
-				transcript.cuts = append(transcript.cuts, event)
-			}
-			if event.Kind == "warn" {
-				transcript.warnings = append(transcript.warnings, event)
-			}
-			transcript.stopped = transcript.stopped || event.Kind == "stop" && strings.Contains(event.Text, "model finished")
+			transcript.addTrace(event)
 		case agent.Done:
 			transcript.done = event
 			return transcript
 		}
+	}
+}
+
+func (t *turnTranscript) addTrace(event agent.Trace) {
+	switch event.Kind {
+	case "stop":
+		t.stops = append(t.stops, event)
+		t.stopped = t.stopped || strings.Contains(event.Text, "model finished")
+	case "repair":
+		t.repairs = append(t.repairs, event)
+	case "cut":
+		t.cuts = append(t.cuts, event)
+	case "warn":
+		t.warnings = append(t.warnings, event)
 	}
 }
 

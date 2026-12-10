@@ -332,6 +332,46 @@ func TestStreamReplay(t *testing.T) {
 	}
 }
 
+func TestStreamReasoningReplay(t *testing.T) {
+	const sample = "chat-reasoning-budget"
+	req := newRequest("What is 2 + 2?", 48, true)
+	req.Params.ReasoningBudget = new(1)
+	req.Params.ReasoningBudgetMessage = "Answer now."
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST "+chatPath, replay(t, withLiveMetrics(fixture(t, sample+".request.json")),
+		eventStream, fixture(t, sample+".response.sse")))
+	var prose strings.Builder
+	var reasoning []string
+	completion, err := testClient(t, mux).Stream(t.Context(), req, func(delta core.Delta) {
+		prose.WriteString(delta.Content)
+		if delta.Reasoning != "" {
+			reasoning = append(reasoning, delta.Reasoning)
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"The", "Answer", " now", "."}; !slices.Equal(reasoning, want) {
+		t.Errorf("streamed reasoning = %q; want %q", reasoning, want)
+	}
+	if prose.String() != "2 + 2 = 4." || completion.Content != prose.String() {
+		t.Errorf("streamed prose = %q, completion = %+v; want only the answer", prose.String(), completion)
+	}
+}
+
+func TestTokenizeReasoningWithoutSpecialTokens(t *testing.T) {
+	const input = "still thinking"
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST "+tokenizePath, replay(t,
+		[]byte(`{"content":"still thinking","add_special":false,"parse_special":false,"with_pieces":true}`),
+		jsonContent, []byte(`{"tokens":[{"id":11,"piece":"still"},{"id":22,"piece":" thinking"}]}`)))
+	pieces, err := testClient(t, mux).TokenizeReasoning(t.Context(), input)
+	want := []core.Piece{{ID: 11, Text: "still"}, {ID: 22, Text: " thinking"}}
+	if err != nil || !slices.Equal(pieces, want) {
+		t.Errorf("TokenizeReasoning() = %+v, %v; want %+v", pieces, err, want)
+	}
+}
+
 func TestStreamCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()

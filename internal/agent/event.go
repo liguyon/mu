@@ -10,7 +10,8 @@ type Event interface {
 // TextDelta carries streamed assistant prose.
 type TextDelta struct{ Text string }
 
-// ReasoningProgress carries transient reasoning progress.
+// ReasoningProgress carries a transient text fragment and the current
+// completion's running token count and reasoning budget.
 type ReasoningProgress struct {
 	Text   string
 	Tokens int
@@ -91,6 +92,7 @@ const (
 	ToolLoop           StopReason = "tool loop"
 	EmptyResponse      StopReason = "empty response"
 	RepeatedTruncation StopReason = "repeated tool-call truncation"
+	ReasoningOverrun   StopReason = "reasoning overrun"
 )
 
 // Done reports the reason the turn ended and signals that input is accepted.

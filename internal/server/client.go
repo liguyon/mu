@@ -109,6 +109,11 @@ func (c *Client) Tokenize(ctx context.Context, text string) ([]core.Piece, error
 	return pieces, nil
 }
 
+// TokenizeReasoning returns the token pieces for a streamed reasoning prefix.
+func (c *Client) TokenizeReasoning(ctx context.Context, text string) ([]core.Piece, error) {
+	return c.Tokenize(ctx, text)
+}
+
 // llama-server sends pieces that aren't valid UTF-8 on their own as byte arrays.
 type tokenPiece string
 
