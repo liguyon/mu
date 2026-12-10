@@ -81,12 +81,9 @@ func (a *Agent) iterate(ctx context.Context, state *turnState) turnStop {
 		return turnStop{reason: UserInterrupt}
 	}
 	budget := a.options.Budget
-	req := ctxmgr.Compile(a.log.Events())
-	maxTokens := a.options.MaxTokens
-	if maxTokens <= 0 {
-		maxTokens = budget.Reserve
-	}
-	req.Params, req.Tools, req.MaxTokens = a.options.Params, a.schemas, maxTokens
+	events := a.log.Events()
+	req := ctxmgr.Compile(events)
+	applyRequestDefaults(&req, events, a.options.Params, a.options.MaxTokens, budget.Reserve, a.schemas)
 	a.events <- State{Activity: "generating"}
 	prompt, err := a.model.Render(ctx, req)
 	if err != nil {
@@ -120,6 +117,35 @@ func (a *Agent) iterate(ctx context.Context, state *turnState) turnStop {
 		}
 	}
 	return a.handleCompletion(ctx, completion, state, req.MaxTokens)
+}
+
+func applyRequestDefaults(req *core.Request, events []core.Event, params core.Params, maxTokens, reserve int, schemas []core.ToolSchema) {
+	if !hasRecordedSettings(events) {
+		req.Params = params
+		req.MaxTokens = maxTokens
+		if req.MaxTokens <= 0 {
+			req.MaxTokens = reserve
+		}
+	}
+	if req.Tools == nil {
+		req.Tools = schemas
+	}
+}
+
+func hasRecordedSettings(events []core.Event) bool {
+	for _, event := range events {
+		switch event := event.(type) {
+		case *core.SessionStart:
+			if event != nil && event.RequestSettings != nil {
+				return true
+			}
+		case *core.Trace:
+			if event != nil && event.Head != nil && event.Head.RequestSettings != nil {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (a *Agent) handleCompletion(ctx context.Context, completion core.Completion, state *turnState, outputLimit int) turnStop {
@@ -253,7 +279,7 @@ func (a *Agent) stream(ctx context.Context, req core.Request, renderedTokens int
 	request := requestMetrics{rendered: renderedTokens, used: renderedTokens}
 	streamCtx := ctx
 	streamCancel := func() {}
-	reasoningBudget := a.options.Params.ReasoningBudget
+	reasoningBudget := req.Params.ReasoningBudget
 	var reasoning strings.Builder
 	var overrun *turnStop
 	meterErr := false

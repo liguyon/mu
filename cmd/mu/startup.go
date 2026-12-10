@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json/v2"
 	"fmt"
 	"io"
 	"os"
@@ -67,6 +68,15 @@ func startWithDiagnostics(ctx context.Context, workspace string, diagnostics io.
 	runner := tool.New(workspace, resolver)
 	completionLimit := budget.Reserve + reasoningBudget
 	req := core.Request{Params: params, Tools: runner.Schemas(), MaxTokens: completionLimit}
+	// Normalize nested schema values to their persisted JSON representation so
+	// startup fingerprints and replay fingerprints cover the same bytes.
+	schemaData, err := json.Marshal(req.Tools)
+	if err != nil {
+		return nil, ui.FooterInfo{}, fmt.Errorf("encode tool schemas: %w", err)
+	}
+	if err = json.Unmarshal(schemaData, &req.Tools); err != nil {
+		return nil, ui.FooterInfo{}, fmt.Errorf("normalize tool schemas: %w", err)
+	}
 	head, err := buildHead(ctx, client, workspace, req, diagnostics)
 	if err != nil {
 		return nil, ui.FooterInfo{}, err
@@ -100,6 +110,7 @@ func startWithDiagnostics(ctx context.Context, workspace string, diagnostics io.
 	if err := log.Append(&core.SessionStart{
 		Head:            head.system,
 		ToolSchemaHash:  head.schemaHash,
+		ToolSchemas:     req.Tools,
 		RequestSettings: &core.RequestSettings{Params: params, MaxTokens: completionLimit},
 		StartedAt:       time.Now().UTC(),
 		Model:           props.Model,
