@@ -2,13 +2,9 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/json/v2"
-	"errors"
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/liguyon/mu/internal/agent"
@@ -23,10 +19,7 @@ import (
 	"github.com/liguyon/mu/internal/ui"
 )
 
-const (
-	propsTimeout = 5 * time.Second
-	codingPrompt = "You are a coding agent working in the user's workspace. Inspect the relevant files, follow workspace instructions, and use the available tools to make and verify requested changes. Report the outcome briefly."
-)
+const propsTimeout = 5 * time.Second
 
 type startupResolver struct {
 	*session.Session
@@ -39,10 +32,6 @@ func start(ctx context.Context, workspace string) (*agent.Agent, ui.FooterInfo, 
 
 func startWithDiagnostics(ctx context.Context, workspace string, diagnostics io.Writer) (*agent.Agent, ui.FooterInfo, error) {
 	cfg, err := config.Load()
-	if err != nil {
-		return nil, ui.FooterInfo{}, err
-	}
-	skills, err := scanSkills(workspace, diagnostics)
 	if err != nil {
 		return nil, ui.FooterInfo{}, err
 	}
@@ -59,13 +48,21 @@ func startWithDiagnostics(ctx context.Context, workspace string, diagnostics io.
 
 	window := config.Wq(props.Window, cfg.Ceiling, 0)
 	budget := ctxmgr.NewBudget(window)
-	head, err := buildHead(workspace)
+	params := core.Params{ChatTemplateKwargs: map[string]any{"enable_thinking": false}}
+	resolver := &startupResolver{}
+	runner := tool.New(workspace, resolver)
+	req := core.Request{Params: params, Tools: runner.Schemas(), MaxTokens: budget.Reserve}
+	head, err := buildHead(ctx, client, workspace, req, diagnostics)
 	if err != nil {
 		return nil, ui.FooterInfo{}, err
 	}
-	schemas, err := json.Marshal(tool.New(workspace, nil).Schemas(), json.Deterministic(true))
-	if err != nil {
-		return nil, ui.FooterInfo{}, fmt.Errorf("encode tool schemas: %w", err)
+	headLimit := config.HeadCap(window)
+	report := head.tokens.report(headLimit)
+	if head.tokens.total > headLimit {
+		return nil, ui.FooterInfo{}, fmt.Errorf("session head exceeds its token cap (%s)", report)
+	}
+	if _, reportErr := fmt.Fprintf(diagnostics, "Session head (%s)\n", report); reportErr != nil {
+		return nil, ui.FooterInfo{}, fmt.Errorf("report session head budget: %w", reportErr)
 	}
 
 	log, err := session.Create(workspace)
@@ -73,8 +70,8 @@ func startWithDiagnostics(ctx context.Context, workspace string, diagnostics io.
 		return nil, ui.FooterInfo{}, fmt.Errorf("create session: %w", err)
 	}
 	if err := log.Append(&core.SessionStart{
-		Head:           head,
-		ToolSchemaHash: fmt.Sprintf("%x", sha256.Sum256(schemas)),
+		Head:           head.system,
+		ToolSchemaHash: head.schemaHash,
 		StartedAt:      time.Now().UTC(),
 		Model:          props.Model,
 		W:              props.Window,
@@ -83,9 +80,9 @@ func startWithDiagnostics(ctx context.Context, workspace string, diagnostics io.
 	}); err != nil {
 		return nil, ui.FooterInfo{}, fmt.Errorf("record session start: %w", err)
 	}
-	resolver := startupResolver{Session: log, Registry: skills}
-	return agent.New(client, log, tool.New(workspace, resolver), policy.ForWorkspace(workspace), agent.Options{
-		Params:       core.Params{ChatTemplateKwargs: map[string]any{"enable_thinking": false}},
+	*resolver = startupResolver{Session: log, Registry: head.skills}
+	return agent.New(client, log, runner, policy.ForWorkspace(workspace), agent.Options{
+		Params:       params,
 		Budget:       budget,
 		IterationCap: cfg.IterationCap,
 		ToolCallCap:  cfg.ToolCallCap,
@@ -93,30 +90,4 @@ func startWithDiagnostics(ctx context.Context, workspace string, diagnostics io.
 		Workspace: workspace, Model: props.Model, Quant: props.Quant, Wq: window,
 		PromptCap: budget.PromptCap, FoldTrigger: config.FoldTrigger(window),
 	}, nil
-}
-
-func scanSkills(workspace string, diagnostics io.Writer) (*skill.Registry, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return nil, fmt.Errorf("locate user skills: %w", err)
-	}
-	registry := skill.New(workspace, filepath.Join(home, ".config", "harness", "skills"))
-	_, collisions, scanErr := registry.Scan()
-	for _, collision := range collisions {
-		if _, err := fmt.Fprintln(diagnostics, collision); err != nil {
-			return nil, errors.Join(scanErr, fmt.Errorf("report skill collision: %w", err))
-		}
-	}
-	return registry, scanErr
-}
-
-func buildHead(workspace string) (string, error) {
-	data, err := os.ReadFile(filepath.Join(workspace, "AGENTS.md"))
-	if errors.Is(err, os.ErrNotExist) {
-		return codingPrompt, nil
-	}
-	if err != nil {
-		return "", fmt.Errorf("read workspace instructions: %w", err)
-	}
-	return codingPrompt + "\n\n# Workspace AGENTS.md\n\n" + string(data), nil
 }

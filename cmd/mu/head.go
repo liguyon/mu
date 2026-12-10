@@ -1,0 +1,146 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/liguyon/mu/internal/core"
+	"github.com/liguyon/mu/internal/server"
+	"github.com/liguyon/mu/internal/skill"
+)
+
+const codingPrompt = "You are a coding agent working in the user's workspace. Inspect the relevant files, follow workspace instructions, and use the available tools to make and verify requested changes. Report the outcome briefly."
+
+type sessionHead struct {
+	skills     *skill.Registry
+	system     string
+	schemaHash string
+	tokens     headTokens
+}
+
+type headTokens struct {
+	core            int
+	coreWithSchemas int
+	total           int
+}
+
+func (t headTokens) report(limit int) string {
+	return fmt.Sprintf("core %d, schemas %d, user content %d, total %d, cap %d, user allowance %d tokens",
+		t.core, t.coreWithSchemas-t.core, t.total-t.coreWithSchemas, t.total, limit, limit-t.coreWithSchemas)
+}
+
+func buildHead(ctx context.Context, client *server.Client, workspace string, req core.Request, diagnostics io.Writer) (sessionHead, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return sessionHead{}, fmt.Errorf("locate user head files: %w", err)
+	}
+	userDir := filepath.Join(home, ".config", "harness")
+	registry := skill.New(workspace, filepath.Join(userDir, "skills"))
+	system, err := assembleHead(workspace, userDir, registry, diagnostics)
+	if err != nil {
+		return sessionHead{}, err
+	}
+	schemas, err := json.Marshal(req.Tools, json.Deterministic(true))
+	if err != nil {
+		return sessionHead{}, fmt.Errorf("encode tool schemas: %w", err)
+	}
+	tokens, err := measureHead(ctx, client, req, system)
+	if err != nil {
+		return sessionHead{}, err
+	}
+	return sessionHead{skills: registry, system: system, schemaHash: fmt.Sprintf("%x", sha256.Sum256(schemas)), tokens: tokens}, nil
+}
+
+func assembleHead(workspace, userDir string, registry *skill.Registry, diagnostics io.Writer) (string, error) {
+	var system strings.Builder
+	system.WriteString(codingPrompt)
+	for _, file := range []struct {
+		dir   string
+		label string
+	}{
+		{userDir, "User"},
+		{workspace, "Workspace"},
+	} {
+		path := filepath.Join(file.dir, "AGENTS.md")
+		data, err := readHeadInstructions(path)
+		if err != nil {
+			return "", fmt.Errorf("read instructions at %s: %w", path, err)
+		}
+		if data != nil {
+			system.WriteString("\n\n# " + file.label + " AGENTS.md\n\n")
+			system.Write(data)
+		}
+	}
+
+	entries, collisions, scanErr := registry.Scan()
+	for _, collision := range collisions {
+		if _, err := fmt.Fprintln(diagnostics, collision); err != nil {
+			return "", errors.Join(scanErr, fmt.Errorf("report skill collision: %w", err))
+		}
+	}
+	if scanErr != nil {
+		return "", scanErr
+	}
+	if len(entries) > 0 {
+		system.WriteString("\n\n# Skills\n")
+		for _, entry := range entries {
+			system.WriteString("\n" + entry.Name + ": " + entry.Description)
+		}
+	}
+	return system.String(), nil
+}
+
+func readHeadInstructions(path string) ([]byte, error) {
+	info, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		if _, linkErr := os.Lstat(path); errors.Is(linkErr, os.ErrNotExist) {
+			return nil, nil
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("expected a regular file")
+	}
+	return os.ReadFile(path)
+}
+
+func measureHead(ctx context.Context, client *server.Client, req core.Request, system string) (headTokens, error) {
+	req.Messages = []core.Message{{Role: core.RoleSystem, Content: codingPrompt}}
+	coreOnly := req
+	coreOnly.Tools = nil
+	coreCount, err := countHead(ctx, client, coreOnly, "core")
+	if err != nil {
+		return headTokens{}, err
+	}
+	coreWithSchemas, err := countHead(ctx, client, req, "core with schemas")
+	if err != nil {
+		return headTokens{}, err
+	}
+	req.Messages[0].Content = system
+	total, err := countHead(ctx, client, req, "full")
+	if err != nil {
+		return headTokens{}, err
+	}
+	return headTokens{core: coreCount, coreWithSchemas: coreWithSchemas, total: total}, nil
+}
+
+func countHead(ctx context.Context, client *server.Client, req core.Request, part string) (int, error) {
+	prompt, err := client.Render(ctx, req)
+	if err != nil {
+		return 0, fmt.Errorf("render %s head: %w", part, err)
+	}
+	pieces, err := client.Tokenize(ctx, prompt)
+	if err != nil {
+		return 0, fmt.Errorf("tokenize %s head: %w", part, err)
+	}
+	return len(pieces), nil
+}

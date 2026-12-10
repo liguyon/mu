@@ -158,7 +158,9 @@ func serveWorkspaceTurn(t *testing.T, instruction, fileContent string) *httptest
 			writeResponse(t, w, "application/json", `{"tokens":[{"id":1,"piece":"fixture"}]}`)
 		case "/apply-template":
 			if req, ok := readTurnRequest(w, r); ok {
-				checkTurnRequest(t, req, instruction, fileContent)
+				if len(req.Messages) != 1 || req.Messages[0].Role != core.RoleSystem {
+					checkTurnRequest(t, req, instruction, fileContent)
+				}
 				writeResponse(t, w, "application/json", `{"prompt":"fixture"}`)
 			}
 		case "/v1/chat/completions":
