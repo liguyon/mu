@@ -104,12 +104,12 @@ func TestAllowAlwaysChoice(t *testing.T) {
 			d := openUI(t)
 			reply := d.approvalWithOptions("bash", tt.arguments, tt.canSave)
 			if tt.canSave {
-				d.shows("y allow once", "a allow always", "n deny")
+				d.shows("[y] allow once", "[a] always", "[n] deny")
 				d.typeText("a")
 				checkReply(t, reply, agent.Answer{Allow: true, AllowAlways: true})
 				return
 			}
-			d.hides("allow always")
+			d.hides("[a]")
 			d.typeText("a")
 			d.typeText("y")
 			checkReply(t, reply, agent.Answer{Allow: true})
@@ -117,42 +117,61 @@ func TestAllowAlwaysChoice(t *testing.T) {
 	}
 }
 
-func TestEscapeQuits(t *testing.T) {
+func TestQuitKeys(t *testing.T) {
 	t.Parallel()
-	t.Run("idle with draft", func(t *testing.T) {
-		t.Parallel()
-		d := openUI(t)
-		d.typeText("example prompt")
-		d.checkQuit(d.key(tea.KeyEscape, 0), 0)
-	})
-	t.Run("active turn", func(t *testing.T) {
-		t.Parallel()
-		d := openUI(t)
-		d.typeText("example prompt")
-		d.key(tea.KeyEnter, 0)
-		if cmd := d.key(tea.KeyEscape, 0); cmd != nil || d.agent.interrupts != 1 {
-			t.Fatalf("Escape during turn returned a command or missed interrupt: interrupts=%d", d.agent.interrupts)
+	d := openUI(t)
+	for _, draft := range []string{"", "example prompt"} {
+		d.typeText(draft)
+		if cmd := d.key(tea.KeyEscape, 0); cmd != nil {
+			t.Fatal("Escape at the prompt returned a command")
 		}
-		d.key(tea.KeyEscape, 0)
-		d.model, _ = d.model.Update(agent.State{Activity: "idle"})
-		if d.agent.interrupts != 1 {
-			t.Errorf("repeated Escape interrupted %d times, want one", d.agent.interrupts)
-		}
-		var cmd tea.Cmd
-		d.model, cmd = d.model.Update(agent.Done{Reason: agent.UserInterrupt})
-		d.checkQuit(cmd, 1)
-	})
+	}
+	d.shows("example prompt")
+	if cmd := d.key('d', tea.ModCtrl); cmd != nil {
+		t.Fatal("Ctrl+D with a draft returned a command")
+	}
+	d.key('c', tea.ModCtrl)
+	if msg := runCommand(t, d.key('d', tea.ModCtrl)); msg != (tea.QuitMsg{}) {
+		t.Errorf("Ctrl+D at an empty idle prompt gave %T, want tea.QuitMsg", msg)
+	}
+	d.typeText("/quit")
+	if msg := runCommand(t, d.key(tea.KeyEnter, 0)); msg != (tea.QuitMsg{}) {
+		t.Errorf("/quit gave %T, want tea.QuitMsg", msg)
+	}
 }
 
-func (d *uiDriver) checkQuit(cmd tea.Cmd, wantInputs int) {
-	d.t.Helper()
-	msg := runCommand(d.t, cmd)
-	if _, ok := msg.(tea.QuitMsg); !ok {
-		d.t.Errorf("Escape message = %T, want tea.QuitMsg", msg)
+func TestApprovalDismissalAndInterrupt(t *testing.T) {
+	t.Parallel()
+	d := openUI(t)
+	reply := d.approval("bash", `{"command":"echo preview"}`)
+	for _, key := range []tea.KeyPressMsg{
+		{Code: tea.KeyEscape},
+		{Code: 'd', Mod: tea.ModCtrl},
+	} {
+		var cmd tea.Cmd
+		d.model, cmd = d.model.Update(key)
+		if cmd != nil || d.agent.interrupts != 0 {
+			t.Fatalf("%s during approval returned a command or interrupted", key.Keystroke())
+		}
 	}
-	if len(d.agent.inputs) != wantInputs {
-		d.t.Errorf("submitted inputs = %+v, want %d", d.agent.inputs, wantInputs)
+	d.typeText("n")
+	d.typeText("discarded reason")
+	d.key(tea.KeyEscape, 0)
+	d.shows("[y] allow once", "echo preview")
+	d.typeText("n")
+	d.hides("discarded reason")
+	d.key('c', tea.ModCtrl)
+	d.key('c', tea.ModCtrl)
+	if d.agent.interrupts != 1 {
+		t.Errorf("Ctrl+C interrupted %d times, want one", d.agent.interrupts)
 	}
+	select {
+	case answer := <-reply:
+		t.Errorf("dismissal or interrupt sent an approval answer: %+v", answer)
+	default:
+	}
+	d.event(agent.Done{Reason: agent.UserInterrupt})
+	d.shows("idle")
 }
 
 func TestCtrlCClearsPrompt(t *testing.T) {

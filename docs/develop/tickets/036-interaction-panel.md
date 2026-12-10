@@ -31,3 +31,6 @@ Manual terminal checks.
 ## Decisions
 
 - Use the existing prompt colors and omit a drawn border.
+- Reserve one transcript row when the terminal has at least two rows. If the panel has fewer than three rows, drop the help or blank row first and the heading second. Drop the horizontal inset below three columns and show bare choice keys when the bracketed keys exceed the content width.
+- Escape discards the reason draft and returns to the approval choices. Escape at the choices leaves the approval pending. In a session confirmation it answers no, and in the session picker it closes the picker.
+- On short terminals, keep the selected session in view and keep the confirmation keys visible.

@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"image/color"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -18,20 +17,27 @@ type layout struct {
 func (m *model) layout() layout {
 	lines := m.transcript.lines(m.width, m.lightBackground)
 
-	prompt, cursor := m.prompt()
-	padding := promptPadding(m.lightBackground, m.width)
-	paddingRows := padding.GetVerticalFrameSize()
-	// Keep one transcript row visible when deciding whether to pad the live editor.
-	if m.approval != nil || len(prompt)+paddingRows+1 > m.height {
-		paddingRows = 0
-	}
-	if paddingRows > 0 {
-		pad := lipgloss.NewStyle().Background(promptBackground(m.lightBackground)).Width(m.width).Render(strings.Repeat(" ", m.width))
-		prompt = append(append([]string{pad}, prompt...), pad)
+	// Drop the inset when it would leave no room for content.
+	inset := min(1, (m.width-1)/2)
+	prompt, cursor := m.prompt(m.width-2*inset, max(1, m.height-1))
+	if inset > 0 {
+		for i, row := range prompt {
+			prompt[i] = " " + ansi.Truncate(row, m.width-2*inset, "")
+		}
 		if cursor != nil {
-			cursor.Y += padding.GetPaddingTop()
+			cursor.X += inset
 		}
 	}
+	// Keep room for preview, state and footer content before adding padding.
+	compactFooter := m.footer.rows(m.width, 2)
+	padded := len(prompt)+4+len(compactFooter) <= m.height
+	if padded {
+		prompt = append(append([]string{""}, prompt...), "")
+		if cursor != nil {
+			cursor.Y++
+		}
+	}
+	styleInputRows(prompt, m.width, m.lightBackground)
 	// Give the transcript or preview a row before adding state and footer rows.
 	available := m.height - len(prompt) - 1
 	var state []string
@@ -44,7 +50,7 @@ func (m *model) layout() layout {
 	}
 	footer := m.footer.rows(m.width, available-len(state))
 	// The prompt's bottom padding already separates the editor from the footer.
-	if paddingRows > 0 && len(footer) > 0 && footer[0] == "" {
+	if padded && len(footer) > 0 && footer[0] == "" {
 		footer = footer[1:]
 	}
 	return layout{
@@ -53,63 +59,39 @@ func (m *model) layout() layout {
 	}
 }
 
-func promptPadding(lightBackground bool, width int) lipgloss.Style {
-	bg := promptBackground(lightBackground)
-	style := lipgloss.NewStyle().Background(bg).PaddingTop(1).PaddingBottom(1)
-	return style.Width(max(0, width-style.GetHorizontalFrameSize()))
-}
-
-func promptBackground(lightBackground bool) color.Color {
-	if lightBackground {
-		return lipgloss.ANSIColor(254)
-	}
-	return lipgloss.ANSIColor(236)
-}
-
-func (m *model) prompt() ([]string, *tea.Cursor) {
-	editorRows := max(1, m.height/3)
+func (m *model) prompt(width, maxRows int) ([]string, *tea.Cursor) {
 	switch {
 	case m.confirmation != nil:
-		message := ansi.Hardwrap(terminalText(m.confirmation.message), m.width, true)
-		return append(strings.Split(message, "\n"), "y yes · n no"), nil
+		message := ansi.Hardwrap(terminalText(m.confirmation.message), width, true)
+		rows := strings.Split(message, "\n")
+		return append(rows[:min(len(rows), maxRows-1)], "y yes · n no"), nil
 	case m.picker:
-		rows := make([]string, 0, len(m.sessions)*2)
-		for i, session := range m.sessions {
-			marker := "  "
-			if i == m.sessionIndex {
-				marker = "› "
-			}
-			label := session.StartedAt.Format("2006-01-02 15:04") + " · " + session.Model + " · " + tokenCount(session.PeakTokens) + " tok"
-			rows = append(rows, fitLine(marker+label, m.width))
-			rows = append(rows, fitLine("  "+session.FirstUserLine, m.width))
-		}
-		return rows, nil
-	case m.approval != nil && m.approval.denying:
-		return m.approval.reason.view("reason › ", m.width, editorRows)
+		return m.pickerRows(width, maxRows), nil
 	case m.approval != nil:
-		return approvalChoices(m.width, m.approval.canAllowAlways), nil
+		return m.approval.panel(width, min(3, maxRows))
 	default:
-		rows, cursor := m.input.view("› ", m.width, editorRows)
-		if m.busy {
+		rows, cursor := m.input.view("› ", width, max(1, m.height/3))
+		if m.busy || m.operation != "" {
 			cursor = nil
 		}
-		styleInputRows(rows, m.width, m.lightBackground)
 		return rows, cursor
 	}
 }
 
-func approvalChoices(width int, canAllowAlways bool) []string {
-	choices, compact, keys := "y allow once · n deny", "y/n", "yn"
-	if canAllowAlways {
-		choices, compact, keys = "y allow once · a allow always · n deny", "y/a/n", "yan"
+func (m *model) pickerRows(width, maxRows int) []string {
+	visible := max(1, maxRows/2)
+	start := min(max(0, m.sessionIndex-visible+1), max(0, len(m.sessions)-visible))
+	end := min(len(m.sessions), start+visible)
+	rows := make([]string, 0, (end-start)*2)
+	for i, session := range m.sessions[start:end] {
+		marker := "  "
+		if start+i == m.sessionIndex {
+			marker = "› "
+		}
+		label := session.StartedAt.Format("2006-01-02 15:04") + " · " + session.Model + " · " + tokenCount(session.PeakTokens) + " tok"
+		rows = append(rows, fitLine(marker+label, width), fitLine("  "+session.FirstUserLine, width))
 	}
-	if width >= ansi.StringWidth(choices) {
-		return []string{choices}
-	}
-	if width >= len(compact) {
-		return []string{compact}
-	}
-	return strings.Split(ansi.Hardwrap(keys, width, true), "\n")
+	return rows[:min(len(rows), maxRows)]
 }
 
 func styleInputRows(rows []string, width int, lightBackground bool) {

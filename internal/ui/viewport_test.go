@@ -29,10 +29,10 @@ func TestApprovalPreviewScrollAfterResize(t *testing.T) {
 	}
 	d.approval("bash", `{"command":"`+command.String()+`"}`)
 	d.model, _ = d.model.Update(tea.WindowSizeMsg{Width: 18, Height: 6})
-	d.shows("echo line-00")
+	d.shows("echo line-00", "[y][n]")
 	d.hides("echo line-11")
 
-	for range 4 {
+	for range 6 {
 		d.key(tea.KeyPgDown, 0)
 	}
 	d.shows("echo line-11")
@@ -42,7 +42,7 @@ func TestApprovalPreviewScrollAfterResize(t *testing.T) {
 			t.Errorf("line width = %d, want at most 18: %q", width, line)
 		}
 	}
-	for range 3 {
+	for range 6 {
 		d.key(tea.KeyPgUp, 0)
 	}
 	d.shows("echo line-00")

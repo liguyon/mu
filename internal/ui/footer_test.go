@@ -3,6 +3,7 @@ package ui_test
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -117,9 +118,9 @@ func TestShortTerminalKeepsApprovalControls(t *testing.T) {
 	d := openUI(t)
 	reply := d.approval("bash", `{"command":"echo preview"}`)
 	d.model, _ = d.model.Update(tea.WindowSizeMsg{Width: 80, Height: 2})
-	d.shows("approval", "y allow once", "n deny")
+	d.shows("approval", "[y] allow once", "[n] deny")
 	d.key(tea.KeyPgDown, 0)
-	d.shows("echo preview", "y allow once", "n deny")
+	d.shows("echo preview", "[y] allow once", "[n] deny")
 	d.typeText("n")
 	d.typeText("decline this")
 	view := d.model.View()
@@ -129,4 +130,44 @@ func TestShortTerminalKeepsApprovalControls(t *testing.T) {
 	}
 	d.key(tea.KeyEnter, 0)
 	checkReply(t, reply, agent.Answer{Reason: "decline this"})
+}
+
+func TestApprovalPanelKeepsSurroundingRows(t *testing.T) {
+	t.Parallel()
+	d := openUIWithFooter(t, ui.FooterInfo{Model: "test-model", Wq: 32768})
+	const width, height = 50, 16
+	d.model, _ = d.model.Update(tea.WindowSizeMsg{Width: width, Height: height})
+	reply := d.approvalWithOptions("bash", `{"command":"echo preview"}`, true)
+	before := strings.Split(d.model.View().Content, "\n")
+	panelStart := slices.IndexFunc(before, func(row string) bool { return strings.Contains(row, "awaiting approval") }) + 1
+	const panelHeight = 5
+	if panelStart == 0 || panelStart+panelHeight >= len(before) {
+		t.Fatalf("missing state, panel or footer in %q", before)
+	}
+	d.typeText("n")
+	reason := "start " + strings.Repeat("界", width) + " end"
+	d.model, _ = d.model.Update(tea.PasteMsg{Content: reason})
+	denial := d.model.View()
+	after := strings.Split(denial.Content, "\n")
+	if len(after) != height || !slices.Equal(before[:panelStart], after[:panelStart]) ||
+		!slices.Equal(before[panelStart+panelHeight:], after[panelStart+panelHeight:]) {
+		t.Fatalf("surrounding rows moved from %q to %q", before, after)
+	}
+	for i := panelStart; i < panelStart+panelHeight; i++ {
+		for _, row := range []string{before[i], after[i]} {
+			if ansi.StringWidth(row) != width || !strings.Contains(row, "48;5;236") {
+				t.Errorf("panel row lacks full-width background: %q", row)
+			}
+		}
+	}
+	fieldRow := panelStart + 2
+	if denial.Cursor == nil || denial.Cursor.Y != fieldRow || denial.Cursor.X >= width-1 ||
+		!strings.HasSuffix(strings.TrimSpace(ansi.Strip(after[fieldRow])), "end") {
+		t.Fatalf("scrolling field = %q, cursor = %+v", after[fieldRow], denial.Cursor)
+	}
+	d.key(tea.KeyHome, 0)
+	d.shows("start ")
+	d.hides(" end")
+	d.key(tea.KeyEnter, 0)
+	checkReply(t, reply, agent.Answer{Reason: reason})
 }

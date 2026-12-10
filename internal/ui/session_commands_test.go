@@ -46,11 +46,21 @@ func TestSessionCommandResume(t *testing.T) {
 	d.event(agent.Done{Reason: agent.ModelFinished})
 
 	d.openSessionPicker()
+	if cmd := d.key(tea.KeyEscape, 0); cmd != nil {
+		t.Fatal("Escape in the session picker returned a command")
+	}
+	d.hides("first session preview", "second session preview")
+	d.openSessionPicker()
 	d.key(tea.KeyDown, 0)
 	result := d.beginSessionConfirmation(a, d.key(tea.KeyEnter, 0), "second")
 	d.shows("Re-prefill cost: 37 tok", "1.5s", "current conversation", "old-model")
 	d.hides("saved assistant reply", "resumed-model")
-	d.typeText("n")
+	if cmd := d.key('d', tea.ModCtrl); cmd != nil {
+		t.Fatal("Ctrl+D during session confirmation returned a command")
+	}
+	if cmd := d.key(tea.KeyEscape, 0); cmd != nil || d.agent.interrupts != 0 {
+		t.Fatal("Escape in session confirmation returned a command or interrupted")
+	}
 	d.finishSessionCommand(result)
 	d.shows("current conversation", "old-model")
 	d.hides("saved assistant reply", "Re-prefill cost")

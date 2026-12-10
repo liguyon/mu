@@ -77,8 +77,6 @@ type model struct {
 	width, height   int
 	busy, canceled  bool
 	picker          bool
-	quitAfterDone   bool
-	quitAfterOp     bool
 	lightBackground bool
 }
 
@@ -125,16 +123,12 @@ func (m *model) Init() tea.Cmd {
 	return tea.Batch(m.readEvent, m.refreshBranch(), tea.RequestBackgroundColor)
 }
 
-//nolint:cyclop,gocognit // Bubble Tea message variants each have a separate transition.
+//nolint:cyclop // Bubble Tea message variants each have a separate transition.
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case agent.Event:
 		m.onEvent(msg)
 		if _, ok := msg.(agent.Done); ok {
-			if m.quitAfterDone {
-				m.quitAfterDone = false
-				return m, tea.Quit
-			}
 			return m, tea.Batch(m.readEvent, m.refreshBranch())
 		}
 		return m, m.readEvent
@@ -158,10 +152,6 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		default:
 			m.sessions, m.sessionIndex, m.picker = msg.sessions, 0, true
 		}
-		if m.quitAfterOp {
-			m.quitAfterOp = false
-			return m, tea.Quit
-		}
 	case sessionCommandResult:
 		m.operation = ""
 		m.confirmation = nil
@@ -169,10 +159,6 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.warn(msg.err)
 		} else if msg.changed && msg.view.ID != "" {
 			m.applySession(msg.operation, msg.view)
-		}
-		if m.quitAfterOp {
-			m.quitAfterOp = false
-			return m, tea.Quit
 		}
 	case statsCommandResult:
 		m.operation = ""
@@ -217,29 +203,9 @@ func (m *model) onEvent(event agent.Event) {
 	}
 }
 
-//nolint:gocognit,cyclop // Global keys, picker, confirmation and approval have distinct priority.
+//nolint:cyclop // Global keys, picker, confirmation and approval have distinct priority.
 func (m *model) onKey(key tea.KeyPressMsg) tea.Cmd {
 	switch key.Keystroke() {
-	case "esc":
-		if m.busy {
-			m.quitAfterDone = true
-			if !m.canceled {
-				m.canceled = true
-				m.clearApproval()
-				m.agent.Interrupt()
-			}
-			return nil
-		}
-		if m.operation != "" {
-			m.quitAfterOp = true
-			if m.confirmation != nil {
-				m.confirmation.reply <- agent.Answer{}
-				m.confirmation = nil
-			}
-			m.agent.Interrupt()
-			return nil
-		}
-		return tea.Quit
 	case "pgup":
 		m.scroll(-1)
 	case "pgdown":
@@ -284,6 +250,11 @@ func (m *model) onKey(key tea.KeyPressMsg) tea.Cmd {
 
 func (m *model) onInputKey(key tea.KeyPressMsg) tea.Cmd {
 	switch key.Keystroke() {
+	case "ctrl+d":
+		if len(m.input.text) == 0 {
+			return tea.Quit
+		}
+		return nil
 	case "alt+enter":
 		m.input.insert("\n")
 		return nil
@@ -297,11 +268,10 @@ func (m *model) onInputKey(key tea.KeyPressMsg) tea.Cmd {
 
 func (m *model) onConfirmKey(key tea.KeyPressMsg) {
 	var answer agent.Answer
-	switch strings.ToLower(key.Text) {
-	case "y":
+	switch {
+	case strings.EqualFold(key.Text, "y"):
 		answer.Allow = true
-	case "n":
-		answer.Allow = false
+	case strings.EqualFold(key.Text, "n"), key.Keystroke() == "esc":
 	default:
 		return
 	}
@@ -311,6 +281,8 @@ func (m *model) onConfirmKey(key tea.KeyPressMsg) {
 
 func (m *model) onPickerKey(key tea.KeyPressMsg) tea.Cmd {
 	switch key.Keystroke() {
+	case "esc":
+		m.picker, m.sessions = false, nil
 	case "up":
 		m.sessionIndex = max(0, m.sessionIndex-1)
 	case "down":
@@ -533,11 +505,11 @@ func removeKind(blocks []block, kind string) []block {
 
 func (m *model) onPaste(text string) {
 	switch {
-	case !m.busy:
-		text = strings.ReplaceAll(text, "\r\n", "\n")
-		m.input.insert(strings.ReplaceAll(text, "\r", "\n"))
 	case m.approval != nil && m.approval.denying:
 		m.approval.reason.insert(strings.Join(strings.Fields(text), " "))
+	case !m.busy && !m.picker && m.operation == "":
+		text = strings.ReplaceAll(text, "\r\n", "\n")
+		m.input.insert(strings.ReplaceAll(text, "\r", "\n"))
 	}
 }
 
