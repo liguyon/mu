@@ -268,6 +268,12 @@ func (a *Agent) Reload() error {
 	}
 	previous := ctxmgr.Compile(active.Events())
 	next := ctxmgr.Compile([]core.Event{candidate.Start})
+	// Reload replaces the frozen head and request settings, while retaining
+	// the conversation. Estimate against that complete next request so the
+	// shared-prefix calculation includes history after the changed head.
+	if len(previous.Messages) > 0 {
+		next.Messages = append(next.Messages, previous.Messages[1:]...)
+	}
 	estimate, err := a.estimate(ctx, candidate.Model, &previous, next)
 	if err != nil {
 		return err
