@@ -75,12 +75,12 @@ Target: start the binary, chat with the model, it reads and edits files and runs
 - Done when: agent tests with a scripted fake `Model` cover a multi-call turn, interrupt during stream, interrupt during approval wait, iteration cap and context full.
 
 ### M1.6 `ui` (minimal) and `main`
-- [ ] Top-level model: transcript viewport, multiline input, one-word state indicator, event pump (arch §7).
-- [ ] Block rendering: user, assistant prose (plain wrapped text), two-line tool pairs (spec §9.4), dim traces.
-- [ ] Inline approval prompt: shows the full `bash` command or an `edit` diff from `old_string` and `new_string`; allow once or deny with reason (allow-always comes in M2).
-- [ ] Interrupt key, `/quit`. Input accepted only when idle.
-- [ ] `main`: load config, `Props`, compute budget, build head (core prompt + workspace `AGENTS.md`), create session, wire concrete types, start the UI. Fail with a clear message if the server is unreachable.
-- [ ] Minimal core system prompt text (iterate on it constantly from here on).
+- [x] Top-level model: transcript viewport, multiline input, one-word state indicator, event pump (arch §7).
+- [x] Block rendering: user, assistant prose (plain wrapped text), two-line tool pairs (spec §9.4), dim traces.
+- [x] Inline approval prompt: shows the full `bash` command or an `edit` diff from `old_string` and `new_string`; allow once or deny with reason (allow-always comes in M2).
+- [x] Interrupt key, `/quit`. Input accepted only when idle.
+- [x] `main`: load config, `Props`, compute budget, build head (core prompt + workspace `AGENTS.md`), create session, wire concrete types, start the UI. Fail with a clear message if the server is unreachable.
+- [x] Minimal core system prompt text (iterate on it constantly from here on).
 - Done when: you can launch it in a real repo and ask the model to fix a small bug.
 
 ---

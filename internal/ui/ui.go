@@ -1,0 +1,163 @@
+// Package ui hosts the Bubble Tea terminal interface.
+package ui
+
+import (
+	"context"
+	"strings"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/liguyon/mu/internal/agent"
+)
+
+// Agent is the turn facade used by the terminal interface.
+type Agent interface {
+	Events() <-chan agent.Event
+	Submit(agent.Input) error
+	Interrupt()
+}
+
+type model struct {
+	agent          Agent
+	readEvent      tea.Cmd
+	approval       *approval
+	activity       string
+	input          editor
+	transcript     transcript
+	width, height  int
+	busy, canceled bool
+}
+
+// New constructs the terminal model for one agent.
+func New(a Agent) tea.Model {
+	return newModel(context.Background(), a)
+}
+
+func newModel(ctx context.Context, a Agent) *model {
+	events := a.Events()
+	return &model{
+		agent: a, activity: "idle", width: 80, height: 24,
+		transcript: transcript{follow: true, calls: make(map[string]int)},
+		readEvent: func() tea.Msg {
+			select {
+			case event := <-events:
+				return event
+			case <-ctx.Done():
+				return nil
+			}
+		},
+	}
+}
+
+func (m *model) Init() tea.Cmd { return m.readEvent }
+
+func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case agent.Event:
+		m.onEvent(msg)
+		return m, m.readEvent
+	case tea.WindowSizeMsg:
+		m.width, m.height = max(1, msg.Width), max(1, msg.Height)
+	case tea.KeyPressMsg:
+		return m, m.onKey(msg)
+	case tea.PasteMsg:
+		m.onPaste(msg.Content)
+	}
+	return m, nil
+}
+
+func (m *model) onEvent(event agent.Event) {
+	if m.transcript.add(event) {
+		return
+	}
+	switch event := event.(type) {
+	case agent.State:
+		m.activity, _, _ = strings.Cut(event.Activity, " ")
+	case agent.Ask:
+		if m.busy && !m.canceled && event.Kind == agent.Approval {
+			m.approval = &approval{preview: approvalPreview(event.Call), reply: event.Reply}
+			m.transcript.showPreview = true
+		}
+	case agent.Done:
+		m.busy, m.canceled = false, false
+		m.activity = "idle"
+		m.clearApproval()
+		clear(m.transcript.calls)
+	}
+}
+
+func (m *model) onKey(key tea.KeyPressMsg) tea.Cmd {
+	switch key.Keystroke() {
+	case "pgup":
+		m.scroll(-1)
+	case "pgdown":
+		m.scroll(1)
+	case "ctrl+c":
+		if m.busy && !m.canceled {
+			m.canceled = true
+			m.clearApproval()
+			m.agent.Interrupt()
+		}
+	default:
+		if m.approval != nil {
+			m.onApprovalKey(key)
+		} else if !m.busy {
+			return m.onInputKey(key)
+		}
+	}
+	return nil
+}
+
+func (m *model) onInputKey(key tea.KeyPressMsg) tea.Cmd {
+	switch key.Keystroke() {
+	case "alt+enter":
+		m.input.insert("\n")
+		return nil
+	case "enter":
+		return m.submit()
+	default:
+		m.input.onKey(key)
+		return nil
+	}
+}
+
+func (m *model) submit() tea.Cmd {
+	input := string(m.input.text)
+	switch strings.TrimSpace(input) {
+	case "":
+		return nil
+	case "/quit":
+		return tea.Quit
+	}
+
+	m.busy = true
+	if err := m.agent.Submit(agent.Input{Text: input}); err != nil {
+		m.busy = false
+		m.transcript.add(agent.Trace{Kind: "warn", Text: err.Error()})
+		m.transcript.follow = true
+		return nil
+	}
+	m.transcript.addUser(input)
+	m.transcript.follow = true
+	m.activity = "generating"
+	m.input = editor{}
+	return nil
+}
+
+func (m *model) onPaste(text string) {
+	switch {
+	case !m.busy:
+		text = strings.ReplaceAll(text, "\r\n", "\n")
+		m.input.insert(strings.ReplaceAll(text, "\r", "\n"))
+	case m.approval != nil && m.approval.denying:
+		m.approval.reason.insert(strings.Join(strings.Fields(text), " "))
+	}
+}
+
+// Run starts the terminal interface using the process terminal.
+func Run(a Agent) error {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	_, err := tea.NewProgram(newModel(ctx, a), tea.WithContext(ctx)).Run()
+	return err
+}

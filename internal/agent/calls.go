@@ -108,6 +108,9 @@ func (a *Agent) announceCall(call core.ToolCall) {
 }
 
 func (a *Agent) recordResult(result *core.ToolResult) turnStop {
+	if result.ArtifactID != "" {
+		result.Summary = "@" + result.ArtifactID + " · " + result.Summary
+	}
 	if err := a.log.Append(result); err != nil {
 		return failed(PersistenceError, fmt.Errorf("append tool result for %q: %w", result.CallID, err))
 	}

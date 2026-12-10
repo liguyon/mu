@@ -1,0 +1,247 @@
+package ui_test
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/liguyon/mu/internal/agent"
+	"github.com/liguyon/mu/internal/core"
+	"github.com/liguyon/mu/internal/ui"
+)
+
+func TestTurnTranscript(t *testing.T) {
+	t.Parallel()
+	d := openUI(t)
+	d.typeText("inspect")
+	d.key(tea.KeyEnter, tea.ModAlt)
+	d.typeText("two lines")
+	d.key(tea.KeyEnter, 0)
+	if len(d.agent.inputs) != 1 || d.agent.inputs[0].Text != "inspect\ntwo lines" {
+		t.Fatalf("submitted inputs = %+v, want one multiline input", d.agent.inputs)
+	}
+
+	d.typeText("queued")
+	d.key(tea.KeyEnter, 0)
+	d.event(agent.State{Activity: "generating"})
+	d.shows("generating")
+	d.event(agent.TextDelta{Text: "Found "})
+	d.event(agent.TextDelta{Text: "the cause."})
+	d.event(agent.ToolCall{CallID: "one", Description: "read sample.go 1-3"})
+	d.event(agent.ToolDone{CallID: "one", Summary: "3 lines"})
+	d.event(agent.ToolCall{CallID: "two", Description: "read missing.go"})
+	d.event(agent.ToolDone{CallID: "two", Summary: "file missing\nraw output", IsError: true})
+	d.event(agent.Trace{Kind: "stop", Text: "model finished"})
+	d.shows("inspect", "two lines", "Found the cause.", "stop: model finished")
+	d.hides("raw output", "queued")
+	d.toolPair("read sample.go 1-3", "3 lines")
+	d.toolPair("read missing.go", "file missing")
+
+	d.event(agent.State{Activity: "idle"})
+	d.typeText("still busy")
+	d.key(tea.KeyEnter, 0)
+	if len(d.agent.inputs) != 1 {
+		t.Fatalf("submitted inputs before Done = %+v, want only the first input", d.agent.inputs)
+	}
+	d.event(agent.Done{Reason: agent.ModelFinished})
+	d.shows("idle")
+	d.typeText("follow up")
+	d.key(tea.KeyEnter, 0)
+	if len(d.agent.inputs) != 2 || d.agent.inputs[1].Text != "follow up" {
+		t.Errorf("submitted inputs = %+v, want a fresh follow-up", d.agent.inputs)
+	}
+}
+
+func TestApproval(t *testing.T) {
+	t.Parallel()
+	t.Run("full bash command and allow once", func(t *testing.T) {
+		t.Parallel()
+		d := openUI(t)
+		reply := d.approval("bash", `{"command":"printf '%s\\n' first\nprintf '%s\\n' last"}`)
+		d.shows("approval", `printf '%s\n' first`, `printf '%s\n' last`)
+		d.typeText("y")
+		d.typeText("y")
+		d.hides(`printf '%s\n' last`)
+		checkReply(t, reply, agent.Answer{Allow: true})
+	})
+	t.Run("edit diff and denial reason", func(t *testing.T) {
+		t.Parallel()
+		d := openUI(t)
+		reply := d.approval("edit", `{"path":"sample.go","old_string":"return 1","new_string":"return 2"}`)
+		d.shows("sample.go", "-return 1", "+return 2")
+		d.typeText("n")
+		d.typeText("keep the old value")
+		d.key(tea.KeyEnter, 0)
+		checkReply(t, reply, agent.Answer{Reason: "keep the old value"})
+	})
+	t.Run("write preview and empty denial reason", func(t *testing.T) {
+		t.Parallel()
+		d := openUI(t)
+		reply := d.approval("write", `{"path":"sample.txt","content":"first\nsecond"}`)
+		d.shows("sample.txt", "first", "second")
+		d.typeText("n")
+		d.key(tea.KeyEnter, 0)
+		checkReply(t, reply, agent.Answer{})
+	})
+}
+
+func TestInterruptAndQuit(t *testing.T) {
+	t.Parallel()
+	d := openUI(t)
+	reply := d.approval("bash", `{"command":"echo unfinished"}`)
+	d.shows("echo unfinished")
+	d.key('c', tea.ModCtrl)
+	if d.agent.interrupts != 1 {
+		t.Fatalf("interrupt calls = %d, want one", d.agent.interrupts)
+	}
+	d.event(agent.Trace{Kind: "stop", Text: "user interrupt"})
+	d.event(agent.State{Activity: "idle"})
+	d.event(agent.Done{Reason: agent.UserInterrupt})
+	d.hides("echo unfinished")
+	select {
+	case answer := <-reply:
+		t.Errorf("interrupt sent an approval answer: %+v", answer)
+	default:
+	}
+
+	d.typeText("/quit")
+	msg := runCommand(t, d.key(tea.KeyEnter, 0))
+	if _, ok := msg.(tea.QuitMsg); !ok {
+		t.Errorf("/quit message = %T, want tea.QuitMsg", msg)
+	}
+	if len(d.agent.inputs) != 1 {
+		t.Errorf("/quit was submitted to the agent: %+v", d.agent.inputs)
+	}
+}
+
+type fakeAgent struct {
+	events     chan agent.Event
+	inputs     []agent.Input
+	interrupts int
+}
+
+func (a *fakeAgent) Events() <-chan agent.Event { return a.events }
+
+func (a *fakeAgent) Submit(input agent.Input) error {
+	a.inputs = append(a.inputs, input)
+	return nil
+}
+
+func (a *fakeAgent) Interrupt() { a.interrupts++ }
+
+type uiDriver struct {
+	t     *testing.T
+	model tea.Model
+	agent *fakeAgent
+	pump  tea.Cmd
+}
+
+func openUI(t *testing.T) *uiDriver {
+	t.Helper()
+	a := &fakeAgent{events: make(chan agent.Event, 1)}
+	t.Cleanup(func() { close(a.events) })
+	m := ui.New(a)
+	pump := m.Init()
+	m, _ = m.Update(tea.WindowSizeMsg{Width: 100, Height: 40})
+	return &uiDriver{t: t, model: m, agent: a, pump: pump}
+}
+
+func (d *uiDriver) typeText(s string) {
+	d.t.Helper()
+	for _, r := range s {
+		d.model, _ = d.model.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+}
+
+func (d *uiDriver) key(code rune, mod tea.KeyMod) tea.Cmd {
+	d.t.Helper()
+	var cmd tea.Cmd
+	d.model, cmd = d.model.Update(tea.KeyPressMsg{Code: code, Mod: mod})
+	return cmd
+}
+
+func (d *uiDriver) event(event agent.Event) {
+	d.t.Helper()
+	if d.pump == nil {
+		d.t.Fatalf("UI did not schedule an event read for %T", event)
+	}
+	d.agent.events <- event
+	d.model, d.pump = d.model.Update(runCommand(d.t, d.pump))
+}
+
+func (d *uiDriver) approval(name, arguments string) <-chan agent.Answer {
+	d.t.Helper()
+	d.typeText("try a tool")
+	d.key(tea.KeyEnter, 0)
+	d.event(agent.State{Activity: "awaiting approval"})
+	reply := make(chan agent.Answer, 2)
+	d.event(agent.Ask{
+		Kind: agent.Approval, Reply: reply,
+		Call: core.ToolCall{ID: "one", Name: name, Arguments: arguments},
+	})
+	return reply
+}
+
+func (d *uiDriver) shows(parts ...string) {
+	d.t.Helper()
+	content := d.model.View().Content
+	for _, part := range parts {
+		if !strings.Contains(content, part) {
+			d.t.Errorf("view %q does not contain %q", content, part)
+		}
+	}
+}
+
+func (d *uiDriver) hides(parts ...string) {
+	d.t.Helper()
+	content := d.model.View().Content
+	for _, part := range parts {
+		if strings.Contains(content, part) {
+			d.t.Errorf("view %q still contains %q", content, part)
+		}
+	}
+}
+
+func (d *uiDriver) toolPair(call, result string) {
+	d.t.Helper()
+	content := d.model.View().Content
+	start, end := strings.Index(content, call), strings.Index(content, result)
+	if start < 0 || end <= start || strings.Count(content[start:end], "\n") != 1 {
+		d.t.Errorf("view %q does not show %q and %q on consecutive lines", content, call, result)
+	}
+}
+
+func checkReply(t *testing.T, reply <-chan agent.Answer, want agent.Answer) {
+	t.Helper()
+	select {
+	case got := <-reply:
+		if got != want {
+			t.Errorf("reply = %+v, want %+v", got, want)
+		}
+	default:
+		t.Fatal("UI did not reply to the approval")
+	}
+	select {
+	case extra := <-reply:
+		t.Errorf("UI sent an extra approval reply: %+v", extra)
+	default:
+	}
+}
+
+func runCommand(t *testing.T, cmd tea.Cmd) tea.Msg {
+	t.Helper()
+	if cmd == nil {
+		t.Fatal("UI did not return a command")
+	}
+	result := make(chan tea.Msg, 1)
+	go func() { result <- cmd() }()
+	select {
+	case msg := <-result:
+		return msg
+	case <-time.After(2 * time.Second):
+		t.Fatal("UI command did not return")
+		return nil
+	}
+}

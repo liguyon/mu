@@ -1,0 +1,85 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/liguyon/mu/internal/agent"
+	"github.com/liguyon/mu/internal/config"
+	"github.com/liguyon/mu/internal/core"
+	"github.com/liguyon/mu/internal/ctxmgr"
+	"github.com/liguyon/mu/internal/server"
+	"github.com/liguyon/mu/internal/session"
+	"github.com/liguyon/mu/internal/tool"
+)
+
+const (
+	propsTimeout = 5 * time.Second
+	codingPrompt = "You are a coding agent working in the user's workspace. Inspect the relevant files, follow workspace instructions, and use the available tools to make and verify requested changes. Report the outcome briefly."
+)
+
+func start(ctx context.Context, workspace string) (*agent.Agent, error) {
+	cfg, err := config.Load()
+	if err != nil {
+		return nil, err
+	}
+	client := server.New(cfg.ServerURL)
+	propsCtx, cancel := context.WithTimeout(ctx, propsTimeout)
+	props, err := client.Props(propsCtx)
+	cancel()
+	if err != nil {
+		return nil, fmt.Errorf("connect to llama-server at %s: %w", cfg.ServerURL, err)
+	}
+	if props.Window < config.MinimumWindow {
+		return nil, fmt.Errorf("per-slot context window %d is below the required %d; increase --ctx-size or use fewer slots", props.Window, config.MinimumWindow)
+	}
+
+	window := config.Wq(props.Window, cfg.Ceiling, 0)
+	budget := ctxmgr.NewBudget(window)
+	head, err := buildHead(workspace)
+	if err != nil {
+		return nil, err
+	}
+	schemas, err := json.Marshal(tool.New(workspace, nil).Schemas(), json.Deterministic(true))
+	if err != nil {
+		return nil, fmt.Errorf("encode tool schemas: %w", err)
+	}
+
+	log, err := session.Create(workspace)
+	if err != nil {
+		return nil, fmt.Errorf("create session: %w", err)
+	}
+	if err := log.Append(&core.SessionStart{
+		Head:           head,
+		ToolSchemaHash: fmt.Sprintf("%x", sha256.Sum256(schemas)),
+		StartedAt:      time.Now().UTC(),
+		Model:          props.Model,
+		W:              props.Window,
+		Ceiling:        cfg.Ceiling,
+		Wq:             window,
+	}); err != nil {
+		return nil, fmt.Errorf("record session start: %w", err)
+	}
+	return agent.New(client, log, tool.New(workspace, log), agent.PromptPolicy{}, agent.Options{
+		Params:       core.Params{ChatTemplateKwargs: map[string]any{"enable_thinking": false}},
+		Budget:       budget,
+		IterationCap: cfg.IterationCap,
+	}), nil
+}
+
+func buildHead(workspace string) (string, error) {
+	data, err := os.ReadFile(filepath.Join(workspace, "AGENTS.md"))
+	if errors.Is(err, os.ErrNotExist) {
+		return codingPrompt, nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read workspace instructions: %w", err)
+	}
+	return codingPrompt + "\n\n# Workspace AGENTS.md\n\n" + string(data), nil
+}

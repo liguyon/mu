@@ -1,0 +1,260 @@
+package main
+
+import (
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/liguyon/mu/internal/agent"
+	"github.com/liguyon/mu/internal/core"
+	"github.com/liguyon/mu/internal/session"
+)
+
+func TestStartupWiresWorkspaceTurn(t *testing.T) {
+	const instruction = "Preserve the examples in this workspace."
+	const fileContent = "workspace fixture"
+
+	server := serveWorkspaceTurn(t, instruction, fileContent)
+	setStartupConfig(t, server.URL)
+	workspace := t.TempDir()
+	putFile(t, filepath.Join(workspace, "AGENTS.md"), instruction+"\n")
+	putFile(t, filepath.Join(workspace, "sample.txt"), fileContent+"\n")
+	a, err := start(t.Context(), workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The first request should use the snapshot captured at startup.
+	putFile(t, filepath.Join(workspace, "AGENTS.md"), "changed after startup\n")
+	if err := a.Submit(agent.Input{Text: "Inspect sample.txt"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := finishTurn(t, a); got != "Read the sample." {
+		t.Errorf("streamed prose = %q, want %q", got, "Read the sample.")
+	}
+	start := readSessionStart(t, workspace)
+	if start.Model != "startup-test" || start.W != 24576 || start.Ceiling != 16384 || start.Wq != 16384 {
+		t.Errorf("unexpected model and budget in session_start: %+v", start)
+	}
+	corePrompt, _, hasInstructions := strings.Cut(start.Head, instruction)
+	if !hasInstructions || strings.TrimSpace(corePrompt) == "" || start.ToolSchemaHash == "" {
+		t.Errorf("session_start is missing the core prompt, workspace instructions, or schema hash: %+v", start)
+	}
+}
+
+func TestStartupRejectsUnreachableServer(t *testing.T) {
+	server := httptest.NewServer(http.NotFoundHandler())
+	server.Close()
+	checkStartupFailure(t, server.URL, server.URL, "connect")
+}
+
+func TestStartupRejectsSmallWindow(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/props" {
+			t.Errorf("request to %s before the window check", r.URL.Path)
+		}
+		writeResponse(t, w, "application/json", `{"model_alias":"small","default_generation_settings":{"n_ctx":8192}}`)
+	}))
+	defer server.Close()
+	checkStartupFailure(t, server.URL, "8192", "16384", "--ctx-size")
+}
+
+func serveWorkspaceTurn(t *testing.T, instruction, fileContent string) *httptest.Server {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/props":
+			writeResponse(t, w, "application/json", `{"model_alias":"startup-test","default_generation_settings":{"n_ctx":24576}}`)
+		case "/tokenize":
+			writeResponse(t, w, "application/json", `{"tokens":[{"id":1,"piece":"fixture"}]}`)
+		case "/apply-template":
+			if req, ok := readTurnRequest(w, r); ok {
+				checkTurnRequest(t, req, instruction, fileContent)
+				writeResponse(t, w, "application/json", `{"prompt":"fixture"}`)
+			}
+		case "/v1/chat/completions":
+			if req, ok := readTurnRequest(w, r); ok {
+				checkTurnRequest(t, req, instruction, fileContent)
+				streamTurn(t, w, req)
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
+type turnRequest struct {
+	Messages  []turnMessage `json:"messages"`
+	Tools     []turnTool    `json:"tools"`
+	MaxTokens int           `json:"max_tokens"`
+}
+
+type turnMessage struct {
+	Role    core.Role `json:"role"`
+	Content string    `json:"content"`
+}
+
+type turnTool struct {
+	Function struct {
+		Name string `json:"name"`
+	} `json:"function"`
+}
+
+func readTurnRequest(w http.ResponseWriter, r *http.Request) (turnRequest, bool) {
+	var req turnRequest
+	if err := json.UnmarshalRead(r.Body, &req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return turnRequest{}, false
+	}
+	return req, true
+}
+
+func checkTurnRequest(t *testing.T, req turnRequest, instruction, fileContent string) {
+	t.Helper()
+	if req.MaxTokens != 2048 {
+		t.Errorf("max_tokens = %d, want the 16K tier reserve of 2048", req.MaxTokens)
+	}
+	if len(req.Messages) < 2 || req.Messages[0].Role != core.RoleSystem ||
+		!strings.Contains(req.Messages[0].Content, instruction) ||
+		strings.Contains(req.Messages[0].Content, "changed after startup") ||
+		req.Messages[1] != (turnMessage{Role: core.RoleUser, Content: "Inspect sample.txt"}) {
+		t.Errorf("request does not contain the frozen head followed by the user input: %+v", req.Messages)
+	}
+	if len(req.Messages) > 2 {
+		last := req.Messages[len(req.Messages)-1]
+		if last.Role != core.RoleTool || !strings.Contains(last.Content, fileContent) {
+			t.Errorf("follow-up request did not get the workspace read result: %+v", last)
+		}
+	}
+	var tools []string
+	for _, tool := range req.Tools {
+		tools = append(tools, tool.Function.Name)
+	}
+	slices.Sort(tools)
+	if !slices.Equal(tools, []string{"bash", "edit", "read", "write"}) {
+		t.Errorf("request tools = %q, want the four MVP tools", tools)
+	}
+}
+
+func streamTurn(t *testing.T, w http.ResponseWriter, req turnRequest) {
+	t.Helper()
+	const call = `{"choices":[{"index":0,"finish_reason":"tool_calls","delta":{"tool_calls":[{"index":0,"id":"read-1","type":"function","function":{"name":"read","arguments":"{\"path\":\"sample.txt\"}"}}]}}]}`
+	const prose = `{"choices":[{"index":0,"finish_reason":"stop","delta":{"content":"Read the sample."}}]}`
+	event := call
+	if len(req.Messages) > 2 {
+		event = prose
+	}
+	writeResponse(t, w, "text/event-stream", "data: "+event+"\n\ndata: [DONE]\n\n")
+}
+
+func finishTurn(t *testing.T, a *agent.Agent) string {
+	t.Helper()
+	wait := time.NewTimer(5 * time.Second)
+	defer wait.Stop()
+	var prose strings.Builder
+	for {
+		select {
+		case event := <-a.Events():
+			switch event := event.(type) {
+			case agent.Ask:
+				t.Error("workspace read unexpectedly requested approval")
+				event.Reply <- agent.Answer{}
+			case agent.TextDelta:
+				prose.WriteString(event.Text)
+			case agent.Trace:
+				t.Logf("%s: %s", event.Kind, event.Text)
+			case agent.Done:
+				if event.Reason != agent.ModelFinished {
+					t.Errorf("turn stopped with %q, want %q", event.Reason, agent.ModelFinished)
+				}
+				return prose.String()
+			}
+		case <-wait.C:
+			a.Interrupt()
+			t.Fatal("configured agent did not finish its turn")
+		}
+	}
+}
+
+func readSessionStart(t *testing.T, workspace string) *core.SessionStart {
+	t.Helper()
+	root := filepath.Join(workspace, ".mu", "sessions")
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("found %d sessions under %s, want one", len(entries), root)
+	}
+	log, err := session.Open(filepath.Join(root, entries[0].Name()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := log.Events()
+	if len(events) == 0 {
+		t.Fatal("session log is empty")
+	}
+	start, ok := events[0].(*core.SessionStart)
+	if !ok {
+		t.Fatalf("first event = %T, want *core.SessionStart", events[0])
+	}
+	return start
+}
+
+func checkStartupFailure(t *testing.T, url string, fragments ...string) {
+	t.Helper()
+	setStartupConfig(t, url)
+	workspace := t.TempDir()
+	a, err := start(t.Context(), workspace)
+	if err == nil || a != nil {
+		t.Fatalf("start() = (%v, %v), want an error and no agent", a, err)
+	}
+	for _, fragment := range fragments {
+		if !strings.Contains(err.Error(), fragment) {
+			t.Errorf("startup error = %q, want it to contain %q", err, fragment)
+		}
+	}
+	entries, err := os.ReadDir(filepath.Join(workspace, ".mu", "sessions"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Errorf("startup failure created %d sessions", len(entries))
+	}
+}
+
+func setStartupConfig(t *testing.T, url string) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	dir := filepath.Join(home, ".config", "mu")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	putFile(t, filepath.Join(dir, "config.toml"), fmt.Sprintf("server_url = %q\nceiling = 16384\n", url))
+}
+
+func putFile(t *testing.T, path, text string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func writeResponse(t *testing.T, w http.ResponseWriter, contentType, body string) {
+	t.Helper()
+	w.Header().Set("Content-Type", contentType)
+	if _, err := fmt.Fprint(w, body); err != nil {
+		t.Error(err)
+	}
+}
