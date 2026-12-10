@@ -4,6 +4,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,6 +17,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/liguyon/mu/internal/agent"
+	"github.com/liguyon/mu/internal/config"
 	"github.com/liguyon/mu/internal/core"
 	"github.com/liguyon/mu/internal/session"
 	"github.com/liguyon/mu/internal/ui"
@@ -149,6 +151,20 @@ func TestStartupRejectsSmallWindow(t *testing.T) {
 	}))
 	defer server.Close()
 	checkStartupFailure(t, server.URL, "8192", "16384", "--ctx-size")
+}
+
+func TestStartupReportsMinimumRawWindowForDefaultCeiling(t *testing.T) {
+	workspace := t.TempDir()
+	server, requests := serveStartupRequests(t, workspace, 16_384, http.StatusOK, probeReasoningSSE+probeFinish)
+	setStartupRequestConfig(t, server.URL, "budget", config.DefaultCeiling, nil)
+	a, _, err := startWithDiagnostics(t.Context(), workspace, io.Discard)
+	if a != nil || err == nil || !strings.Contains(err.Error(), "18724") {
+		t.Fatalf("startup agent = %t, error = %v; want minimum raw window 18724", a != nil, err)
+	}
+	if len(requests) != 0 {
+		t.Fatal("startup rendered or generated before validating the reduced window")
+	}
+	checkNoHeadSession(t, workspace)
 }
 
 func serveWorkspaceTurn(t *testing.T, instruction, fileContent string) *httptest.Server {

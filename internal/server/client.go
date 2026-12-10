@@ -69,6 +69,27 @@ func (c *Client) Render(ctx context.Context, req core.Request) (string, error) {
 	return result.Prompt, err
 }
 
+// StartupProbe sends a bounded completion probe and verifies an optional
+// marker in the concatenated reasoning deltas. Reasoning stays transient.
+func (c *Client) StartupProbe(ctx context.Context, req core.Request, marker string) error {
+	response, err := c.open(ctx, http.MethodPost, "/v1/chat/completions", requestBody(req, false))
+	if err != nil {
+		return err
+	}
+	defer closeBody(response.Body)
+	completion, reasoning, err := readStreamWithReasoning(ctx, response.Body, nil, nil)
+	if err != nil {
+		return fmt.Errorf("chat stream failed with reasoning context %q: %w", reasoning, err)
+	}
+	if completion.FinishReason == "" {
+		return fmt.Errorf("probe stream completed without a finish reason (reasoning context %q)", reasoning)
+	}
+	if marker != "" && !strings.Contains(reasoning, marker) {
+		return fmt.Errorf("reasoning marker %q missing from probe reasoning %q", marker, reasoning)
+	}
+	return nil
+}
+
 // Tokenize returns the ordered token IDs and their pieces.
 func (c *Client) Tokenize(ctx context.Context, text string) ([]core.Piece, error) {
 	var result struct {

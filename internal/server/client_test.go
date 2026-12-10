@@ -41,6 +41,19 @@ func TestPropsReplay(t *testing.T) {
 	}
 }
 
+func TestStartupProbeRejectsMissingFinishReason(t *testing.T) {
+	client := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		if _, err := io.WriteString(w, "data: [DONE]\n\n"); err != nil {
+			t.Errorf("write probe response: %v", err)
+		}
+	}))
+	err := client.StartupProbe(context.Background(), core.Request{}, "")
+	if err == nil || !strings.Contains(err.Error(), "finish reason") {
+		t.Fatalf("StartupProbe() error = %v, want missing finish reason", err)
+	}
+}
+
 func TestStartupRejectsSmallWindow(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+propsPath, replay(t, nil, jsonContent, fixturePropsWindow(t, "16383")))

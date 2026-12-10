@@ -20,6 +20,12 @@ import (
 )
 
 const propsTimeout = 5 * time.Second
+const startupProbeTimeout = 30 * time.Second
+
+const (
+	startupProbeInput = "What is 2 + 2?"
+	answerNowMessage  = "Answer now."
+)
 
 type startupResolver struct {
 	*session.Session
@@ -46,12 +52,21 @@ func startWithDiagnostics(ctx context.Context, workspace string, diagnostics io.
 		return nil, ui.FooterInfo{}, fmt.Errorf("per-slot context window %d is below the required %d; increase --ctx-size or use fewer slots", props.Window, config.MinimumWindow)
 	}
 
-	window := config.Wq(props.Window, cfg.Ceiling, 0)
+	window, reasoningBudget, err := startupWindow(cfg, props.Window)
+	if err != nil {
+		return nil, ui.FooterInfo{}, err
+	}
 	budget := ctxmgr.NewBudget(window)
-	params := core.Params{ChatTemplateKwargs: map[string]any{"enable_thinking": false}}
+	reasoningEnabled := cfg.Reasoning == config.ReasoningBudget
+	params := core.Params{ChatTemplateKwargs: map[string]any{"enable_thinking": reasoningEnabled}}
+	if reasoningEnabled {
+		params.ReasoningBudget = &reasoningBudget
+		params.ReasoningBudgetMessage = answerNowMessage
+	}
 	resolver := &startupResolver{}
 	runner := tool.New(workspace, resolver)
-	req := core.Request{Params: params, Tools: runner.Schemas(), MaxTokens: budget.Reserve}
+	completionLimit := budget.Reserve + reasoningBudget
+	req := core.Request{Params: params, Tools: runner.Schemas(), MaxTokens: completionLimit}
 	head, err := buildHead(ctx, client, workspace, req, diagnostics)
 	if err != nil {
 		return nil, ui.FooterInfo{}, err
@@ -61,6 +76,19 @@ func startWithDiagnostics(ctx context.Context, workspace string, diagnostics io.
 	if head.tokens.total > headLimit {
 		return nil, ui.FooterInfo{}, fmt.Errorf("session head exceeds its token cap (%s)", report)
 	}
+	probe := req
+	probe.Messages = []core.Message{{Role: core.RoleSystem, Content: head.system}, {Role: core.RoleUser, Content: startupProbeInput}}
+	probe.MaxTokens = 1
+	if reasoningEnabled {
+		probe.Params.ReasoningBudget = new(1)
+		probe.MaxTokens = 48
+	}
+	probeCtx, cancelProbe := context.WithTimeout(ctx, startupProbeTimeout)
+	if probeErr := startupProbe(probeCtx, client, probe, reasoningEnabled); probeErr != nil {
+		cancelProbe()
+		return nil, ui.FooterInfo{}, fmt.Errorf("startup probe: %w", probeErr)
+	}
+	cancelProbe()
 	if _, reportErr := fmt.Fprintf(diagnostics, "Session head (%s)\n", report); reportErr != nil {
 		return nil, ui.FooterInfo{}, fmt.Errorf("report session head budget: %w", reportErr)
 	}
@@ -70,13 +98,14 @@ func startWithDiagnostics(ctx context.Context, workspace string, diagnostics io.
 		return nil, ui.FooterInfo{}, fmt.Errorf("create session: %w", err)
 	}
 	if err := log.Append(&core.SessionStart{
-		Head:           head.system,
-		ToolSchemaHash: head.schemaHash,
-		StartedAt:      time.Now().UTC(),
-		Model:          props.Model,
-		W:              props.Window,
-		Ceiling:        cfg.Ceiling,
-		Wq:             window,
+		Head:            head.system,
+		ToolSchemaHash:  head.schemaHash,
+		RequestSettings: &core.RequestSettings{Params: params, MaxTokens: completionLimit},
+		StartedAt:       time.Now().UTC(),
+		Model:           props.Model,
+		W:               props.Window,
+		Ceiling:         cfg.Ceiling,
+		Wq:              window,
 	}); err != nil {
 		return nil, ui.FooterInfo{}, fmt.Errorf("record session start: %w", err)
 	}
@@ -84,10 +113,46 @@ func startWithDiagnostics(ctx context.Context, workspace string, diagnostics io.
 	return agent.New(client, log, runner, policy.ForWorkspace(workspace), agent.Options{
 		Params:       params,
 		Budget:       budget,
+		MaxTokens:    completionLimit,
 		IterationCap: cfg.IterationCap,
 		ToolCallCap:  cfg.ToolCallCap,
 	}), ui.FooterInfo{
 		Workspace: workspace, Model: props.Model, Quant: props.Quant, Wq: window,
 		PromptCap: budget.PromptCap, FoldTrigger: config.FoldTrigger(window),
 	}, nil
+}
+
+func startupWindow(cfg config.Config, serverWindow int) (int, int, error) {
+	reasoningBudget := cfg.ReasoningBudget(serverWindow)
+	window := config.Wq(serverWindow, cfg.Ceiling, reasoningBudget)
+	if cfg.Reasoning != config.ReasoningBudget || window >= config.MinimumWindow {
+		return window, reasoningBudget, nil
+	}
+	neededWindow := config.MinimumWindow + cfg.ReasoningBudget(config.MinimumWindow)
+	for {
+		next := config.MinimumWindow + cfg.ReasoningBudget(neededWindow)
+		if next == neededWindow {
+			break
+		}
+		neededWindow = next
+	}
+	return 0, 0, fmt.Errorf("reported per-slot context window %d leaves working window %d after reserving reasoning budget %d; need at least %d raw tokens to leave the required %d-token working window (increase --ctx-size or use fewer slots)", serverWindow, window, reasoningBudget, neededWindow, config.MinimumWindow)
+}
+
+func startupProbe(ctx context.Context, client *server.Client, probe core.Request, requireReasoning bool) error {
+	prompt, err := client.Render(ctx, probe)
+	if err != nil {
+		return fmt.Errorf("render: %w", err)
+	}
+	if _, err := client.Tokenize(ctx, prompt); err != nil {
+		return fmt.Errorf("tokenize: %w", err)
+	}
+	marker := ""
+	if requireReasoning {
+		marker = answerNowMessage
+	}
+	if err := client.StartupProbe(ctx, probe, marker); err != nil {
+		return fmt.Errorf("completion: %w", err)
+	}
+	return nil
 }

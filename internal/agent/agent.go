@@ -74,6 +74,7 @@ func (PromptPolicy) Check(call core.ToolCall) Verdict {
 type Options struct {
 	Params       core.Params
 	Budget       ctxmgr.Budget
+	MaxTokens    int
 	IterationCap int
 	ToolCallCap  int
 }

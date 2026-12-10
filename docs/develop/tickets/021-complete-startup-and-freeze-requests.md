@@ -39,4 +39,6 @@
 
 - Use the pinned fixture's `What is 2 + 2?` prompt and `Answer now.` marker. Give the default-off probe a one-token output limit. In budget mode reserve one reasoning token for capability detection and allow up to 48 completion tokens, as in the pinned capture. Both probe modes use slot zero and the actual tool schemas. The short probe settings are diagnostic and are discarded before live generation.
 - Keep the existing sampling overrides unset so the wire request preserves server defaults. Record the request settings as supplied by the harness. Preserve the existing schema fingerprint encoding and the flat head and schema hash fields in session-start JSON.
+- Bound the full startup probe render, tokenization and completion sequence to 30 seconds, using the caller's context as the parent.
+- Calculate the minimum raw window for a valid budget configuration to a fixed point because the reasoning allowance can grow with the required raw window.
 - Item 12 covers live reasoning display and enforcement. Item 13 covers broader replay compilation and folds. Item 17 covers lifecycle callers.

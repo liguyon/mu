@@ -82,7 +82,11 @@ func (a *Agent) iterate(ctx context.Context, state *turnState) turnStop {
 	}
 	budget := a.options.Budget
 	req := ctxmgr.Compile(a.log.Events())
-	req.Params, req.Tools, req.MaxTokens = a.options.Params, a.schemas, budget.Reserve
+	maxTokens := a.options.MaxTokens
+	if maxTokens <= 0 {
+		maxTokens = budget.Reserve
+	}
+	req.Params, req.Tools, req.MaxTokens = a.options.Params, a.schemas, maxTokens
 	a.events <- State{Activity: "generating"}
 	prompt, err := a.model.Render(ctx, req)
 	if err != nil {

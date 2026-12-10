@@ -39,8 +39,9 @@ type chunk struct {
 	Choices []struct {
 		Finish string `json:"finish_reason"`
 		Delta  struct {
-			Content string `json:"content"`
-			Calls   []struct {
+			Content          string `json:"content"`
+			ReasoningContent string `json:"reasoning_content"`
+			Calls            []struct {
 				Function functionCall `json:"function"`
 				ID       string       `json:"id"`
 				Index    int          `json:"index"`
@@ -55,7 +56,7 @@ type streamResult struct {
 	completion core.Completion
 }
 
-func (s *streamResult) add(c chunk, onDelta func(core.Delta)) {
+func (s *streamResult) add(c chunk, onDelta func(core.Delta), onReasoning func(string)) {
 	delta := c.measurements()
 	if delta.Usage != nil {
 		s.completion.Usage = *delta.Usage
@@ -64,6 +65,9 @@ func (s *streamResult) add(c chunk, onDelta func(core.Delta)) {
 		s.completion.Timings = *delta.Timings
 	}
 	for _, choice := range c.Choices {
+		if reasoning := choice.Delta.ReasoningContent; reasoning != "" && onReasoning != nil {
+			onReasoning(reasoning)
+		}
 		if choice.Finish != "" {
 			s.completion.FinishReason = choice.Finish
 		}
@@ -120,33 +124,42 @@ func (c *Client) Stream(ctx context.Context, req core.Request, onDelta func(core
 }
 
 func readStream(ctx context.Context, body io.Reader, onDelta func(core.Delta)) (core.Completion, error) {
+	completion, _, err := readStreamWithReasoning(ctx, body, onDelta, nil)
+	return completion, err
+}
+
+func readStreamWithReasoning(ctx context.Context, body io.Reader, onDelta func(core.Delta), onReasoning func(string)) (core.Completion, string, error) {
 	result := streamResult{calls: make(map[int]core.ToolCall)}
+	var reasoning strings.Builder
+	if onReasoning == nil {
+		onReasoning = func(fragment string) { reasoning.WriteString(fragment) }
+	}
 	reader := bufio.NewReader(body)
 	for {
 		event, err := readEvent(reader)
 		if ctx.Err() != nil {
-			return core.Completion{}, ctx.Err()
+			return core.Completion{}, reasoning.String(), ctx.Err()
 		}
 		if err != nil {
-			return core.Completion{}, fmt.Errorf("read chat stream: %w", err)
+			return core.Completion{}, reasoning.String(), fmt.Errorf("read chat stream: %w", err)
 		}
 		if event == "[DONE]" {
 			break
 		}
 		var c chunk
 		if err := json.Unmarshal([]byte(event), &c); err != nil {
-			return core.Completion{}, fmt.Errorf("decode chat event: %w", err)
+			return core.Completion{}, reasoning.String(), fmt.Errorf("decode chat event: %w", err)
 		}
 		if c.Error != nil {
-			return core.Completion{}, fmt.Errorf("chat stream: %s", c.Error.Message)
+			return core.Completion{}, reasoning.String(), fmt.Errorf("chat stream: %s", c.Error.Message)
 		}
-		result.add(c, onDelta)
+		result.add(c, onDelta, onReasoning)
 	}
 	result.completion.Content = result.prose.String()
 	for _, index := range slices.Sorted(maps.Keys(result.calls)) {
 		result.completion.ToolCalls = append(result.completion.ToolCalls, result.calls[index])
 	}
-	return result.completion, nil
+	return result.completion, reasoning.String(), nil
 }
 
 func readEvent(reader *bufio.Reader) (string, error) {
