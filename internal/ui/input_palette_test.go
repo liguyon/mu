@@ -35,7 +35,7 @@ func TestInputPaletteRefreshesCachedRows(t *testing.T) {
 			d.model, _ = d.model.Update(tea.BackgroundColorMsg{Color: theme.background})
 		}
 		rows := strings.Split(d.model.View().Content, "\n")
-		for i, want := range []string{"› 12345", "界", "", "last", "›"} {
+		for i, want := range []string{"› 12345", "  界", "", "  last", "›"} {
 			row := rows[i]
 			if i == 4 {
 				row = rows[len(rows)-5]

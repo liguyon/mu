@@ -46,7 +46,7 @@ func (t *transcript) addUser(text string) {
 	t.closeReasoning()
 	t.reasoningText = ""
 	t.reasoningTokens, t.reasoningBudget = 0, 0
-	t.blocks = append(t.blocks, block{kind: userKind, text: "› " + text})
+	t.blocks = append(t.blocks, block{kind: userKind, text: text})
 }
 
 func (t *transcript) closeReasoning() { t.reasoningOpen = false }
@@ -141,7 +141,7 @@ func (t *transcript) expandApproval(call core.ToolCall) {
 	if b.text == "" {
 		b.text = call.Name
 	}
-	b.approvalHeader = "? " + call.Name + " · needs approval"
+	b.approvalHeader = call.Name + " · needs approval"
 	b.preview, b.lines = approvalPreview(call), nil
 	t.showPreview = true
 }
@@ -193,11 +193,43 @@ func (t *transcript) lines(width int, lightBackground bool) []string {
 }
 
 func (b block) render(width int, lightBackground bool) []string {
+	gutter := 0
+	if width >= 3 {
+		gutter = 2
+	}
+	contentWidth := width - gutter
+	marker, rows := b.renderContent(contentWidth)
+	for i := range rows {
+		rows[i] = ansi.Truncate(rows[i], contentWidth, "…")
+		if gutter != 0 {
+			rows[i] = "  " + rows[i]
+		}
+	}
+	if gutter != 0 && marker != "" {
+		rows[0] = marker + rows[0][1:]
+	}
+	switch b.kind {
+	case userKind:
+		styleInputRows(rows, width, lightBackground)
+	case traceKind, reasoningKind:
+		for i := range rows {
+			rows[i] = traceStyle.Render(rows[i])
+		}
+	}
+	return rows
+}
+
+func (b block) renderContent(width int) (marker string, rows []string) {
 	text := terminalText(b.text)
 	switch b.kind {
 	case toolKind:
+		prefix := ""
+		const treePrefix = "  └ "
+		if width > ansi.StringWidth(treePrefix) {
+			prefix = treePrefix
+		}
 		if b.approvalHeader != "" {
-			return renderApproval(b.approvalHeader, b.preview, width)
+			return "?", renderApproval(b.approvalHeader, b.preview, prefix, width)
 		}
 		name, args, hasArgs := strings.Cut(text, " ")
 		if hasArgs {
@@ -206,28 +238,20 @@ func (b block) render(width int, lightBackground bool) []string {
 		result := terminalText(b.result)
 		if b.status == "" {
 			result = "…"
-		} else {
-			name = b.status + " " + name
 		}
-		return []string{fitLine(name, width), fitLine("  └ "+result, width)}
+		return b.status, []string{fitLine(name, width), fitLine(prefix+result, width)}
 	case traceKind:
-		return []string{traceStyle.Render(fitLine(text, width))}
+		return "~", []string{fitLine(text, width)}
 	case reasoningKind:
-		return strings.Split(traceStyle.Render(ansi.Wrap(text, width, "")), "\n")
+		return "", strings.Split(ansi.Wrap(text, width, ""), "\n")
 	case userKind:
-		lines := strings.Split(ansi.Hardwrap(text, width, true), "\n")
-		styleInputRows(lines, width, lightBackground)
-		return lines
+		return "›", strings.Split(ansi.Hardwrap(text, width, true), "\n")
 	default:
-		return strings.Split(ansi.Wrap(text, width, ""), "\n")
+		return "•", strings.Split(ansi.Wrap(text, width, ""), "\n")
 	}
 }
 
-func renderApproval(header, preview string, width int) []string {
-	prefix := "  └ "
-	if width < 6 {
-		prefix = ""
-	}
+func renderApproval(header, preview, prefix string, width int) []string {
 	indent := strings.Repeat(" ", ansi.StringWidth(prefix))
 	lines := strings.Split(ansi.Hardwrap(terminalText(preview), width-len(indent), true), "\n")
 	for i := range lines {
