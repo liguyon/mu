@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/liguyon/mu/internal/agent"
 	"github.com/liguyon/mu/internal/config"
@@ -14,10 +16,22 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "run" {
+		os.Exit(runDelegatedCommand(os.Args[2:]))
+	}
+
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+}
+
+func runDelegatedCommand(args []string) int {
+	// Report a broken stdout pipe through the normal write-error path.
+	signal.Ignore(syscall.SIGPIPE)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return runDelegated(ctx, args, os.Stdin, os.Stdout, os.Stderr)
 }
 
 func run() error {

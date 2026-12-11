@@ -4,13 +4,13 @@ An agent in another harness can delegate a task to a local mu agent, receive a r
 
 ## CLI invocation
 
-`mu` opens the interactive TUI. `mu run` accepts one task as a positional argument or reads the entire task from stdin when the argument is omitted. Stdin is read to EOF. A fresh invocation creates a normal workspace session. To send a follow-up, invoke `mu run --resume <session-id>` with one new message through the same input mechanism.
+`mu` opens the interactive TUI. `mu run` accepts one task as a positional argument or reads the entire task from stdin when the argument is omitted. Mu preserves the task verbatim, including leading slashes and trailing newlines. Use `--` before a positional task that starts with `-`. A fresh invocation creates a normal workspace session. To send a follow-up, invoke `mu run --resume <session-id>` with one new message through the same input mechanism.
 
 Delegated execution requires no terminal interaction. It uses the same workspace configuration, model, tools, skill resolution, and approval policy as interactive execution.
 
 ## Session continuity
 
-Session IDs are opaque and scoped to the current workspace. Both entry points can reopen the same session once its writer releases the lock. A delegated resume opens only the requested session and reports `session_busy` if another process owns it, including an idle TUI. An unknown ID is a failure.
+Session IDs are opaque and scoped to the current workspace. Both entry points can reopen the same session once its writer releases the lock. A delegated resume opens only the requested session and reports `session_busy` if another process owns it, including an idle TUI. An unknown ID reports `session_not_found`.
 
 Supplying the ID authorizes session activation and any associated prefill. Interactive resume keeps its prefill preview and confirmation. Both entry points share replay, recorded request settings, compatibility checks, and recovery of interrupted tool calls. The current approval policy applies to tool calls on every turn.
 
@@ -24,15 +24,17 @@ Permission from the parent harness to launch mu covers process launch. Relaying 
 
 ## Result contract
 
-Stdout carries one JSON result per invocation. Diagnostics go to stderr. The result carries a stable outcome code and includes the session ID whenever an active session was established.
+Stdout carries one newline-terminated JSON object. Diagnostics go to stderr. Every result has an `outcome` string and includes a `session_id` string once startup has activated a session.
 
-| Outcome | Result contents |
-| --- | --- |
-| Turn finished | The final assistant answer and whether it was truncated by the output limit. The answer can report that the delegated task is incomplete. |
-| `approval_required` | The prepared action and the approval explanation. The turn was interrupted and partial work may exist. |
-| Run failed | A specific failure reason, such as `session_busy`. |
+| `outcome` | Additional fields | Exit status |
+| --- | --- | --- |
+| `finished` | `answer` (string) and `truncated` (boolean). Both fields are always present, including when the answer is empty. | 0 |
+| `approval_required` | `action` (object with string fields `id`, `name`, and `arguments`) and `explanation` (string). The arguments string contains the prepared tool arguments. | 1 |
+| `failed` | `reason` (machine-readable string). | 1 |
 
-Exit zero means the turn finished. Approval stops and failures use a nonzero exit status, with the JSON outcome identifying the condition. The final answer comes from the turn's terminal outcome, since live text can span several model requests. Cancellation interrupts the active operation and lets the agent finalize pending records. The CLI closes the session and releases its writer lock before publishing the result.
+CLI and session failures use `invalid_input`, `stdin_error`, `workspace_error`, `startup_error`, `session_not_found`, `session_busy`, `submit_error`, `shutdown_error`, and `internal_error`. Turn stops use `cancelled`, `iteration_cap`, `context_full`, `server_error`, `token_count_error`, `persistence_error`, `tool_loop`, `empty_response`, `repeated_truncation`, and `reasoning_overrun`. Unexpected terminal events and interactive requests during delegation report `internal_error`.
+
+The answer comes from the terminal model completion. SIGINT and SIGTERM cancel startup, stdin reading, or an active turn. For an active turn, mu waits for the agent to finalize pending records. Mu closes the session and releases its writer lock before publishing the result. A close error reports `shutdown_error` and includes the active session ID. If writing the result fails, mu reports the error to stderr and exits with status 1.
 
 ## Architecture
 

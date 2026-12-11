@@ -66,6 +66,9 @@ func Create(workspace string) (*Session, error) {
 // ErrBusy indicates that another writer holds the session lock.
 var ErrBusy = errors.New("session writer busy")
 
+// ErrNotFound indicates that the requested session directory is absent.
+var ErrNotFound = errors.New("session not found")
+
 // OpenByID opens an existing session by its literal workspace directory name.
 func OpenByID(workspace, id string) (*Session, error) {
 	if id == "" || id == "." || id == ".." || filepath.IsAbs(id) || strings.ContainsAny(id, "/\\\x00") {
@@ -74,7 +77,7 @@ func OpenByID(workspace, id string) (*Session, error) {
 	dir := filepath.Join(workspace, ".mu", "sessions", id)
 	entry, err := os.Lstat(dir)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("session %q not found: %w", id, err)
+		return nil, fmt.Errorf("session %q: %w: %w", id, ErrNotFound, err)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("inspect session %q: %w", id, err)

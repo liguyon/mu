@@ -1,0 +1,408 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"testing/iotest"
+	"time"
+
+	"github.com/liguyon/mu/internal/agent"
+	"github.com/liguyon/mu/internal/core"
+	"github.com/liguyon/mu/internal/session"
+)
+
+func TestDelegatedInput(t *testing.T) {
+	for _, tc := range []struct {
+		name, stdin, id, task, reason string
+		args                          []string
+	}{
+		{name: "argument verbatim", args: []string{" /literal "}, stdin: "ignored", task: " /literal "},
+		{name: "stdin to EOF", stdin: "one\ntwo\n\n", task: "one\ntwo\n\n"},
+		{name: "option terminator", args: []string{"--resume", "opaque id", "--", "-task"}, id: "opaque id", task: "-task"},
+		{name: "resume from stdin", args: []string{"--resume", "opaque id"}, stdin: "/literal\n", id: "opaque id", task: "/literal\n"},
+		{name: "unknown option", args: []string{"--unknown"}, reason: "invalid_input"},
+		{name: "extra positional", args: []string{"one", "two"}, reason: "invalid_input"},
+		{name: "misplaced resume", args: []string{"task", "--resume", "id"}, reason: "invalid_input"},
+		{name: "missing resume ID", args: []string{"--resume"}, reason: "invalid_input"},
+		{name: "empty resume ID", args: []string{"--resume", ""}, reason: "invalid_input"},
+		{name: "empty argument", args: []string{""}, stdin: "ignored", reason: "invalid_input"},
+		{name: "blank stdin", stdin: " \n\t", reason: "invalid_input"},
+		{name: "read error", reason: "stdin_error"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var stdin io.Reader = strings.NewReader(tc.stdin)
+			if tc.reason == "stdin_error" {
+				stdin = iotest.ErrReader(errors.New("stdin broken"))
+			}
+			if tc.reason != "" {
+				var stdout, stderr bytes.Buffer
+				status := runDelegated(t.Context(), tc.args, stdin, &stdout, &stderr)
+				checkDelegatedResult(t, status, stdout.Bytes(), delegatedFailure("", tc.reason))
+				if stderr.Len() == 0 {
+					t.Error("missing input diagnostic")
+				}
+				return
+			}
+			id, task, reason, err := delegatedInput(t.Context(), tc.args, stdin)
+			if err != nil || reason != "" || id != tc.id || task != tc.task {
+				t.Fatalf("input = (%q, %q, %q, %v), want (%q, %q)", id, task, reason, err, tc.id, tc.task)
+			}
+		})
+	}
+}
+
+func TestDelegatedCancelsOpenStdin(t *testing.T) {
+	stdin, writer := io.Pipe()
+	defer func() {
+		if err := writer.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var stdout bytes.Buffer
+	done := make(chan int, 1)
+	go func() { done <- runDelegated(ctx, nil, stdin, &stdout, io.Discard) }()
+	// This succeeds only once the adapter is reading, while EOF is withheld.
+	if _, err := io.WriteString(writer, "partial task"); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	checkDelegatedResult(t, waitDelegated(t, done), stdout.Bytes(), delegatedFailure("", "cancelled"))
+}
+
+func TestDelegatedFreshAndResume(t *testing.T) {
+	workspace := t.TempDir()
+	t.Chdir(workspace)
+	const first = "/literal task"
+	const second = "follow up\nwith detail\n\n"
+	const final = "Final answer."
+	putFile(t, filepath.Join(workspace, "sample.txt"), "fixture")
+	requests := make(chan []turnMessage, 6)
+	server := serveDelegatedTurns(t, func(w http.ResponseWriter, _ *http.Request, req turnRequest) {
+		requests <- req.Messages
+		switch len(req.Messages) {
+		case 2:
+			const early = `{"choices":[{"index":0,"finish_reason":"tool_calls","delta":{"content":"Earlier text.","tool_calls":[{"index":0,"id":"read-1","type":"function","function":{"name":"read","arguments":"{\"path\":\"sample.txt\"}"}}]}}]}`
+			writeDelegatedChunk(t, w, early)
+		case 4:
+			const finish = `{"choices":[{"index":0,"finish_reason":"stop","delta":{"content":"Final answer."}}]}`
+			writeDelegatedChunk(t, w, finish)
+		default:
+			const truncated = `{"choices":[{"index":0,"finish_reason":"length","delta":{}}]}`
+			writeDelegatedChunk(t, w, truncated)
+		}
+	})
+	setStartupConfig(t, server.URL)
+	var id string
+	for _, resume := range []bool{false, true} {
+		args := []string{first}
+		want := delegatedResult{Outcome: "finished", Answer: new(final), Truncated: new(false)}
+		if resume {
+			args = []string{"--resume", id}
+			want.Answer, want.Truncated = new(""), new(true)
+		}
+		var stdout bytes.Buffer
+		writer := delegatedWriter(func(data []byte) (int, error) {
+			var result delegatedResult
+			if err := json.Unmarshal(data, &result); err != nil {
+				t.Fatal(err)
+			}
+			checkDelegatedLock(t, workspace, result.SessionID)
+			return stdout.Write(data)
+		})
+		status := runDelegated(t.Context(), args, strings.NewReader(second), writer, io.Discard)
+		if !resume {
+			id = delegatedID(t, stdout.Bytes())
+		}
+		want.SessionID = id
+		checkDelegatedResult(t, status, stdout.Bytes(), want)
+	}
+	checkDelegatedReplay(t, requests, first, final, second)
+	log := checkDelegatedLock(t, workspace, id)
+	var users []string
+	for _, event := range log.Events() {
+		if user, ok := event.(*core.User); ok {
+			users = append(users, user.Text)
+		}
+	}
+	if !reflect.DeepEqual(users, []string{first, second}) {
+		t.Errorf("recorded users = %q", users)
+	}
+}
+
+func checkDelegatedReplay(t *testing.T, requests <-chan []turnMessage, first, final, second string) {
+	t.Helper()
+	if len(requests) != 3 {
+		t.Fatalf("model requests = %d, want two completions before resume and one after", len(requests))
+	}
+	firstRequest, toolRequest, resumedRequest := <-requests, <-requests, <-requests
+	if len(firstRequest) != 2 || firstRequest[1] != (turnMessage{Role: core.RoleUser, Content: first}) ||
+		len(toolRequest) != 4 || len(resumedRequest) != 6 || !reflect.DeepEqual(resumedRequest[:4], toolRequest) ||
+		resumedRequest[4] != (turnMessage{Role: core.RoleAssistant, Content: final}) ||
+		resumedRequest[5] != (turnMessage{Role: core.RoleUser, Content: second}) {
+		t.Fatalf("unexpected conversation across requests: %v / %v / %v", firstRequest, toolRequest, resumedRequest)
+	}
+}
+
+func TestDelegatedApproval(t *testing.T) {
+	workspace := t.TempDir()
+	t.Chdir(workspace)
+	const arguments = `{"command":"touch approval-marker"}`
+	server := serveApprovalCalls(t, map[string]core.ToolCall{"create": {Name: "bash", Arguments: arguments}})
+	setStartupConfig(t, server.URL)
+	var stdout bytes.Buffer
+	status := runDelegated(t.Context(), []string{"create"}, nil, &stdout, io.Discard)
+	id := delegatedID(t, stdout.Bytes())
+	checkDelegatedResult(t, status, stdout.Bytes(), delegatedResult{
+		Outcome: "approval_required", SessionID: id,
+		Action:      &core.ToolCall{ID: "call-2", Name: "bash", Arguments: arguments},
+		Explanation: new("The current workspace policy requires approval for this tool call."),
+	})
+	checkDelegatedLock(t, workspace, id)
+	if _, err := os.Stat("approval-marker"); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("blocked action reached the filesystem: %v", err)
+	}
+}
+
+func TestDelegatedActivationFailure(t *testing.T) {
+	workspace := t.TempDir()
+	t.Chdir(workspace)
+	setStartupConfig(t, "http://127.0.0.1:1")
+	log, err := session.Create(workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := filepath.Base(log.Directory())
+
+	check := func(args []string, reason string) {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		status := runDelegated(t.Context(), args, nil, &stdout, &stderr)
+		checkDelegatedResult(t, status, stdout.Bytes(), delegatedFailure("", reason))
+		if stderr.Len() == 0 {
+			t.Error("missing activation diagnostic")
+		}
+	}
+	check([]string{"task"}, "startup_error")
+	check([]string{"--resume", "missing", "task"}, "session_not_found")
+	check([]string{"--resume", id, "task"}, "session_busy")
+	if err := log.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(log.Directory(), "events.jsonl")); err != nil {
+		t.Fatal(err)
+	}
+	check([]string{"--resume", id, "task"}, "startup_error")
+}
+
+func TestDelegatedTurnAndShutdownFailure(t *testing.T) {
+	for _, tc := range []struct {
+		reason, diagnostic string
+		breakLock          bool
+	}{
+		{reason: "server_error", diagnostic: "fixture turn failure"},
+		{reason: "shutdown_error", diagnostic: "close session", breakLock: true},
+	} {
+		t.Run(tc.reason, func(t *testing.T) {
+			workspace := t.TempDir()
+			t.Chdir(workspace)
+			server := serveDelegatedTurns(t, func(w http.ResponseWriter, _ *http.Request, _ turnRequest) {
+				if tc.breakLock {
+					locks, err := filepath.Glob(filepath.Join(workspace, ".mu", "sessions", "*", "session.lock"))
+					if err != nil || len(locks) != 1 {
+						t.Errorf("locks = %v, error = %v", locks, err)
+					} else if err := os.Remove(locks[0]); err != nil {
+						t.Error(err)
+					}
+					const finish = `{"choices":[{"index":0,"finish_reason":"stop","delta":{"content":"Done."}}]}`
+					writeDelegatedChunk(t, w, finish)
+					return
+				}
+				http.Error(w, "fixture turn failure", http.StatusBadRequest)
+			})
+			setStartupConfig(t, server.URL)
+			var stdout, stderr bytes.Buffer
+			status := runDelegated(t.Context(), []string{"task"}, nil, &stdout, &stderr)
+			id := delegatedID(t, stdout.Bytes())
+			checkDelegatedResult(t, status, stdout.Bytes(), delegatedFailure(id, tc.reason))
+			if !strings.Contains(stderr.String(), tc.diagnostic) {
+				t.Errorf("diagnostics = %q, want %q", stderr.String(), tc.diagnostic)
+			}
+			checkDelegatedLock(t, workspace, id)
+		})
+	}
+}
+
+func TestDelegatedCancelsBlockedRequest(t *testing.T) {
+	workspace := t.TempDir()
+	t.Chdir(workspace)
+	started := make(chan struct{})
+	server := serveDelegatedTurns(t, func(w http.ResponseWriter, r *http.Request, _ turnRequest) {
+		close(started)
+		select {
+		case <-r.Context().Done():
+		case <-time.After(5 * time.Second):
+			http.Error(w, "request was not cancelled", http.StatusInternalServerError)
+		}
+	})
+	setStartupConfig(t, server.URL)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var stdout bytes.Buffer
+	done := make(chan int, 1)
+	go func() { done <- runDelegated(ctx, []string{"task"}, nil, &stdout, io.Discard) }()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("model request did not start")
+	}
+	cancel()
+	status := waitDelegated(t, done)
+	id := delegatedID(t, stdout.Bytes())
+	checkDelegatedResult(t, status, stdout.Bytes(), delegatedFailure(id, "cancelled"))
+	checkDelegatedLock(t, workspace, id)
+}
+
+func TestDelegatedStdoutFailure(t *testing.T) {
+	var stderr bytes.Buffer
+	writes := 0
+	writer := delegatedWriter(func([]byte) (int, error) {
+		writes++
+		return 0, errors.New("stdout broken")
+	})
+	status := runDelegated(t.Context(), []string{""}, nil, writer, &stderr)
+	if writes != 1 || status != 1 || !strings.Contains(stderr.String(), "write result: stdout broken") {
+		t.Errorf("writes = %d, exit = %d, diagnostics = %q", writes, status, stderr.String())
+	}
+}
+
+func TestDelegatedStopCodes(t *testing.T) {
+	for reason, code := range map[agent.StopReason]string{
+		agent.UserInterrupt:      "cancelled",
+		agent.IterationCap:       "iteration_cap",
+		agent.ContextFull:        "context_full",
+		agent.ServerError:        "server_error",
+		agent.TokenCountError:    "token_count_error",
+		agent.PersistenceError:   "persistence_error",
+		agent.ToolLoop:           "tool_loop",
+		agent.EmptyResponse:      "empty_response",
+		agent.RepeatedTruncation: "repeated_truncation",
+		agent.ReasoningOverrun:   "reasoning_overrun",
+	} {
+		if got := delegatedTerminal("id", agent.Done{Reason: reason}); got != delegatedFailure("id", code) {
+			t.Errorf("stop %q mapped to %+v, want %q", reason, got, code)
+		}
+	}
+}
+
+func TestDelegatedMalformedTerminal(t *testing.T) {
+	for _, done := range []agent.Done{
+		{Reason: agent.ModelFinished},
+		{Reason: agent.ApprovalRequired},
+		{Reason: agent.ContextFull, Answer: &agent.TurnAnswer{}},
+		{Reason: "unexpected"},
+	} {
+		if got := delegatedTerminal("id", done); got != delegatedFailure("id", "internal_error") {
+			t.Errorf("terminal %+v mapped to %+v", done, got)
+		}
+	}
+}
+
+type delegatedWriter func([]byte) (int, error)
+
+func (w delegatedWriter) Write(data []byte) (int, error) { return w(data) }
+
+func serveDelegatedTurns(t *testing.T, turn func(http.ResponseWriter, *http.Request, turnRequest)) *httptest.Server {
+	t.Helper()
+	return serveSkillStartup(t, func(w http.ResponseWriter, r *http.Request) {
+		if req, ok := readTurnRequest(w, r); ok && !respondToStartupProbe(t, w, req.Messages) {
+			turn(w, r, req)
+		}
+	})
+}
+
+func writeDelegatedChunk(t *testing.T, w http.ResponseWriter, chunk string) {
+	t.Helper()
+	writeResponse(t, w, "text/event-stream", "data: "+chunk+"\n\ndata: [DONE]\n\n")
+}
+
+func waitDelegated(t *testing.T, done <-chan int) int {
+	t.Helper()
+	select {
+	case status := <-done:
+		return status
+	case <-time.After(5 * time.Second):
+		t.Fatal("delegated command did not exit")
+		return 1
+	}
+}
+
+func delegatedID(t *testing.T, data []byte) string {
+	t.Helper()
+	var result delegatedResult
+	if err := json.Unmarshal(data, &result); err != nil || result.SessionID == "" {
+		t.Fatalf("expected an active session in %q: %v", data, err)
+	}
+	return result.SessionID
+}
+
+func checkDelegatedLock(t *testing.T, workspace, id string) *session.Session {
+	t.Helper()
+	log, err := session.OpenByID(workspace, id)
+	if err != nil {
+		t.Fatalf("reacquire session %q: %v", id, err)
+	}
+	if err := log.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return log
+}
+
+func checkDelegatedResult(t *testing.T, status int, data []byte, want delegatedResult) {
+	t.Helper()
+	wantStatus := 1
+	if want.Outcome == "finished" {
+		wantStatus = 0
+	}
+	if status != wantStatus {
+		t.Errorf("exit = %d, want %d", status, wantStatus)
+	}
+	if !bytes.HasSuffix(data, []byte("\n")) {
+		t.Errorf("expected a newline-terminated result: %q", data)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	var got map[string]any
+	if err := decoder.Decode(&got); err != nil {
+		t.Fatalf("decode result %q: %v", data, err)
+	}
+	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
+		t.Errorf("expected EOF after one object: %v", err)
+	}
+	expected := map[string]any{"outcome": want.Outcome}
+	if want.SessionID != "" {
+		expected["session_id"] = want.SessionID
+	}
+	switch want.Outcome {
+	case "finished":
+		expected["answer"], expected["truncated"] = *want.Answer, *want.Truncated
+	case "approval_required":
+		expected["action"] = map[string]any{"id": want.Action.ID, "name": want.Action.Name, "arguments": want.Action.Arguments}
+		expected["explanation"] = *want.Explanation
+	case "failed":
+		expected["reason"] = want.Reason
+	}
+	if !reflect.DeepEqual(got, expected) {
+		t.Errorf("result = %#v, want %#v", got, expected)
+	}
+}

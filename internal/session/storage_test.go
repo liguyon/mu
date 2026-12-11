@@ -281,7 +281,10 @@ func TestOpenByID(t *testing.T) {
 	if err := os.Symlink(filepath.Join(root, opaque), filepath.Join(root, "alias")); err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{"unknown", "", ".", "..", "../sessions", dir, "part/child", "nul\x00", "alias", filepath.Base(corruptDir)} {
+	if _, err := session.OpenByID(workspace, "unknown"); !errors.Is(err, session.ErrNotFound) || !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("unknown session error = %v, want both ErrNotFound and os.ErrNotExist", err)
+	}
+	for _, id := range []string{"", ".", "..", "../sessions", dir, "part/child", "nul\x00", "alias", filepath.Base(corruptDir)} {
 		got, err := session.OpenByID(workspace, id)
 		if err == nil {
 			closeSession(t, got)
