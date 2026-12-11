@@ -7,6 +7,7 @@ import (
 )
 
 type optionSet struct {
+	validate    func([]*syntax.Word) bool
 	shortFlags  string
 	shortValues string
 	longFlags   string
@@ -71,6 +72,14 @@ var defaultOptions = map[string]optionSet{
 		longValues: "base-directory changed-before changed-within color exclude extension ignore-file " +
 			"max-depth max-results min-depth owner search-path size threads type",
 	},
+	"find": {validate: allowFind},
+	"sort": {
+		shortFlags: "bCdfghiMmnRrsuVz", shortValues: "kSt",
+		longFlags: "check dictionary-order general-numeric-sort help human-numeric-sort ignore-case " +
+			"ignore-leading-blanks ignore-nonprinting merge month-sort numeric-sort random-sort reverse stable unique version version-sort zero-terminated",
+		longValues: "buffer-size field-separator key parallel sort",
+		longInline: "check",
+	},
 	"git status": {
 		shortFlags: "sbvz",
 		longFlags:  "branch ignored long no-ahead-behind no-renames porcelain short show-stash untracked-files verbose",
@@ -94,6 +103,13 @@ var defaultOptions = map[string]optionSet{
 		longValues: "max-count",
 		longInline: gitDiffInline + " decorate format pretty",
 	},
+	"git ls-files": {
+		shortFlags: "cdikmostuvz", shortValues: "xX",
+		longFlags: "abbrev cached debug deleted deduplicate directory eol error-unmatch exclude-standard full-name " +
+			"ignored killed modified no-empty-directory others resolve-undo sparse stage unmerged",
+		longValues: "exclude exclude-from exclude-per-directory format with-tree",
+		longInline: "abbrev",
+	},
 }
 
 const (
@@ -105,6 +121,9 @@ const (
 )
 
 func (o optionSet) allow(words []*syntax.Word) bool {
+	if o.validate != nil {
+		return o.validate(words)
+	}
 	for i := 0; i < len(words); i++ {
 		arg, ok := literalWord(words[i])
 		if !ok {

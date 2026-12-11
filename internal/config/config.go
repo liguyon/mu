@@ -47,8 +47,8 @@ func Defaults() Config {
 		ToolCallCap:       4,
 		EditWriteApproval: ApprovalPrompt,
 		BashAllowlist: []string{
-			"ls", "cat", "head", "tail", "wc", "pwd", "rg", "fd",
-			"git status", "git diff", "git log", "git show",
+			"ls", "cat", "head", "tail", "wc", "pwd", "rg", "fd", "find", "sort",
+			"git status", "git diff", "git log", "git show", "git ls-files",
 		},
 		ServerURL: "http://127.0.0.1:9931",
 	}

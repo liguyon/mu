@@ -19,7 +19,7 @@ func TestLoad(t *testing.T) {
 		want := Config{
 			Ceiling: 32_768, Reasoning: "off", IterationCap: 50, ToolCallCap: 4,
 			EditWriteApproval: "prompt", ServerURL: "http://127.0.0.1:9931",
-			BashAllowlist: []string{"ls", "cat", "head", "tail", "wc", "pwd", "rg", "fd", "git status", "git diff", "git log", "git show"},
+			BashAllowlist: []string{"ls", "cat", "head", "tail", "wc", "pwd", "rg", "fd", "find", "sort", "git status", "git diff", "git log", "git show", "git ls-files"},
 		}
 		if !reflect.DeepEqual(cfg, want) {
 			t.Errorf("config = %#v, want %#v", cfg, want)
