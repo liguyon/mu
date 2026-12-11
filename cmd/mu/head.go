@@ -44,8 +44,12 @@ func (t headTokens) diagnostics(index []core.SkillIndexEntry) *core.HeadDiagnost
 }
 
 func (t headTokens) report(limit int) string {
+	return formatHeadMetrics(t.core, t.coreWithSchemas-t.core, t.total-t.coreWithSchemas, t.total, limit)
+}
+
+func formatHeadMetrics(coreTokens, schemas, userContent, total, limit int) string {
 	return fmt.Sprintf("core %d, schemas %d, user content %d, total %d, cap %d, user allowance %d tokens",
-		t.core, t.coreWithSchemas-t.core, t.total-t.coreWithSchemas, t.total, limit, limit-t.coreWithSchemas)
+		coreTokens, schemas, userContent, total, limit, limit-coreTokens-schemas)
 }
 
 func userHeadDir() (string, error) {

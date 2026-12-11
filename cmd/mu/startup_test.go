@@ -399,22 +399,24 @@ func TestStartRuntimeTurn(t *testing.T) {
 		t.Errorf("turn response = %q, want Done.", got)
 	}
 	readSessionStart(t, workspace)
-	if strings.Count(diagnostics.String(), "Session head (") != 1 {
-		t.Errorf("expected one initial head report, got %q", diagnostics.String())
+	if strings.Contains(diagnostics.String(), "Session head (") {
+		t.Errorf("startup printed a head report: %q", diagnostics.String())
 	}
 }
 
-func TestStartRuntimeHeadReportFailure(t *testing.T) {
-	server := serveHeadStartup(t, func(headRequest) int { return 3 }, nil, "")
-	setStartupConfig(t, server.URL)
-	workspace := t.TempDir()
+func TestSessionExitReportWriteFailure(t *testing.T) {
 	reader, writer := io.Pipe()
+	defer func() {
+		if err := writer.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	if err := reader.Close(); err != nil {
 		t.Fatal(err)
 	}
-	_, _, _, err := startWithDiagnostics(t.Context(), workspace, writer)
-	if !errors.Is(err, io.ErrClosedPipe) {
-		t.Fatalf("startup error = %v, want diagnostics write error", err)
+	uiErr := errors.New("terminal failed")
+	err := reportSessionExit(writer, agent.SessionView{ID: "final-session"}, uiErr)
+	if !errors.Is(err, io.ErrClosedPipe) || !errors.Is(err, uiErr) {
+		t.Fatalf("exit error = %v, want both UI and stderr errors", err)
 	}
-	checkNoHeadSession(t, workspace)
 }

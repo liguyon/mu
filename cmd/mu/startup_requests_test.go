@@ -367,13 +367,13 @@ func TestSessionGenerationSettingsSurviveResumeAndReload(t *testing.T) {
 	const settings = "temperature = 0\ntop_p = 0.75\ntop_k = 0\nmin_p = 0.1\nseed = 0\n"
 	base := fmt.Sprintf("server_url = %q\nreasoning = \"budget\"\nreasoning_cap = 256\nceiling = 16384\n", srv.URL)
 	putFile(t, path, base+settings+"reasoning_effort = \"medium\"\n")
-	if _, err := startRuntime(t.Context(), workspace, startupOutput{diagnostics: io.Discard}); err == nil ||
+	if _, err := startRuntime(t.Context(), workspace, io.Discard); err == nil ||
 		!strings.Contains(err.Error(), `reasoning_effort "medium"`) || len(requests) != 0 {
 		t.Fatalf("rejected effort: requests = %d, error = %v", len(requests), err)
 	}
 
 	putFile(t, path, base+settings+"reasoning_effort = \"low\"\n")
-	rt, err := startRuntime(t.Context(), workspace, startupOutput{diagnostics: io.Discard})
+	rt, err := startRuntime(t.Context(), workspace, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -62,7 +63,20 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	return ui.Run(a, footer, skills)
+	uiErr := ui.Run(a, footer, skills)
+	signal.Ignore(syscall.SIGPIPE)
+	return reportSessionExit(os.Stderr, a.CurrentSession(), uiErr)
+}
+
+func reportSessionExit(stderr io.Writer, view agent.SessionView, uiErr error) error {
+	metrics := "token metrics unavailable"
+	if d := view.HeadDiagnostics; d != nil {
+		metrics = formatHeadMetrics(d.Core, d.SchemaTokens, d.UserContent, d.Total, view.HeadCap)
+	}
+	if _, err := fmt.Fprintf(stderr, "Session ID: %s\nSession head (%s)\n", view.ID, metrics); err != nil {
+		return errors.Join(uiErr, fmt.Errorf("report final session: %w", err))
+	}
+	return uiErr
 }
 
 func start(ctx context.Context, workspace string) (*agent.Agent, ui.FooterInfo, ui.SkillSource, error) {
@@ -70,7 +84,7 @@ func start(ctx context.Context, workspace string) (*agent.Agent, ui.FooterInfo, 
 }
 
 func startWithDiagnostics(ctx context.Context, workspace string, diagnostics io.Writer) (*agent.Agent, ui.FooterInfo, ui.SkillSource, error) {
-	rt, err := startRuntime(ctx, workspace, startupOutput{diagnostics: diagnostics, reportHead: true})
+	rt, err := startRuntime(ctx, workspace, diagnostics)
 	if err != nil {
 		return nil, ui.FooterInfo{}, nil, err
 	}

@@ -149,7 +149,11 @@ func TestStartupEnforcesRenderedHeadCap(t *testing.T) {
 			if a == nil || err != nil {
 				t.Fatalf("startup at cap created agent = %t, error = %v", a != nil, err)
 			}
-			checkHeadBreakdown(t, diagnostics.String(), tc.total)
+			if strings.Contains(diagnostics.String(), "Session head (") {
+				t.Errorf("startup printed a head report: %q", diagnostics.String())
+			}
+			checkExitReport(t, a, a.CurrentSession().ID,
+				"Session head (core 31, schemas 100, user content 2326, total 2457, cap 2457, user allowance 2326 tokens)")
 		})
 	}
 }

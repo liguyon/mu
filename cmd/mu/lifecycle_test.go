@@ -32,7 +32,7 @@ func TestLifecycleNew(t *testing.T) {
 	}
 	finishTurn(t, f.a)
 	putFile(t, filepath.Join(f.workspace, "AGENTS.md"), "new instructions")
-	checkNewHeadReport(t, f)
+	report := checkNewHeadReport(t, f)
 	list, err := f.a.Sessions(t.Context())
 	if err != nil || len(list) != 2 || list[1].ID != filepath.Base(initial.Dir) || list[1].FirstUserLine != "old history" ||
 		list[1].StartedAt.IsZero() || list[1].Model != "lifecycle-model" {
@@ -48,13 +48,14 @@ func TestLifecycleNew(t *testing.T) {
 	}
 	checkLifecycleLock(t, initial.Dir, false)
 	checkLifecycleLock(t, filepath.Join(filepath.Dir(initial.Dir), view.ID), true)
+	checkExitReport(t, f.a, list[0].ID, report)
 }
 
-func checkNewHeadReport(t *testing.T, f lifecycleFixture) {
+func checkNewHeadReport(t *testing.T, f lifecycleFixture) string {
 	t.Helper()
 	startupDiagnostics := f.diagnostics.String()
-	if !strings.Contains(startupDiagnostics, "Session head (") || !strings.Contains(startupDiagnostics, "shadowed by built-in /stats") {
-		t.Fatalf("missing startup diagnostics: %q", startupDiagnostics)
+	if strings.Contains(startupDiagnostics, "Session head (") || !strings.Contains(startupDiagnostics, "shadowed by built-in /stats") {
+		t.Fatalf("unexpected startup diagnostics: %q", startupDiagnostics)
 	}
 	outcome, err := f.a.New(t.Context())
 	if err != nil {
@@ -70,6 +71,21 @@ func checkNewHeadReport(t *testing.T, f lifecycleFixture) {
 	}
 	if got := f.diagnostics.String(); got != startupDiagnostics {
 		t.Errorf("interactive operation changed startup diagnostics: %q", got)
+	}
+	return report
+}
+
+func checkExitReport(t *testing.T, a *agent.Agent, id, head string) {
+	t.Helper()
+	if err := a.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var diagnostics bytes.Buffer
+	if err := reportSessionExit(&diagnostics, a.CurrentSession(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if want := "Session ID: " + id + "\n" + head + "\n"; diagnostics.String() != want {
+		t.Errorf("exit report = %q, want %q", diagnostics.String(), want)
 	}
 }
 
@@ -122,6 +138,7 @@ func TestLifecycleResume(t *testing.T) {
 	if req.MaxTokens != 3072 || len(req.Messages) != 6 || req.Messages[0].Content != "recorded head" || req.Messages[4].ToolCallID != "missing" {
 		t.Errorf("first resumed request has incorrect budget, head or replay: %+v", req)
 	}
+	checkExitReport(t, f.a, id, "Session head (token metrics unavailable)")
 }
 
 func TestStartResumedRuntimeLookup(t *testing.T) {
@@ -306,6 +323,8 @@ func TestLifecycleReload(t *testing.T) {
 	if req.MaxTokens != 2048 || !strings.Contains(req.Messages[0].Content, "changed instructions") {
 		t.Errorf("first request after reload did not use the rebuilt head: %+v", req)
 	}
+	checkExitReport(t, f.a, filepath.Base(path),
+		"Session head (core 3, schemas 0, user content 2, total 5, cap 2457, user allowance 2454 tokens)")
 }
 
 func TestLifecycleRejectsActiveTurn(t *testing.T) {

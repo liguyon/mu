@@ -22,13 +22,15 @@ type SessionInfo struct {
 
 // SessionView contains the active session metadata and replayable events.
 type SessionView struct {
-	ID          string
-	Model       string
-	Quant       string
-	Events      []core.Event
-	Wq          int
-	PromptCap   int
-	FoldTrigger int
+	ID              string
+	Model           string
+	Quant           string
+	HeadDiagnostics *core.HeadDiagnostics
+	Events          []core.Event
+	HeadCap         int
+	Wq              int
+	PromptCap       int
+	FoldTrigger     int
 }
 
 // SessionOutcome describes a lifecycle operation's effect on the active session.
@@ -355,9 +357,11 @@ func (a *Agent) Sessions(parent context.Context) ([]SessionInfo, error) {
 func (a *Agent) CurrentSession() SessionView {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	events := a.log.Events()
 	return SessionView{
-		ID: a.activeID, Model: a.activeModel, Quant: a.activeQuant, Wq: a.activeWq,
-		PromptCap: a.options.Budget.PromptCap, FoldTrigger: config.FoldTrigger(a.activeWq), Events: a.log.Events(),
+		ID: a.activeID, Model: a.activeModel, Quant: a.activeQuant, Wq: a.activeWq, Events: events,
+		HeadDiagnostics: latestHeadSnapshot(events).Diagnostics, HeadCap: a.options.Budget.HeadCap,
+		PromptCap: a.options.Budget.PromptCap, FoldTrigger: config.FoldTrigger(a.activeWq),
 	}
 }
 
