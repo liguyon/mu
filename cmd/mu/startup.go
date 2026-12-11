@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -121,7 +122,7 @@ type startupOutput struct {
 
 func startRuntime(ctx context.Context, workspace string, output startupOutput) (*startupRuntime, error) {
 	resolver := &startupResolver{}
-	build, runner, err := prepareRuntime(ctx, workspace, resolver, output.diagnostics)
+	build, runner, err := prepareRuntime(ctx, workspace, resolver, output.diagnostics, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -175,7 +176,11 @@ func workspaceLifecycle(workspace string, resolver *startupResolver, bodies func
 		SkillBodies: bodies,
 		Activate:    activate,
 		Build: func(ctx context.Context) (agent.LifecycleBuild, error) {
-			fresh, _, err := prepareRuntime(ctx, workspace, resolver, io.Discard)
+			fresh, _, err := prepareRuntime(ctx, workspace, resolver, io.Discard, nil)
+			return fresh, err
+		},
+		Rebuild: func(ctx context.Context, recorded core.HeadSnapshot) (agent.LifecycleBuild, error) {
+			fresh, _, err := prepareRuntime(ctx, workspace, resolver, io.Discard, &recorded)
 			return fresh, err
 		},
 		Probe: func(probeCtx context.Context) (agent.Model, string, string, int, error) {
@@ -212,7 +217,7 @@ func startupWindow(cfg config.Config, serverWindow int) (int, int, error) {
 	return 0, 0, fmt.Errorf("reported per-slot context window %d leaves working window %d after reserving reasoning budget %d; need at least %d raw tokens to leave the required %d-token working window (increase --ctx-size or use fewer slots)", serverWindow, window, reasoningBudget, neededWindow, config.MinimumWindow)
 }
 
-func prepareRuntime(ctx context.Context, workspace string, resolver *startupResolver, diagnostics io.Writer) (agent.LifecycleBuild, *tool.Runner, error) {
+func prepareRuntime(ctx context.Context, workspace string, resolver *startupResolver, diagnostics io.Writer, recorded *core.HeadSnapshot) (agent.LifecycleBuild, *tool.Runner, error) {
 	cfg, err := config.Load()
 	if err != nil {
 		return agent.LifecycleBuild{}, nil, err
@@ -227,19 +232,14 @@ func prepareRuntime(ctx context.Context, workspace string, resolver *startupReso
 	if props.Window < config.MinimumWindow {
 		return agent.LifecycleBuild{}, nil, fmt.Errorf("per-slot context window %d is below the required %d; increase --ctx-size or use fewer slots", props.Window, config.MinimumWindow)
 	}
-	window, reasoningBudget, err := startupWindow(cfg, props.Window)
+	settings, window, ceiling, err := sessionGeneration(cfg, props, recorded)
 	if err != nil {
 		return agent.LifecycleBuild{}, nil, err
 	}
 	budget := ctxmgr.NewBudget(window)
-	reasoningEnabled := cfg.Reasoning == config.ReasoningBudget
-	params := core.Params{ChatTemplateKwargs: map[string]any{"enable_thinking": reasoningEnabled}}
-	if reasoningEnabled {
-		params.ReasoningBudget = &reasoningBudget
-		params.ReasoningBudgetMessage = answerNowMessage
-	}
+	params, completionLimit := settings.Params, settings.MaxTokens
+	reasoningEnabled := params.ReasoningBudget != nil
 	runner := tool.New(workspace, resolver)
-	completionLimit := budget.Reserve + reasoningBudget
 	req := core.Request{Params: params, Tools: runner.Schemas(), MaxTokens: completionLimit}
 	// Normalize schema values so startup and replay fingerprint the same JSON.
 	schemaData, err := json.Marshal(req.Tools)
@@ -272,14 +272,69 @@ func prepareRuntime(ctx context.Context, workspace string, resolver *startupReso
 	}
 	start := &core.SessionStart{Head: head.system, ToolSchemaHash: head.schemaHash, ToolSchemas: req.Tools,
 		Diagnostics:     head.tokens.diagnostics(head.index),
-		RequestSettings: &core.RequestSettings{Params: params, MaxTokens: completionLimit}, StartedAt: time.Now().UTC(),
-		Model: props.Model, W: props.Window, Ceiling: cfg.Ceiling, Wq: window}
+		RequestSettings: &settings, StartedAt: time.Now().UTC(),
+		Model: props.Model, W: props.Window, Ceiling: ceiling, Wq: window}
 	options := agent.Options{Params: params, Budget: budget, MaxTokens: completionLimit, IterationCap: cfg.IterationCap,
 		ToolCallCap: cfg.ToolCallCap, InitialPrefillRate: timings.PrefillPerSec}
 	return agent.LifecycleBuild{Start: start, Options: options, Model: client, ModelName: props.Model, Quant: props.Quant,
 		HeadReport:  fmt.Sprintf("Session head (%s)", head.tokens.report(headLimit)),
 		SkillBodies: captureSkillBodies(head.skills),
 		Activate:    activateResolver(resolver, head.skills)}, runner, nil
+}
+
+func sessionGeneration(cfg config.Config, props server.Props, recorded *core.HeadSnapshot) (core.RequestSettings, int, int, error) {
+	if recorded != nil {
+		reserved := 0
+		if tokens := recorded.RequestSettings.Params.ReasoningBudget; tokens != nil {
+			reserved = *tokens
+		}
+		if props.Window-reserved < recorded.Wq {
+			return core.RequestSettings{}, 0, 0, fmt.Errorf("server window %d cannot fit recorded working window %d and reasoning budget %d", props.Window, recorded.Wq, reserved)
+		}
+		return *recorded.RequestSettings, recorded.Wq, recorded.Ceiling, nil
+	}
+	window, reasoningBudget, err := startupWindow(cfg, props.Window)
+	if err != nil {
+		return core.RequestSettings{}, 0, 0, err
+	}
+	enabled := cfg.Reasoning == config.ReasoningBudget
+	effort, err := resolveReasoningEffort(cfg.ReasoningEffort, enabled, props.ChatTemplateCaps)
+	if err != nil {
+		return core.RequestSettings{}, 0, 0, err
+	}
+	params := core.Params{
+		Temperature: cfg.Temperature, TopP: cfg.TopP, TopK: cfg.TopK, MinP: cfg.MinP,
+		ChatTemplateKwargs: map[string]any{"enable_thinking": enabled}, ReasoningEffort: effort,
+	}
+	if cfg.Seed != nil {
+		// llama-server represents the random-seed sentinel -1 as UINT32_MAX.
+		params.Seed = new(uint32(*cfg.Seed))
+	}
+	if enabled {
+		params.ReasoningBudget = &reasoningBudget
+		params.ReasoningBudgetMessage = answerNowMessage
+	}
+	return core.RequestSettings{Params: params, MaxTokens: config.R(window) + reasoningBudget}, window, cfg.Ceiling, nil
+}
+
+func resolveReasoningEffort(configured *string, enabled bool, caps server.ChatTemplateCaps) (string, error) {
+	if configured != nil {
+		effort := *configured
+		supported := slices.Contains(caps.ReasoningEffortLevels, effort) || (!enabled && (effort == "none" || effort == "off"))
+		if !caps.SupportsReasoningEffort || !supported || slices.Contains(caps.ReasoningEffortRejected, effort) {
+			return "", fmt.Errorf("invalid configuration: reasoning_effort %q is unsupported by the server chat template", effort)
+		}
+		return effort, nil
+	}
+	if enabled || !caps.SupportsReasoningEffort {
+		return "", nil
+	}
+	for _, off := range []string{"none", "off"} {
+		if slices.Contains(caps.ReasoningEffortLevels, off) && !slices.Contains(caps.ReasoningEffortRejected, off) {
+			return off, nil
+		}
+	}
+	return "none", nil
 }
 
 func activateResolver(resolver *startupResolver, registry *skill.Registry) func(agent.SessionHandle) {

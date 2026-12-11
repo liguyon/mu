@@ -88,3 +88,26 @@ func writeConfig(t *testing.T, data string) string {
 	}
 	return path
 }
+
+func TestLoadRejectsInvalidGenerationSettings(t *testing.T) {
+	for _, tc := range []struct {
+		field, value string
+	}{
+		{"temperature", "-0.1"},
+		{"temperature", "nan"},
+		{"top_p", "1.1"},
+		{"top_k", "-1"},
+		{"top_k", "2147483648"},
+		{"min_p", "inf"},
+		{"seed", "-2"},
+		{"seed", "4294967296"},
+		{"reasoning_effort", `"low"`},
+	} {
+		t.Run(tc.field+"="+tc.value, func(t *testing.T) {
+			writeConfig(t, tc.field+" = "+tc.value+"\n")
+			if _, err := Load(); err == nil || !strings.Contains(err.Error(), tc.field) {
+				t.Errorf("Load() error = %v, want an error naming %s", err, tc.field)
+			}
+		})
+	}
+}

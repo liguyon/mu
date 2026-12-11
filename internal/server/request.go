@@ -45,6 +45,7 @@ func requestBody(req core.Request, liveMetrics bool) any {
 		TopK             *int             `json:"top_k,omitzero"`
 		MinP             *float64         `json:"min_p,omitzero"`
 		Seed             *uint32          `json:"seed,omitzero"`
+		ReasoningEffort  string           `json:"reasoning_effort,omitempty"`
 		ReasoningBudget  *int             `json:"reasoning_budget_tokens,omitzero"`
 		ReasoningMessage string           `json:"reasoning_budget_message,omitempty"`
 		Messages         []message        `json:"messages"`
@@ -60,7 +61,7 @@ func requestBody(req core.Request, liveMetrics bool) any {
 		Stream: true, StreamOptions: map[string]bool{"include_usage": true},
 		Temperature: req.Params.Temperature, TopP: req.Params.TopP, TopK: req.Params.TopK, MinP: req.Params.MinP,
 		Seed: req.Params.Seed, MaxTokens: req.MaxTokens, CachePrompt: true, Slot: req.Params.Slot,
-		ReasoningBudget: req.Params.ReasoningBudget, ReasoningMessage: req.Params.ReasoningBudgetMessage,
+		ReasoningEffort: req.Params.ReasoningEffort, ReasoningBudget: req.Params.ReasoningBudget, ReasoningMessage: req.Params.ReasoningBudgetMessage,
 		ReturnProgress: liveMetrics, TimingsPerToken: liveMetrics,
 	}
 }

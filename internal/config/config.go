@@ -4,6 +4,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 
@@ -21,6 +22,12 @@ const (
 // Config holds user settings. A nil ReasoningCap uses the full budget computed
 // from the server context window and the configured ceiling.
 type Config struct {
+	Temperature       *float64 `toml:"temperature"`
+	TopP              *float64 `toml:"top_p"`
+	TopK              *int     `toml:"top_k"`
+	MinP              *float64 `toml:"min_p"`
+	Seed              *int64   `toml:"seed"`
+	ReasoningEffort   *string  `toml:"reasoning_effort"`
 	ReasoningCap      *int     `toml:"reasoning_cap"`
 	Reasoning         string   `toml:"reasoning"`
 	EditWriteApproval string   `toml:"edit_write_approval"`
@@ -147,7 +154,49 @@ func (c Config) validate() error {
 	case c.ToolCallCap < 1:
 		return errors.New("tool_call_cap must be positive")
 	}
+	if err := c.validateGeneration(); err != nil {
+		return err
+	}
 	return validateApproval(c.EditWriteApproval)
+}
+
+func (c Config) validateGeneration() error {
+	switch {
+	case !optionalFloatInRange(c.Temperature, math.MaxFloat32):
+		return errors.New("temperature must be finite and between 0 and the maximum float32 value")
+	case !optionalFloatInRange(c.TopP, 1):
+		return errors.New("top_p must be between 0 and 1")
+	case c.TopK != nil && (*c.TopK < 0 || *c.TopK > math.MaxInt32):
+		return errors.New("top_k must be between 0 and 2147483647")
+	case !optionalFloatInRange(c.MinP, 1):
+		return errors.New("min_p must be between 0 and 1")
+	case c.Seed != nil && (*c.Seed < -1 || *c.Seed > math.MaxUint32):
+		return errors.New("seed must be between -1 and 4294967295")
+	}
+	return c.validateReasoningEffort()
+}
+
+func optionalFloatInRange(value *float64, maximum float64) bool {
+	return value == nil || (*value >= 0 && *value <= maximum)
+}
+
+func (c Config) validateReasoningEffort() error {
+	if c.ReasoningEffort == nil {
+		return nil
+	}
+	switch *c.ReasoningEffort {
+	case "":
+		return errors.New("reasoning_effort must not be empty")
+	case "none", "off":
+		if c.Reasoning == ReasoningBudget {
+			return errors.New("reasoning_effort must enable thinking in reasoning budget mode")
+		}
+	default:
+		if c.Reasoning == ReasoningOff {
+			return errors.New("reasoning_effort cannot enable thinking in reasoning off mode")
+		}
+	}
+	return nil
 }
 
 func validateApproval(setting string) error {

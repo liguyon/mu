@@ -51,6 +51,7 @@ type Params struct {
 	MinP                   *float64
 	Seed                   *uint32
 	ChatTemplateKwargs     map[string]any
+	ReasoningEffort        string `json:",omitzero"`
 	ReasoningBudget        *int
 	ReasoningBudgetMessage string
 	Slot                   int

@@ -35,8 +35,10 @@ func TestPropsReplay(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+propsPath, replay(t, nil, jsonContent, fixture(t, "props.response.json")))
 	props, err := testClient(t, mux).Props(t.Context())
-	want := server.Props{Window: 32768, Model: "Qwen4-35B-A3B-GGUF:UD-IQ4_XS", Quant: "IQ4_XS - 4.25 bpw"}
-	if err != nil || props != want {
+	want := server.Props{Window: 32768, Model: "Qwen4-35B-A3B-GGUF:UD-IQ4_XS", Quant: "IQ4_XS - 4.25 bpw",
+		ChatTemplateCaps: server.ChatTemplateCaps{SupportsReasoningEffort: true,
+			ReasoningEffortLevels: []string{"low", "high", "xhigh"}, ReasoningEffortRejected: []string{"minimal", "medium", "max"}}}
+	if err != nil || !reflect.DeepEqual(props, want) {
 		t.Fatalf("Props() = %+v, %v; want %+v", props, err, want)
 	}
 }

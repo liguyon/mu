@@ -21,9 +21,17 @@ Configuration
   Key                  Default                 Description
   server_url           http://127.0.0.1:9931   llama-server address.
   ceiling              32768                   Context limit in tokens.
+  temperature          server default          Sampling temperature, 0 for greedy.
+  top_p                server default          Nucleus threshold from 0 to 1.
+  top_k                server default          Candidate limit, 0 disables it.
+  min_p                server default          Relative threshold from 0 to 1.
+  seed                 server default          Unsigned 32-bit seed, -1 or
+                                               4294967295 for a random seed.
   reasoning            off                     Off or budget reasoning tokens.
+  reasoning_effort     unset                   Template effort in budget mode.
   reasoning_cap        unset                   Uses the computed budget when
                                                unset. Set to cap it in tokens.
+                                               Unset uses the template default.
   iteration_cap        50                      Max model iterations per turn.
   tool_call_cap        4                       Max tool calls per model reply.
   edit_write_approval  prompt                  Prompt or auto-approve edits
@@ -35,6 +43,14 @@ Configuration
   git status, git diff, git log, and git show, with argument restrictions.
   ~/.config/mu/allow.toml holds additional Bash rules and saved exact
   approvals. Approval settings are checked at tool-call time.
+
+  Generation settings are recorded when a session starts and reused on
+  resume and /reload. Omitted sampling keys use the server's current
+  defaults. Explicit zeros are sent to the server.
+
+  Use llama-server --reasoning auto when serving sessions in both modes.
+  Explicit reasoning effort requires support from the server template.
+  The reasoning cap controls the token reservation and stream meter.
 
   A fresh session requires at least 16384 tokens per server slot,
   with additional room when reserving reasoning tokens.

@@ -77,6 +77,7 @@ type LifecycleProbe func(context.Context) (Model, string, string, int, error)
 type Lifecycle struct {
 	Store       SessionStore
 	Build       func(context.Context) (LifecycleBuild, error)
+	Rebuild     func(context.Context, core.HeadSnapshot) (LifecycleBuild, error)
 	Probe       LifecycleProbe
 	SkillBodies func() ([]SkillBody, error)
 	Activate    func(SessionHandle)
@@ -283,19 +284,18 @@ func (a *Agent) Reload(parent context.Context) (SessionOutcome, error) {
 	if l.Build == nil {
 		return SessionOutcome{}, errors.New("session lifecycle is unavailable")
 	}
-	candidate, err := l.Build(ctx)
-	if err != nil {
-		return SessionOutcome{}, err
-	}
 	active, _ := a.snapshotState()
 	if active == nil {
 		return SessionOutcome{}, errors.New("active session is unavailable")
 	}
-	previous := ctxmgr.Compile(active.Events())
+	events := active.Events()
+	previous := ctxmgr.Compile(events)
+	candidate, err := rebuildHead(ctx, l, events, previous)
+	if err != nil {
+		return SessionOutcome{}, err
+	}
 	next := ctxmgr.Compile([]core.Event{candidate.Start})
-	// Reload replaces the frozen head and request settings, while retaining
-	// the conversation. Estimate against that complete next request so the
-	// shared-prefix calculation includes history after the changed head.
+	// Include the conversation when estimating the shared prefix after a head change.
 	if len(previous.Messages) > 0 {
 		next.Messages = append(next.Messages, previous.Messages[1:]...)
 	}
@@ -317,6 +317,23 @@ func (a *Agent) Reload(parent context.Context) (SessionOutcome, error) {
 	}
 	a.activate(active, candidate, candidate.Start.Wq)
 	return SessionOutcome{Committed: true, View: a.CurrentSession()}, nil
+}
+
+func rebuildHead(ctx context.Context, l Lifecycle, events []core.Event, previous core.Request) (LifecycleBuild, error) {
+	start, ok := firstStart(events)
+	if !ok || l.Rebuild == nil || !hasRecordedSettings(events) {
+		return l.Build(ctx)
+	}
+	ceiling := start.Ceiling
+	for _, event := range events {
+		if trace, ok := event.(*core.Trace); ok && trace != nil && trace.Head != nil && trace.Head.Ceiling > 0 {
+			ceiling = trace.Head.Ceiling
+		}
+	}
+	return l.Rebuild(ctx, core.HeadSnapshot{
+		Wq: recordedWq(events, start), Ceiling: ceiling,
+		RequestSettings: &core.RequestSettings{Params: previous.Params, MaxTokens: previous.MaxTokens},
+	})
 }
 
 // Sessions lists the workspace sessions.

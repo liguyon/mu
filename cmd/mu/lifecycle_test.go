@@ -277,13 +277,10 @@ func TestLifecycleReload(t *testing.T) {
 	outcome, err := f.a.Reload(t.Context())
 	checkLifecycleFailure(t, outcome, err, "cap")
 	putFile(t, head, "changed instructions")
-	setStartupConfig(t, f.url, "reasoning = \"budget\"\n")
-	outcome, err = f.a.Reload(t.Context())
-	checkLifecycleFailure(t, outcome, err, "reasoning")
 	setStartupRequestConfig(t, f.url, "", 8192, nil)
 	outcome, err = f.a.Reload(t.Context())
 	checkLifecycleFailure(t, outcome, err, "ceiling")
-	setStartupRequestConfig(t, f.url, "", 24576, nil)
+	setStartupRequestConfig(t, f.url, "budget", 24576, nil)
 
 	ask, result := beginLifecycleConfirmation(t, f.a, func() (agent.SessionOutcome, error) { return f.a.Reload(t.Context()) })
 	checkLifecycleCost(t, ask, 2)
@@ -306,7 +303,7 @@ func TestLifecycleReload(t *testing.T) {
 	}
 	finishTurn(t, f.a)
 	req := <-f.turns
-	if req.MaxTokens != 3072 || !strings.Contains(req.Messages[0].Content, "changed instructions") {
+	if req.MaxTokens != 2048 || !strings.Contains(req.Messages[0].Content, "changed instructions") {
 		t.Errorf("first request after reload did not use the rebuilt head: %+v", req)
 	}
 }

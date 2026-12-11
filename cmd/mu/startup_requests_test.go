@@ -16,6 +16,7 @@ import (
 
 	"github.com/liguyon/mu/internal/agent"
 	"github.com/liguyon/mu/internal/core"
+	"github.com/liguyon/mu/internal/server"
 )
 
 const (
@@ -150,9 +151,15 @@ func TestStartupRejectsWindowAfterReservingReasoning(t *testing.T) {
 }
 
 type startupWireRequest struct {
-	ReasoningBudget  *int   `json:"reasoning_budget_tokens"`
-	Slot             *int   `json:"id_slot"`
-	ReasoningMessage string `json:"reasoning_budget_message"`
+	Temperature      *float64 `json:"temperature"`
+	TopP             *float64 `json:"top_p"`
+	TopK             *int     `json:"top_k"`
+	MinP             *float64 `json:"min_p"`
+	Seed             *uint32  `json:"seed"`
+	ReasoningEffort  string   `json:"reasoning_effort"`
+	ReasoningBudget  *int     `json:"reasoning_budget_tokens"`
+	Slot             *int     `json:"id_slot"`
+	ReasoningMessage string   `json:"reasoning_budget_message"`
 	headRequest
 	MaxTokens   int  `json:"max_tokens"`
 	CachePrompt bool `json:"cache_prompt"`
@@ -164,13 +171,17 @@ type observedStartupRequest struct {
 	request startupWireRequest
 }
 
-func serveStartupRequests(t *testing.T, workspace string, window, probeStatus int, probeStream string) (*httptest.Server, chan observedStartupRequest) {
+func serveStartupRequests(t *testing.T, workspace string, window, probeStatus int, probeStream string, caps ...string) (*httptest.Server, chan observedStartupRequest) {
 	t.Helper()
-	requests := make(chan observedStartupRequest, 16)
+	requests := make(chan observedStartupRequest, 64)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/props":
-			writeResponse(t, w, "application/json", fmt.Sprintf(`{"model_alias":"request-test","total_slots":2,"default_generation_settings":{"n_ctx":%d}}`, window))
+			templateCaps := "{}"
+			if len(caps) > 0 {
+				templateCaps = caps[0]
+			}
+			writeResponse(t, w, "application/json", fmt.Sprintf(`{"model_alias":"request-test","total_slots":2,"default_generation_settings":{"n_ctx":%d},"chat_template_caps":%s}`, window, templateCaps))
 		case "/apply-template", "/v1/chat/completions":
 			var request startupWireRequest
 			if err := json.UnmarshalRead(r.Body, &request); err != nil {
@@ -220,7 +231,7 @@ func observeStartupTokenization(t *testing.T, w http.ResponseWriter, r *http.Req
 func respondToObservedProbe(t *testing.T, w http.ResponseWriter, workspace string, status int, stream string) {
 	t.Helper()
 	entries, err := os.ReadDir(filepath.Join(workspace, ".mu", "sessions"))
-	if len(entries) != 0 || (err != nil && !errors.Is(err, os.ErrNotExist)) {
+	if workspace != "" && (len(entries) != 0 || (err != nil && !errors.Is(err, os.ErrNotExist))) {
 		t.Errorf("sessions during probe = %v, error = %v; want no session", entries, err)
 	}
 	if status != http.StatusOK {
@@ -276,7 +287,7 @@ func checkStartupRequestSequence(t *testing.T, requests chan observedStartupRequ
 	if !reflect.DeepEqual(observed["turn render"], turnChat) {
 		t.Error("first turn render and completion requests differ")
 	}
-	if !reflect.DeepEqual(probeChat.Tools, turnChat.Tools) || !reflect.DeepEqual(headRender.Tools, turnChat.Tools) {
+	if len(turnChat.Tools) != 6 || !reflect.DeepEqual(probeChat.Tools, turnChat.Tools) || !reflect.DeepEqual(headRender.Tools, turnChat.Tools) {
 		t.Error("probe, head and first turn must carry the same tool schemas")
 	}
 	if len(turnChat.Messages) != 2 || turnChat.Messages[0] != (turnMessage{Role: core.RoleSystem, Content: head}) {
@@ -313,13 +324,14 @@ func collectStartupRequests(requests chan observedStartupRequest) (map[string]st
 
 func checkWireRequestSettings(t *testing.T, label string, req startupWireRequest, settings core.RequestSettings) {
 	t.Helper()
+	checkWireGenerationSettings(t, label, req, settings.Params)
 	thinking, hasThinking := req.Template["enable_thinking"]
 	if !hasThinking || thinking != (settings.Params.ReasoningBudget != nil) ||
 		!reflect.DeepEqual(req.ReasoningBudget, settings.Params.ReasoningBudget) ||
 		req.ReasoningMessage != settings.Params.ReasoningBudgetMessage || req.MaxTokens != settings.MaxTokens ||
-		req.Slot == nil || *req.Slot != settings.Params.Slot || !req.CachePrompt || !req.Stream || len(req.Tools) != 6 {
-		t.Errorf("%s request settings = thinking %v, reasoning budget %v, message %q, max_tokens %d, slot %v, cache_prompt %t, stream %t, tools %d; want %+v, cache, stream and six tools",
-			label, req.Template, req.ReasoningBudget, req.ReasoningMessage, req.MaxTokens, req.Slot, req.CachePrompt, req.Stream, len(req.Tools), settings)
+		req.Slot == nil || *req.Slot != settings.Params.Slot || !req.CachePrompt || !req.Stream {
+		t.Errorf("%s request settings = thinking %v, reasoning budget %v, message %q, max_tokens %d, slot %v, cache_prompt %t, stream %t; want %+v, cache and stream",
+			label, req.Template, req.ReasoningBudget, req.ReasoningMessage, req.MaxTokens, req.Slot, req.CachePrompt, req.Stream, settings)
 	}
 }
 
@@ -336,4 +348,108 @@ func respondToStartupProbe(t *testing.T, w http.ResponseWriter, messages []turnM
 	}
 	writeResponse(t, w, "text/event-stream", probeFinish)
 	return true
+}
+
+func checkWireGenerationSettings(t *testing.T, label string, req startupWireRequest, params core.Params) {
+	t.Helper()
+	if !reflect.DeepEqual(req.Temperature, params.Temperature) || !reflect.DeepEqual(req.TopP, params.TopP) ||
+		!reflect.DeepEqual(req.TopK, params.TopK) || !reflect.DeepEqual(req.MinP, params.MinP) ||
+		!reflect.DeepEqual(req.Seed, params.Seed) || req.ReasoningEffort != params.ReasoningEffort {
+		t.Errorf("%s request generation settings = %+v, want %+v", label, req, params)
+	}
+}
+
+func TestSessionGenerationSettingsSurviveResumeAndReload(t *testing.T) {
+	workspace := t.TempDir()
+	const caps = `{"supports_reasoning_effort":true,"reasoning_effort_levels":["low","high","xhigh"],"reasoning_effort_rejected":["medium"]}`
+	srv, requests := serveStartupRequests(t, "", 24576, http.StatusOK, probeReasoningSSE+probeFinish, caps)
+	path := setStartupRequestConfig(t, srv.URL, "budget", 16384, new(256))
+	const settings = "temperature = 0\ntop_p = 0.75\ntop_k = 0\nmin_p = 0.1\nseed = 0\n"
+	base := fmt.Sprintf("server_url = %q\nreasoning = \"budget\"\nreasoning_cap = 256\nceiling = 16384\n", srv.URL)
+	putFile(t, path, base+settings+"reasoning_effort = \"medium\"\n")
+	if _, err := startRuntime(t.Context(), workspace, startupOutput{diagnostics: io.Discard}); err == nil ||
+		!strings.Contains(err.Error(), `reasoning_effort "medium"`) || len(requests) != 0 {
+		t.Fatalf("rejected effort: requests = %d, error = %v", len(requests), err)
+	}
+
+	putFile(t, path, base+settings+"reasoning_effort = \"low\"\n")
+	rt, err := startRuntime(t.Context(), workspace, startupOutput{diagnostics: io.Discard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := rt.agent.CurrentSession().ID
+	if closeErr := rt.agent.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	want := core.RequestSettings{MaxTokens: 2304, Params: core.Params{
+		Temperature: new(0.0), TopP: new(0.75), TopK: new(0), MinP: new(0.1), Seed: new(uint32(0)),
+		ReasoningEffort: "low", ReasoningBudget: new(256), ReasoningBudgetMessage: answerNow,
+		ChatTemplateKwargs: map[string]any{"enable_thinking": true},
+	}}
+	checkFrozenSessionRecord(t, workspace, 24576, 16384, 16384, want)
+
+	putFile(t, path, fmt.Sprintf("server_url = %q\nreasoning = \"off\"\ntemperature = 1.0\nseed = -1\n", srv.URL))
+	resumed, err := startResumedRuntime(t.Context(), workspace, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := resumed.agent
+	t.Cleanup(func() {
+		if err := a.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	putFile(t, filepath.Join(workspace, "AGENTS.md"), "Rebuilt workspace instructions")
+	ask, result := beginLifecycleConfirmation(t, a, func() (agent.SessionOutcome, error) { return a.Reload(t.Context()) })
+	endLifecycleConfirmation(t, a, ask, result, true)
+	view := a.CurrentSession()
+	events := view.Events
+	reload, ok := events[len(events)-1].(*core.Trace)
+	if !ok || reload.Head == nil || !reflect.DeepEqual(reload.Head.RequestSettings, &want) ||
+		view.Wq != 16384 || !strings.Contains(reload.Head.Head, "Rebuilt workspace instructions") {
+		t.Fatalf("unexpected rebuilt head: %+v", events[len(events)-1])
+	}
+
+	if err := a.Submit(agent.Input{Text: headUserInput}); err != nil {
+		t.Fatal(err)
+	}
+	finishTurn(t, a)
+	checkRecordedGenerationRequests(t, requests, want)
+}
+
+func checkRecordedGenerationRequests(t *testing.T, requests chan observedStartupRequest, want core.RequestSettings) {
+	t.Helper()
+	for range len(requests) {
+		observed := <-requests
+		if observed.path == "/tokenize" {
+			continue
+		}
+		expected := want
+		if isStartupProbe(observed.request.Messages) {
+			expected.MaxTokens = 48
+			expected.Params.ReasoningBudget = new(1)
+		}
+		checkWireRequestSettings(t, observed.path, observed.request, expected)
+	}
+}
+
+func TestResolveReasoningEffort(t *testing.T) {
+	for _, tc := range []struct {
+		name, want string
+		caps       server.ChatTemplateCaps
+		enabled    bool
+	}{
+		{name: "legacy off"},
+		{name: "legacy budget", enabled: true},
+		{name: "template default", enabled: true, caps: server.ChatTemplateCaps{SupportsReasoningEffort: true}},
+		{name: "documented off", caps: server.ChatTemplateCaps{SupportsReasoningEffort: true}, want: "none"},
+		{name: "advertised off", caps: server.ChatTemplateCaps{SupportsReasoningEffort: true, ReasoningEffortLevels: []string{"off"}}, want: "off"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := resolveReasoningEffort(nil, tc.enabled, tc.caps)
+			if err != nil || got != tc.want {
+				t.Errorf("resolveReasoningEffort() = %q, %v; want %q", got, err, tc.want)
+			}
+		})
+	}
 }

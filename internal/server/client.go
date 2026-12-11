@@ -27,22 +27,31 @@ func New(baseURL string) *Client {
 
 // Props describes the loaded model and its per-slot context window.
 type Props struct {
-	Model  string
-	Quant  string
-	Window int
+	Model            string
+	Quant            string
+	ChatTemplateCaps ChatTemplateCaps
+	Window           int
+}
+
+// ChatTemplateCaps describes reasoning effort support reported by the template.
+type ChatTemplateCaps struct {
+	ReasoningEffortLevels   []string `json:"reasoning_effort_levels"`
+	ReasoningEffortRejected []string `json:"reasoning_effort_rejected"`
+	SupportsReasoningEffort bool     `json:"supports_reasoning_effort"`
 }
 
 // Props fetches the server's model and context settings.
 func (c *Client) Props(ctx context.Context) (Props, error) {
 	var result struct {
-		Model    string `json:"model_alias"`
-		Quant    string `json:"model_ftype"`
-		Defaults struct {
+		Model            string           `json:"model_alias"`
+		Quant            string           `json:"model_ftype"`
+		ChatTemplateCaps ChatTemplateCaps `json:"chat_template_caps"`
+		Defaults         struct {
 			Window int `json:"n_ctx"`
 		} `json:"default_generation_settings"`
 	}
 	err := c.readJSON(ctx, http.MethodGet, "/props", nil, &result)
-	return Props{Model: result.Model, Quant: result.Quant, Window: result.Defaults.Window}, err
+	return Props{Model: result.Model, Quant: result.Quant, Window: result.Defaults.Window, ChatTemplateCaps: result.ChatTemplateCaps}, err
 }
 
 // CheckStartup verifies the window and that the server accepts the supplied probe.
