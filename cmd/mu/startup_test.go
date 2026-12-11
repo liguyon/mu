@@ -377,3 +377,44 @@ func writeResponse(t *testing.T, w http.ResponseWriter, contentType, body string
 		t.Error(err)
 	}
 }
+
+func TestStartRuntimeTurn(t *testing.T) {
+	server := serveHeadStartup(t, func(headRequest) int { return 3 }, make(chan headRequest, 1), "")
+	setStartupConfig(t, server.URL)
+	workspace := t.TempDir()
+	var diagnostics bytes.Buffer
+	rt, err := startRuntime(t.Context(), workspace, &diagnostics)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := rt.agent.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := rt.agent.Submit(agent.Input{Text: headUserInput}); err != nil {
+		t.Fatal(err)
+	}
+	if got := finishTurn(t, rt.agent); got != "Done." {
+		t.Errorf("turn response = %q, want Done.", got)
+	}
+	readSessionStart(t, workspace)
+	if strings.Count(diagnostics.String(), "Session head (") != 1 {
+		t.Errorf("expected one initial head report, got %q", diagnostics.String())
+	}
+}
+
+func TestStartRuntimeHeadReportFailure(t *testing.T) {
+	server := serveHeadStartup(t, func(headRequest) int { return 3 }, nil, "")
+	setStartupConfig(t, server.URL)
+	workspace := t.TempDir()
+	reader, writer := io.Pipe()
+	if err := reader.Close(); err != nil {
+		t.Fatal(err)
+	}
+	_, err := startRuntime(t.Context(), workspace, writer)
+	if !errors.Is(err, io.ErrClosedPipe) {
+		t.Fatalf("startup error = %v, want diagnostics write error", err)
+	}
+	checkNoHeadSession(t, workspace)
+}

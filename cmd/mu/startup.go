@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"sync"
 	"time"
@@ -20,7 +19,6 @@ import (
 	"github.com/liguyon/mu/internal/session"
 	"github.com/liguyon/mu/internal/skill"
 	"github.com/liguyon/mu/internal/tool"
-	"github.com/liguyon/mu/internal/ui"
 )
 
 const propsTimeout = 5 * time.Second
@@ -116,112 +114,42 @@ func (s workspaceSessionStore) List() ([]agent.SessionInfo, error) {
 
 func logDir(log *session.Session) string { return log.Directory() }
 
-func start(ctx context.Context, workspace string) (*agent.Agent, ui.FooterInfo, ui.SkillSource, error) {
-	return startWithDiagnostics(ctx, workspace, os.Stderr)
+type startupRuntime struct {
+	agent     *agent.Agent
+	resolver  *startupResolver
+	workspace string
+	model     string
+	quant     string
+	window    int
 }
 
-//nolint:cyclop // Startup validates and wires the complete session boundary.
-func startWithDiagnostics(ctx context.Context, workspace string, diagnostics io.Writer) (*agent.Agent, ui.FooterInfo, ui.SkillSource, error) {
-	cfg, err := config.Load()
-	if err != nil {
-		return nil, ui.FooterInfo{}, nil, err
-	}
-	client := server.New(cfg.ServerURL)
-	propsCtx, cancel := context.WithTimeout(ctx, propsTimeout)
-	props, err := client.Props(propsCtx)
-	cancel()
-	if err != nil {
-		return nil, ui.FooterInfo{}, nil, fmt.Errorf("connect to llama-server at %s: %w", cfg.ServerURL, err)
-	}
-	if props.Window < config.MinimumWindow {
-		return nil, ui.FooterInfo{}, nil, fmt.Errorf("per-slot context window %d is below the required %d; increase --ctx-size or use fewer slots", props.Window, config.MinimumWindow)
-	}
-
-	window, reasoningBudget, err := startupWindow(cfg, props.Window)
-	if err != nil {
-		return nil, ui.FooterInfo{}, nil, err
-	}
-	budget := ctxmgr.NewBudget(window)
-	reasoningEnabled := cfg.Reasoning == config.ReasoningBudget
-	params := core.Params{ChatTemplateKwargs: map[string]any{"enable_thinking": reasoningEnabled}}
-	if reasoningEnabled {
-		params.ReasoningBudget = &reasoningBudget
-		params.ReasoningBudgetMessage = answerNowMessage
-	}
+func startRuntime(ctx context.Context, workspace string, diagnostics io.Writer) (*startupRuntime, error) {
 	resolver := &startupResolver{}
-	runner := tool.New(workspace, resolver)
-	completionLimit := budget.Reserve + reasoningBudget
-	req := core.Request{Params: params, Tools: runner.Schemas(), MaxTokens: completionLimit}
-	// Normalize nested schema values to their persisted JSON representation so
-	// startup fingerprints and replay fingerprints cover the same bytes.
-	schemaData, err := json.Marshal(req.Tools)
+	build, runner, err := prepareRuntime(ctx, workspace, resolver, diagnostics)
 	if err != nil {
-		return nil, ui.FooterInfo{}, nil, fmt.Errorf("encode tool schemas: %w", err)
+		return nil, err
 	}
-	if err = json.Unmarshal(schemaData, &req.Tools); err != nil {
-		return nil, ui.FooterInfo{}, nil, fmt.Errorf("normalize tool schemas: %w", err)
-	}
-	head, err := buildHead(ctx, client, workspace, req, diagnostics)
-	if err != nil {
-		return nil, ui.FooterInfo{}, nil, err
-	}
-	headLimit := config.HeadCap(window)
-	report := head.tokens.report(headLimit)
-	if head.tokens.total > headLimit {
-		return nil, ui.FooterInfo{}, nil, fmt.Errorf("session head exceeds its token cap (%s)", report)
-	}
-	probe := req
-	probe.Messages = []core.Message{{Role: core.RoleSystem, Content: head.system}, {Role: core.RoleUser, Content: startupProbeInput}}
-	probe.MaxTokens = 1
-	if reasoningEnabled {
-		probe.Params.ReasoningBudget = new(1)
-		probe.MaxTokens = 48
-	}
-	probeCtx, cancelProbe := context.WithTimeout(ctx, startupProbeTimeout)
-	probeTimings, probeErr := startupProbe(probeCtx, client, probe, reasoningEnabled)
-	if probeErr != nil {
-		cancelProbe()
-		return nil, ui.FooterInfo{}, nil, fmt.Errorf("startup probe: %w", probeErr)
-	}
-	cancelProbe()
-	if _, reportErr := fmt.Fprintf(diagnostics, "Session head (%s)\n", report); reportErr != nil {
-		return nil, ui.FooterInfo{}, nil, fmt.Errorf("report session head budget: %w", reportErr)
+	if _, err = fmt.Fprintln(diagnostics, build.HeadReport); err != nil {
+		return nil, fmt.Errorf("report session head budget: %w", err)
 	}
 
-	log, err := session.Create(workspace)
+	store := workspaceSessionStore{workspace: workspace}
+	current, err := store.Create()
 	if err != nil {
-		return nil, ui.FooterInfo{}, nil, fmt.Errorf("create session: %w", err)
+		return nil, fmt.Errorf("create session: %w", err)
 	}
-	if err := log.Append(&core.SessionStart{
-		Head:            head.system,
-		ToolSchemaHash:  head.schemaHash,
-		ToolSchemas:     req.Tools,
-		RequestSettings: &core.RequestSettings{Params: params, MaxTokens: completionLimit},
-		Diagnostics:     head.tokens.diagnostics(head.index),
-		StartedAt:       time.Now().UTC(),
-		Model:           props.Model,
-		W:               props.Window,
-		Ceiling:         cfg.Ceiling,
-		Wq:              window,
-	}); err != nil {
-		return nil, ui.FooterInfo{}, nil, errors.Join(fmt.Errorf("record session start: %w", err), log.Close())
+	if err := current.Append(build.Start); err != nil {
+		return nil, errors.Join(fmt.Errorf("record session start: %w", err), current.Close())
 	}
-	resolver.Set(log, head.skills)
-	initialPrefillRate := probeTimings.PrefillPerSec
-	current := &workspaceLog{Session: log, id: filepath.Base(log.Directory())}
-	a := agent.New(client, current, runner, policy.ForWorkspace(workspace), agent.Options{
-		Params:             params,
-		Budget:             budget,
-		MaxTokens:          completionLimit,
-		IterationCap:       cfg.IterationCap,
-		ToolCallCap:        cfg.ToolCallCap,
-		InitialPrefillRate: initialPrefillRate,
-	})
+	build.Activate(current)
+	a := agent.New(build.Model, current, runner, policy.ForWorkspace(workspace), build.Options)
 	a.ConfigureLifecycle(agent.Lifecycle{
-		Store:       workspaceSessionStore{workspace: workspace},
-		SkillBodies: captureSkillBodies(head.skills),
-		Build: func(buildCtx context.Context) (agent.LifecycleBuild, error) {
-			return buildLifecycle(buildCtx, workspace, resolver)
+		Store:       store,
+		SkillBodies: build.SkillBodies,
+		Activate:    build.Activate,
+		Build: func(ctx context.Context) (agent.LifecycleBuild, error) {
+			fresh, _, err := prepareRuntime(ctx, workspace, resolver, io.Discard)
+			return fresh, err
 		},
 		Probe: func(probeCtx context.Context) (agent.Model, string, string, int, error) {
 			currentCfg, cfgErr := config.Load()
@@ -237,16 +165,11 @@ func startWithDiagnostics(ctx context.Context, workspace string, diagnostics io.
 			}
 			return probeClient, freshProps.Model, freshProps.Quant, freshProps.Window, nil
 		},
-		Activate: func(handle agent.SessionHandle) {
-			if wrapped, ok := handle.(*workspaceLog); ok {
-				resolver.Set(wrapped.Session, head.skills)
-			}
-		},
-	}, current, props.Model, props.Quant, window)
-	return a, ui.FooterInfo{
-		Workspace: workspace, Model: props.Model, Quant: props.Quant, Wq: window,
-		PromptCap: budget.PromptCap, FoldTrigger: config.FoldTrigger(window),
-	}, resolver, nil
+	}, current, build.ModelName, build.Quant, build.Start.Wq)
+	return &startupRuntime{
+		agent: a, workspace: workspace, model: build.ModelName, quant: build.Quant,
+		window: build.Start.Wq, resolver: resolver,
+	}, nil
 }
 
 func startupWindow(cfg config.Config, serverWindow int) (int, int, error) {
@@ -266,24 +189,24 @@ func startupWindow(cfg config.Config, serverWindow int) (int, int, error) {
 	return 0, 0, fmt.Errorf("reported per-slot context window %d leaves working window %d after reserving reasoning budget %d; need at least %d raw tokens to leave the required %d-token working window (increase --ctx-size or use fewer slots)", serverWindow, window, reasoningBudget, neededWindow, config.MinimumWindow)
 }
 
-func buildLifecycle(ctx context.Context, workspace string, resolver *startupResolver) (agent.LifecycleBuild, error) {
+func prepareRuntime(ctx context.Context, workspace string, resolver *startupResolver, diagnostics io.Writer) (agent.LifecycleBuild, *tool.Runner, error) {
 	cfg, err := config.Load()
 	if err != nil {
-		return agent.LifecycleBuild{}, err
+		return agent.LifecycleBuild{}, nil, err
 	}
 	client := server.New(cfg.ServerURL)
 	propsCtx, cancel := context.WithTimeout(ctx, propsTimeout)
 	props, err := client.Props(propsCtx)
 	cancel()
 	if err != nil {
-		return agent.LifecycleBuild{}, fmt.Errorf("connect to llama-server at %s: %w", cfg.ServerURL, err)
+		return agent.LifecycleBuild{}, nil, fmt.Errorf("connect to llama-server at %s: %w", cfg.ServerURL, err)
 	}
 	if props.Window < config.MinimumWindow {
-		return agent.LifecycleBuild{}, fmt.Errorf("per-slot context window %d is below the required %d", props.Window, config.MinimumWindow)
+		return agent.LifecycleBuild{}, nil, fmt.Errorf("per-slot context window %d is below the required %d; increase --ctx-size or use fewer slots", props.Window, config.MinimumWindow)
 	}
 	window, reasoningBudget, err := startupWindow(cfg, props.Window)
 	if err != nil {
-		return agent.LifecycleBuild{}, err
+		return agent.LifecycleBuild{}, nil, err
 	}
 	budget := ctxmgr.NewBudget(window)
 	reasoningEnabled := cfg.Reasoning == config.ReasoningBudget
@@ -295,20 +218,21 @@ func buildLifecycle(ctx context.Context, workspace string, resolver *startupReso
 	runner := tool.New(workspace, resolver)
 	completionLimit := budget.Reserve + reasoningBudget
 	req := core.Request{Params: params, Tools: runner.Schemas(), MaxTokens: completionLimit}
+	// Normalize schema values so startup and replay fingerprint the same JSON.
 	schemaData, err := json.Marshal(req.Tools)
 	if err != nil {
-		return agent.LifecycleBuild{}, fmt.Errorf("encode tool schemas: %w", err)
+		return agent.LifecycleBuild{}, nil, fmt.Errorf("encode tool schemas: %w", err)
 	}
 	if err = json.Unmarshal(schemaData, &req.Tools); err != nil {
-		return agent.LifecycleBuild{}, fmt.Errorf("normalize tool schemas: %w", err)
+		return agent.LifecycleBuild{}, nil, fmt.Errorf("normalize tool schemas: %w", err)
 	}
-	head, err := buildHead(ctx, client, workspace, req, io.Discard)
+	head, err := buildHead(ctx, client, workspace, req, diagnostics)
 	if err != nil {
-		return agent.LifecycleBuild{}, err
+		return agent.LifecycleBuild{}, nil, err
 	}
 	headLimit := config.HeadCap(window)
 	if head.tokens.total > headLimit {
-		return agent.LifecycleBuild{}, fmt.Errorf("session head exceeds its token cap (%s)", head.tokens.report(headLimit))
+		return agent.LifecycleBuild{}, nil, fmt.Errorf("session head exceeds its token cap (%s)", head.tokens.report(headLimit))
 	}
 	probe := req
 	probe.Messages = []core.Message{{Role: core.RoleSystem, Content: head.system}, {Role: core.RoleUser, Content: startupProbeInput}}
@@ -321,7 +245,7 @@ func buildLifecycle(ctx context.Context, workspace string, resolver *startupReso
 	timings, err := startupProbe(probeCtx, client, probe, reasoningEnabled)
 	cancelProbe()
 	if err != nil {
-		return agent.LifecycleBuild{}, fmt.Errorf("startup probe: %w", err)
+		return agent.LifecycleBuild{}, nil, fmt.Errorf("startup probe: %w", err)
 	}
 	start := &core.SessionStart{Head: head.system, ToolSchemaHash: head.schemaHash, ToolSchemas: req.Tools,
 		Diagnostics:     head.tokens.diagnostics(head.index),
@@ -336,7 +260,7 @@ func buildLifecycle(ctx context.Context, workspace string, resolver *startupReso
 			if wrapped, ok := handle.(*workspaceLog); ok {
 				resolver.Set(wrapped.Session, head.skills)
 			}
-		}}, nil
+		}}, runner, nil
 }
 
 func captureSkillBodies(registry *skill.Registry) func() ([]agent.SkillBody, error) {

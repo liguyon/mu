@@ -4,8 +4,12 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 
+	"github.com/liguyon/mu/internal/agent"
+	"github.com/liguyon/mu/internal/config"
+	"github.com/liguyon/mu/internal/ctxmgr"
 	"github.com/liguyon/mu/internal/ui"
 )
 
@@ -26,4 +30,19 @@ func run() error {
 		return err
 	}
 	return ui.Run(a, footer, skills)
+}
+
+func start(ctx context.Context, workspace string) (*agent.Agent, ui.FooterInfo, ui.SkillSource, error) {
+	return startWithDiagnostics(ctx, workspace, os.Stderr)
+}
+
+func startWithDiagnostics(ctx context.Context, workspace string, diagnostics io.Writer) (*agent.Agent, ui.FooterInfo, ui.SkillSource, error) {
+	rt, err := startRuntime(ctx, workspace, diagnostics)
+	if err != nil {
+		return nil, ui.FooterInfo{}, nil, err
+	}
+	return rt.agent, ui.FooterInfo{
+		Workspace: rt.workspace, Model: rt.model, Quant: rt.quant, Wq: rt.window,
+		PromptCap: ctxmgr.NewBudget(rt.window).PromptCap, FoldTrigger: config.FoldTrigger(rt.window),
+	}, rt.resolver, nil
 }
