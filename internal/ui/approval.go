@@ -124,12 +124,12 @@ func (a *approval) denialPanel(width, height int) ([]string, *tea.Cursor) {
 	return []string{"Denial reason (optional)", field, help}[:height], cursor
 }
 
-func (m *model) onApprovalKey(key tea.KeyPressMsg) {
-	prompt := m.approval
+func (m *model) onApprovalKey(turn *runningTurn, key tea.KeyPressMsg) {
+	prompt := turn.approval
 	if prompt.denying {
 		switch key.Keystroke() {
 		case "enter":
-			m.answer(agent.Answer{Reason: string(prompt.reason.text)})
+			m.answer(turn, agent.Answer{Reason: string(prompt.reason.text)})
 		case "esc":
 			prompt.denying = false
 			prompt.reason = editor{}
@@ -145,7 +145,7 @@ func (m *model) onApprovalKey(key tea.KeyPressMsg) {
 	case "y", "a":
 		always := key.Keystroke() == "a"
 		if (m.height > 1 || prompt.inspected) && (!always || prompt.canAllowAlways) {
-			m.answer(agent.Answer{Allow: true, AllowAlways: always})
+			m.answer(turn, agent.Answer{Allow: true, AllowAlways: always})
 		}
 	case "n":
 		prompt.denying = true
@@ -173,20 +173,46 @@ func (a *approval) onInspectionKey(key string) bool {
 	return true
 }
 
-func (m *model) answer(answer agent.Answer) {
-	reply := m.approval.reply
-	m.clearApproval()
+func (m *model) activeApproval() *approval {
+	if turn, ok := m.interaction.(*runningTurn); ok {
+		return turn.approval
+	}
+	return nil
+}
+
+func (m *model) offerApproval(event agent.Ask) {
+	turn, ok := m.interaction.(*runningTurn)
+	if !ok || turn.canceled || turn.approval != nil {
+		return
+	}
+	preview := approvalPreview(event.Call)
+	if strings.TrimSpace(preview) == "" {
+		preview = event.Call.Name + " " + event.Call.Arguments
+	}
+	turn.approval = &approval{
+		callID: event.Call.ID, reply: event.Reply, canAllowAlways: event.CanAllowAlways, preview: preview,
+	}
+	m.transcript.expandApproval(event.Call, preview)
+}
+
+func (a *approval) paste(text string) {
+	if a.denying {
+		a.reason.insert(strings.Join(strings.Fields(text), " "))
+	}
+}
+
+func (m *model) answer(turn *runningTurn, answer agent.Answer) {
+	reply := turn.approval.reply
+	m.clearApproval(turn)
 	m.activity = "waiting for tool result"
 	// The agent gives each prompt its own buffered reply channel.
 	reply <- answer
 }
 
-func (m *model) clearApproval() {
-	if m.approval != nil {
-		m.transcript.collapseApproval(m.approval.callID)
-		m.approval = nil
-		m.transcript.showPreview = false
-		m.transcript.follow = true
+func (m *model) clearApproval(turn *runningTurn) {
+	if turn.approval != nil {
+		m.transcript.collapseApproval(turn.approval.callID)
+		turn.approval = nil
 	}
 }
 

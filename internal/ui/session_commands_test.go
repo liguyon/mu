@@ -1,6 +1,7 @@
 package ui_test
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -180,12 +181,12 @@ func openSessionUI(t *testing.T) (*uiDriver, *sessionUIAgent) {
 	return &uiDriver{t: t, model: m, agent: a.fakeAgent, pump: pump}, a
 }
 
-func (a *sessionUIAgent) New() (agent.SessionOutcome, error) {
+func (a *sessionUIAgent) New(context.Context) (agent.SessionOutcome, error) {
 	a.current = agent.SessionView{ID: "fresh", Model: "new-model", Wq: 32768}
 	return agent.SessionOutcome{Committed: true, View: a.current, HeadReport: "Session head (core 3)"}, nil
 }
 
-func (a *sessionUIAgent) Sessions() ([]agent.SessionInfo, error) {
+func (a *sessionUIAgent) Sessions(context.Context) ([]agent.SessionInfo, error) {
 	if a.sessions != nil {
 		return a.sessions, nil
 	}
@@ -195,11 +196,11 @@ func (a *sessionUIAgent) Sessions() ([]agent.SessionInfo, error) {
 	}, nil
 }
 
-func (a *sessionUIAgent) Resume(id string) (agent.SessionOutcome, error) {
+func (a *sessionUIAgent) Resume(ctx context.Context, id string) (agent.SessionOutcome, error) {
 	if id != "second" {
 		return agent.SessionOutcome{}, errors.New("wrong session selected: " + id)
 	}
-	if a.confirm(id, "Resume") {
+	if a.confirm(ctx, id, "Resume") {
 		a.current = agent.SessionView{ID: id, Model: "resumed-model", Wq: 24576, Events: []core.Event{
 			&core.SessionStart{Model: "saved-model", W: 32768, Wq: 24576, Ceiling: 24576},
 			&core.User{Text: "saved user message"},
@@ -215,8 +216,8 @@ func (a *sessionUIAgent) Resume(id string) (agent.SessionOutcome, error) {
 	return agent.SessionOutcome{}, nil
 }
 
-func (a *sessionUIAgent) Reload() (agent.SessionOutcome, error) {
-	if a.confirm("reload", "Reload") {
+func (a *sessionUIAgent) Reload(ctx context.Context) (agent.SessionOutcome, error) {
+	if a.confirm(ctx, "reload", "Reload") {
 		a.current.Model, a.current.Wq = "reloaded-model", 32768
 		a.current.Events = append(slices.Clone(a.current.Events), &core.Trace{Kind: "reload", Text: "new snapshot"})
 		return agent.SessionOutcome{Committed: true, View: a.current}, nil
@@ -228,7 +229,7 @@ func (a *sessionUIAgent) CurrentSession() agent.SessionView { return a.current }
 
 func (a *sessionUIAgent) Close() error { return nil }
 
-func (a *sessionUIAgent) confirm(operation, label string) bool {
+func (a *sessionUIAgent) confirm(ctx context.Context, operation, label string) bool {
 	reply := make(chan agent.Answer, 1)
 	a.asks <- sessionUIAsk{operation: operation, event: agent.Ask{
 		Kind: agent.Confirm, Message: label + " session? Re-prefill cost: 37 tok · 1.5s", Reply: reply,
@@ -236,6 +237,8 @@ func (a *sessionUIAgent) confirm(operation, label string) bool {
 	select {
 	case answer := <-reply:
 		return answer.Allow
+	case <-ctx.Done():
+		return false
 	case <-a.done:
 		return false
 	}
@@ -283,4 +286,28 @@ func (d *uiDriver) finishSessionCommand(result <-chan tea.Msg) {
 	case <-time.After(2 * time.Second):
 		d.t.Fatal("session operation did not finish after answering confirmation")
 	}
+}
+
+func TestConfirmationIgnoresExpiredRequest(t *testing.T) {
+	t.Parallel()
+	d, a := openSessionUI(t)
+	d.typeText("/reload ")
+	cmd := d.key(tea.KeyEnter, 0)
+	expired := make(chan struct{})
+	close(expired)
+	reply := make(chan agent.Answer, 1)
+	d.event(agent.Ask{
+		Kind: agent.Confirm, Done: expired, Reply: reply, Message: "expired confirmation",
+	})
+	d.typeText("y")
+	d.hides("expired confirmation")
+	select {
+	case answer := <-reply:
+		t.Errorf("expired confirmation was answered: %+v", answer)
+	default:
+	}
+	result := d.beginSessionConfirmation(a, cmd, "reload")
+	d.typeText("yy")
+	d.finishSessionCommand(result)
+	d.shows("reloaded-model")
 }

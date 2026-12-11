@@ -32,7 +32,7 @@ func TestLifecycleNew(t *testing.T) {
 	finishTurn(t, f.a)
 	putFile(t, filepath.Join(f.workspace, "AGENTS.md"), "new instructions")
 	checkNewHeadReport(t, f)
-	list, err := f.a.Sessions()
+	list, err := f.a.Sessions(t.Context())
 	if err != nil || len(list) != 2 || list[1].ID != filepath.Base(initial.Dir) || list[1].FirstUserLine != "old history" ||
 		list[1].StartedAt.IsZero() || list[1].Model != "lifecycle-model" {
 		t.Fatalf("Sessions = (%+v, %v), want a new session and the original metadata", list, err)
@@ -55,7 +55,7 @@ func checkNewHeadReport(t *testing.T, f lifecycleFixture) {
 	if !strings.Contains(startupDiagnostics, "Session head (") || !strings.Contains(startupDiagnostics, "shadowed by built-in /stats") {
 		t.Fatalf("missing startup diagnostics: %q", startupDiagnostics)
 	}
-	outcome, err := f.a.New()
+	outcome, err := f.a.New(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,20 +78,20 @@ func TestLifecycleResume(t *testing.T) {
 	target := createLifecycleHistory(t, f.workspace)
 	dir := target.Directory()
 	id := filepath.Base(dir)
-	outcome, err := f.a.Resume(id)
+	outcome, err := f.a.Resume(t.Context(), id)
 	checkLifecycleFailure(t, outcome, err, "held")
 	if closeErr := target.Close(); closeErr != nil {
 		t.Fatal(closeErr)
 	}
 	f.window.Store(16384)
-	outcome, err = f.a.Resume(id)
+	outcome, err = f.a.Resume(t.Context(), id)
 	checkLifecycleFailure(t, outcome, err, "24576")
 	checkLifecycleLock(t, dir, false)
 	f.window.Store(32768)
 
-	ask, result := beginLifecycleConfirmation(t, f.a, func() (agent.SessionOutcome, error) { return f.a.Resume(id) })
+	ask, result := beginLifecycleConfirmation(t, f.a, func() (agent.SessionOutcome, error) { return f.a.Resume(t.Context(), id) })
 	checkLifecycleCost(t, ask, 5)
-	outcome, err = f.a.New()
+	outcome, err = f.a.New(t.Context())
 	checkLifecycleFailure(t, outcome, err, "busy")
 	checkLifecycleError(t, f.a.Submit(agent.Input{Text: "blocked"}), "busy")
 	if current := f.a.CurrentSession(); current.ID != filepath.Base(initial.Dir) {
@@ -103,7 +103,7 @@ func TestLifecycleResume(t *testing.T) {
 	endLifecycleConfirmation(t, f.a, ask, result, false)
 	checkLifecycleLock(t, dir, false)
 
-	ask, result = beginLifecycleConfirmation(t, f.a, func() (agent.SessionOutcome, error) { return f.a.Resume(id) })
+	ask, result = beginLifecycleConfirmation(t, f.a, func() (agent.SessionOutcome, error) { return f.a.Resume(t.Context(), id) })
 	checkLifecycleCost(t, ask, 5)
 	endLifecycleConfirmation(t, f.a, ask, result, true)
 	view := f.a.CurrentSession()
@@ -177,18 +177,18 @@ func TestLifecycleReload(t *testing.T) {
 	before := lifecycleLog(t, path)
 	head := filepath.Join(f.workspace, "AGENTS.md")
 	putFile(t, head, "too large")
-	outcome, err := f.a.Reload()
+	outcome, err := f.a.Reload(t.Context())
 	checkLifecycleFailure(t, outcome, err, "cap")
 	putFile(t, head, "changed instructions")
 	setStartupConfig(t, f.url, "reasoning = \"budget\"\n")
-	outcome, err = f.a.Reload()
+	outcome, err = f.a.Reload(t.Context())
 	checkLifecycleFailure(t, outcome, err, "reasoning")
 	setStartupRequestConfig(t, f.url, "", 8192, nil)
-	outcome, err = f.a.Reload()
+	outcome, err = f.a.Reload(t.Context())
 	checkLifecycleFailure(t, outcome, err, "ceiling")
 	setStartupRequestConfig(t, f.url, "", 24576, nil)
 
-	ask, result := beginLifecycleConfirmation(t, f.a, f.a.Reload)
+	ask, result := beginLifecycleConfirmation(t, f.a, func() (agent.SessionOutcome, error) { return f.a.Reload(t.Context()) })
 	checkLifecycleCost(t, ask, 2)
 	if logs := lifecycleLog(t, path); logs != before {
 		t.Error("reload wrote to the log before confirmation")
@@ -198,7 +198,7 @@ func TestLifecycleReload(t *testing.T) {
 		t.Error("failed or denied reload wrote to the log")
 	}
 
-	ask, result = beginLifecycleConfirmation(t, f.a, f.a.Reload)
+	ask, result = beginLifecycleConfirmation(t, f.a, func() (agent.SessionOutcome, error) { return f.a.Reload(t.Context()) })
 	checkLifecycleCost(t, ask, 2)
 	endLifecycleConfirmation(t, f.a, ask, result, true)
 	if logs := lifecycleLog(t, path); !strings.Contains(logs, "changed instructions") {
@@ -226,11 +226,11 @@ func TestLifecycleRejectsActiveTurn(t *testing.T) {
 		select {
 		case event := <-f.a.Events():
 			if state, ok := event.(agent.State); ok && state.Activity == "generating" {
-				outcome, err := f.a.New()
+				outcome, err := f.a.New(t.Context())
 				checkLifecycleFailure(t, outcome, err, "busy")
-				outcome, err = f.a.Resume("irrelevant")
+				outcome, err = f.a.Resume(t.Context(), "irrelevant")
 				checkLifecycleFailure(t, outcome, err, "busy")
-				outcome, err = f.a.Reload()
+				outcome, err = f.a.Reload(t.Context())
 				checkLifecycleFailure(t, outcome, err, "busy")
 				f.a.Interrupt()
 				break
@@ -522,7 +522,7 @@ func TestSessionUICleanupFailureAfterCommit(t *testing.T) {
 func resumeLifecycleSession(t *testing.T, driver *slashSkillFixture, id string) {
 	t.Helper()
 	driver.submit("/resume ")
-	list, err := driver.a.Sessions()
+	list, err := driver.a.Sessions(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

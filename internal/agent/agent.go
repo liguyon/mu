@@ -168,7 +168,7 @@ func (a *Agent) Submit(input Input) error {
 	return nil
 }
 
-// Interrupt cancels the active turn, if any.
+// Interrupt cancels the active turn or lifecycle operation, if any.
 func (a *Agent) Interrupt() {
 	a.mu.Lock()
 	defer a.mu.Unlock()

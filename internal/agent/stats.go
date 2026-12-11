@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -56,8 +57,8 @@ type workspaceFileReader interface {
 // Stats measures the active session and, if supplied, a workspace file.
 //
 //nolint:gocognit,cyclop // The report intentionally gathers all measurements from one frozen idle snapshot.
-func (a *Agent) Stats(path string) (StatsReport, error) {
-	ctx, finish, err := a.beginLifecycle()
+func (a *Agent) Stats(parent context.Context, path string) (StatsReport, error) {
+	ctx, finish, err := a.beginLifecycle(parent)
 	if err != nil {
 		return StatsReport{}, err
 	}
@@ -158,6 +159,9 @@ func (a *Agent) Stats(path string) (StatsReport, error) {
 			return StatsReport{}, fmt.Errorf("count %q: %w", path, countErr)
 		}
 		report.Path = &TokenCost{Name: path, Tokens: len(pieces)}
+	}
+	if ctx.Err() != nil {
+		return StatsReport{}, ctx.Err()
 	}
 	return report, nil
 }

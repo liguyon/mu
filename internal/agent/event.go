@@ -72,6 +72,8 @@ type Answer struct {
 
 // Ask carries a question and a channel that accepts one answer.
 type Ask struct {
+	// Done closes when the owning work is canceled or finishes.
+	Done           <-chan struct{}
 	Reply          chan Answer
 	Call           core.ToolCall
 	Kind           AskKind

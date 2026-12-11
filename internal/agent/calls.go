@@ -174,7 +174,7 @@ func (a *Agent) askApproval(ctx context.Context, call core.ToolCall, canSave boo
 	reply := make(chan Answer, 1)
 	a.events <- State{Activity: "awaiting approval"}
 	select {
-	case a.events <- Ask{Kind: Approval, Call: call, Reply: reply, CanAllowAlways: canSave}:
+	case a.events <- Ask{Kind: Approval, Done: ctx.Done(), Call: call, Reply: reply, CanAllowAlways: canSave}:
 	case <-ctx.Done():
 		return Answer{}
 	}

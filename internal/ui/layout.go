@@ -18,7 +18,7 @@ func (m *model) geometry() geometry {
 	// Drop the inset when it would leave no room for content.
 	inset := min(1, (m.width-1)/2)
 	g := geometry{inset: inset, inputWidth: m.width - 2*inset}
-	if m.approval != nil && m.height < 3 {
+	if m.activeApproval() != nil && m.height < 3 {
 		g.inputRows = m.height
 		return g
 	}
@@ -26,7 +26,7 @@ func (m *model) geometry() geometry {
 	// Reserve the approval header and at least one action row when both
 	// can be displayed alongside the controls.
 	reserve := 1
-	if m.approval != nil {
+	if m.activeApproval() != nil {
 		reserve = 2
 	}
 	g.inputRows = m.promptHeight(g.inputWidth, max(1, m.height-reserve))
@@ -44,20 +44,20 @@ func (m *model) geometry() geometry {
 }
 
 func (m *model) promptHeight(width, limit int) int {
-	switch {
-	case m.confirmation != nil:
-		return min(limit, strings.Count(m.confirmationText(width), "\n")+2)
-	case m.picker:
-		return min(limit, 2*min(len(m.sessions), max(1, limit/2)))
-	case m.approval != nil:
-		return min(3, limit)
-	default:
-		return m.input.measure("› ", width, max(1, m.height/3)).height
+	if c := m.activeConfirmation(); c != nil {
+		return c.height(width, limit)
 	}
+	if p, ok := m.interaction.(*sessionPicker); ok {
+		return p.height(limit)
+	}
+	if m.activeApproval() != nil {
+		return min(3, limit)
+	}
+	return m.input.measure("› ", width, max(1, m.height/3)).height
 }
 
 func (m *model) completionHeight(available int) int {
-	if m.completion.dismissed || m.busy || m.operation != "" || m.picker || m.confirmation != nil || m.approval != nil {
+	if m.completion.dismissed || !m.isEditing() {
 		return 0
 	}
 	return min(available, 6, len(m.completion.matches))
@@ -98,42 +98,24 @@ func (m *model) completionRows(g geometry) []string {
 	return rows
 }
 
-func (m *model) confirmationText(width int) string {
-	return ansi.Hardwrap(terminalText(m.confirmation.message), width, true)
-}
-
 func (m *model) prompt(width, height int) ([]string, *tea.Cursor) {
-	switch {
-	case m.confirmation != nil:
-		rows := strings.Split(m.confirmationText(width), "\n")
-		return append(rows[:min(len(rows), height-1)], "y yes · n no"), nil
-	case m.picker:
-		return m.pickerRows(width, height), nil
-	case m.approval != nil:
-		return m.approval.panel(width, height)
-	default:
-		rows, cursor := m.input.view("› ", width, height)
-		if m.busy || m.operation != "" {
-			cursor = nil
-		}
-		return rows, cursor
+	if c := m.activeConfirmation(); c != nil {
+		return c.rows(width, height), nil
 	}
-}
-
-func (m *model) pickerRows(width, maxRows int) []string {
-	visible := max(1, maxRows/2)
-	start := min(max(0, m.sessionIndex-visible+1), max(0, len(m.sessions)-visible))
-	end := min(len(m.sessions), start+visible)
-	rows := make([]string, 0, (end-start)*2)
-	for i, session := range m.sessions[start:end] {
-		marker := "  "
-		if start+i == m.sessionIndex {
-			marker = "› "
-		}
-		label := session.StartedAt.Format("2006-01-02 15:04") + " · " + terminalText(session.Model) + " · " + tokenCount(session.PeakTokens) + " tok"
-		rows = append(rows, fitLine(marker+label, width), fitLine("  "+terminalText(session.FirstUserLine), width))
+	if p, ok := m.interaction.(*sessionPicker); ok {
+		return p.rows(width, height), nil
 	}
-	return rows[:min(len(rows), maxRows)]
+	if a := m.activeApproval(); a != nil {
+		if m.height < 3 {
+			return a.compactPanel(width, height)
+		}
+		return a.panel(width, height)
+	}
+	rows, cursor := m.input.view("› ", width, height)
+	if !m.isEditing() {
+		cursor = nil
+	}
+	return rows, cursor
 }
 
 func styleInputRows(rows []string, width int, style lipgloss.Style) {
@@ -154,20 +136,14 @@ func (m *model) View() tea.View {
 	}
 	if g.stateRows > 0 {
 		activity := m.activity
-		if m.approval != nil {
+		if m.activeApproval() != nil {
 			activity = "awaiting approval"
 		}
 		rows = append(rows, fitLine(terminalText(activity), m.width))
 	}
 	rows = append(rows, m.completionRows(g)...)
 	inputTop := len(rows) + g.padding
-	var input []string
-	var cursor *tea.Cursor
-	if m.approval != nil && m.height < 3 {
-		input, cursor = m.approval.compactPanel(g.inputWidth, g.inputRows)
-	} else {
-		input, cursor = m.prompt(g.inputWidth, g.inputRows)
-	}
+	input, cursor := m.prompt(g.inputWidth, g.inputRows)
 	if g.inset > 0 {
 		for i, row := range input {
 			input[i] = " " + ansi.Truncate(row, g.inputWidth, "")

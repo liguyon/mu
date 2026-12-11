@@ -91,13 +91,16 @@ func (a *Agent) ConfigureLifecycle(l Lifecycle, current SessionHandle, modelName
 	a.mu.Unlock()
 }
 
-func (a *Agent) beginLifecycle() (context.Context, func(), error) {
+func (a *Agent) beginLifecycle(parent context.Context) (context.Context, func(), error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.closed || a.cancel != nil || a.lifecycleBusy {
 		return nil, nil, errors.New("agent is busy")
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	if err := parent.Err(); err != nil {
+		return nil, nil, err
+	}
+	ctx, cancel := context.WithCancel(parent)
 	a.lifecycleBusy = true
 	a.lifecycleCancel = cancel
 	done := make(chan struct{})
@@ -130,8 +133,8 @@ func (a *Agent) snapshotState() (SessionHandle, string) {
 }
 
 // New creates and activates a fresh session while idle and reports the committed view and head budget.
-func (a *Agent) New() (SessionOutcome, error) {
-	ctx, finish, err := a.beginLifecycle()
+func (a *Agent) New(parent context.Context) (SessionOutcome, error) {
+	ctx, finish, err := a.beginLifecycle(parent)
 	if err != nil {
 		return SessionOutcome{}, err
 	}
@@ -143,6 +146,9 @@ func (a *Agent) New() (SessionOutcome, error) {
 	candidate, err := l.Build(ctx)
 	if err != nil {
 		return SessionOutcome{}, err
+	}
+	if ctx.Err() != nil {
+		return SessionOutcome{}, ctx.Err()
 	}
 	log, err := l.Store.Create()
 	if err != nil {
@@ -163,8 +169,8 @@ func (a *Agent) New() (SessionOutcome, error) {
 // Resume prepares a workspace session and waits for cache cost confirmation.
 //
 //nolint:gocognit,cyclop // The ordered validation and commit steps are part of the lifecycle boundary.
-func (a *Agent) Resume(id string) (_ SessionOutcome, result error) {
-	ctx, finish, err := a.beginLifecycle()
+func (a *Agent) Resume(parent context.Context, id string) (_ SessionOutcome, result error) {
+	ctx, finish, err := a.beginLifecycle(parent)
 	if err != nil {
 		return SessionOutcome{}, err
 	}
@@ -219,7 +225,7 @@ func (a *Agent) Resume(id string) (_ SessionOutcome, result error) {
 	}
 	message := estimateMessage("Resume", estimate)
 	if !awaitConfirm(ctx, a.events, message) {
-		return SessionOutcome{}, nil
+		return SessionOutcome{}, ctx.Err()
 	}
 	if ctx.Err() != nil {
 		return SessionOutcome{}, ctx.Err()
@@ -254,8 +260,8 @@ func (a *Agent) Resume(id string) (_ SessionOutcome, result error) {
 }
 
 // Reload prepares a new head and waits for cache cost confirmation.
-func (a *Agent) Reload() (SessionOutcome, error) {
-	ctx, finish, err := a.beginLifecycle()
+func (a *Agent) Reload(parent context.Context) (SessionOutcome, error) {
+	ctx, finish, err := a.beginLifecycle(parent)
 	if err != nil {
 		return SessionOutcome{}, err
 	}
@@ -286,7 +292,7 @@ func (a *Agent) Reload() (SessionOutcome, error) {
 	}
 	message := estimateMessage("Reload", estimate)
 	if !awaitConfirm(ctx, a.events, message) {
-		return SessionOutcome{}, nil
+		return SessionOutcome{}, ctx.Err()
 	}
 	if ctx.Err() != nil {
 		return SessionOutcome{}, ctx.Err()
@@ -301,12 +307,18 @@ func (a *Agent) Reload() (SessionOutcome, error) {
 }
 
 // Sessions lists the workspace sessions.
-func (a *Agent) Sessions() ([]SessionInfo, error) {
+func (a *Agent) Sessions(parent context.Context) ([]SessionInfo, error) {
+	ctx, finish, err := a.beginLifecycle(parent)
+	if err != nil {
+		return nil, err
+	}
+	defer finish()
 	l := a.lifecycleConfig()
 	if l.Store == nil {
 		return nil, errors.New("session lifecycle is unavailable")
 	}
-	return l.Store.List()
+	sessions, err := l.Store.List()
+	return sessions, errors.Join(err, ctx.Err())
 }
 
 // CurrentSession returns a view of the active session.
@@ -435,7 +447,7 @@ func estimateMessage(action string, estimate PrefillEstimate) string {
 func awaitConfirm(ctx context.Context, events chan Event, message string) bool {
 	reply := make(chan Answer, 1)
 	select {
-	case events <- Ask{Kind: Confirm, Message: message, Reply: reply}:
+	case events <- Ask{Kind: Confirm, Done: ctx.Done(), Message: message, Reply: reply}:
 	case <-ctx.Done():
 		return false
 	}

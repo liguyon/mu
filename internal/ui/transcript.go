@@ -1,7 +1,9 @@
 package ui
 
 import (
+	"encoding/json/v2"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -195,6 +197,8 @@ func (t *transcript) expandApproval(call core.ToolCall, preview string) {
 }
 
 func (t *transcript) collapseApproval(id string) {
+	t.showPreview = false
+	t.follow = true
 	if i, ok := t.calls[id]; ok {
 		b := &t.blocks[i]
 		b.approvalHeader, b.preview, b.lines = "", "", nil
@@ -343,7 +347,7 @@ func (t *transcript) visible(total, rows, previewStart int) (top, bottom int) {
 func (m *model) scroll(direction int) {
 	g := m.geometry()
 	if g.transcriptRows == 0 {
-		if a := m.approval; a != nil && !a.denying && (g.inputRows == 2 || a.inspecting) {
+		if a := m.activeApproval(); a != nil && !a.denying && (g.inputRows == 2 || a.inspecting) {
 			last := len(a.previewRows(g.inputWidth)) - 1
 			a.previewTop = min(last, max(0, a.previewTop+direction))
 		}
@@ -358,4 +362,78 @@ func (m *model) scroll(direction int) {
 	m.transcript.top = min(lastTop, max(0, top+direction*g.transcriptRows))
 	m.transcript.follow = m.transcript.top == lastTop
 	m.transcript.showPreview = false
+}
+
+func replayCallDescription(call core.ToolCall) string {
+	var args struct {
+		Path    string `json:"path"`
+		Command string `json:"command"`
+	}
+	if json.Unmarshal([]byte(call.Arguments), &args) == nil {
+		switch {
+		case args.Path != "":
+			return call.Name + " " + args.Path
+		case args.Command != "":
+			return call.Name + " " + args.Command
+		}
+	}
+	return call.Name
+}
+
+func removeKind(blocks []block, kind string) []block {
+	for i := range blocks {
+		if blocks[i].kind == kind {
+			return append(blocks[:i], blocks[i+1:]...)
+		}
+	}
+	return blocks
+}
+
+func (t *transcript) startTurn(input string, skillInvocation bool) {
+	t.closeReasoning()
+	t.reasoningText = ""
+	t.reasoningTokens, t.reasoningBudget = 0, 0
+	t.blocks = removeKind(t.blocks, reasoningKind)
+	if !skillInvocation {
+		t.addUser(input)
+	}
+	t.follow = true
+}
+
+func (t *transcript) finishTurn() { clear(t.calls) }
+
+func (t *transcript) toggleReasoning() {
+	if t.reasoningText != "" {
+		t.reasoningOpen = !t.reasoningOpen
+		t.refreshReasoning()
+	}
+}
+
+func (t *transcript) addTrace(kind, text string) {
+	t.add(agent.Trace{Kind: kind, Text: text})
+	t.follow = true
+}
+
+func (t *transcript) warn(err error) {
+	if err != nil {
+		t.addTrace("warn", err.Error())
+	}
+}
+
+func (t *transcript) replaceSession(events []core.Event, headReport string) {
+	*t = transcript{follow: true, calls: make(map[string]int)}
+	if headReport != "" {
+		t.addTrace("info", headReport)
+	}
+	t.replay(events)
+}
+
+func (t *transcript) recordReload(events []core.Event) {
+	for _, event := range slices.Backward(events) {
+		if trace, ok := event.(*core.Trace); ok && trace != nil && trace.Kind == "reload" {
+			t.addTrace(trace.Kind, trace.Text)
+			break
+		}
+	}
+	t.follow = true
 }

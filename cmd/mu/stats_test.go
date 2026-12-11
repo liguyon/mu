@@ -68,7 +68,7 @@ func TestStatsHeadAndLiveSkillBodies(t *testing.T) {
 func TestStatsResumedHistoryAndFold(t *testing.T) {
 	f := startStats(t)
 	id := createStatsHistory(t, f)
-	ask, result := beginLifecycleConfirmation(t, f.a, func() (agent.SessionOutcome, error) { return f.a.Resume(id) })
+	ask, result := beginLifecycleConfirmation(t, f.a, func() (agent.SessionOutcome, error) { return f.a.Resume(t.Context(), id) })
 	endLifecycleConfirmation(t, f.a, ask, result, true)
 	before := f.a.CurrentSession()
 	report := checkStats(t, f.a, "")
@@ -104,14 +104,14 @@ func TestStatsPath(t *testing.T) {
 	if report.Path == nil || *report.Path != (agent.TokenCost{Name: statsPath, Tokens: statsFileTokens}) {
 		t.Errorf("file cost = %+v, want %s with %d tokens", report.Path, statsPath, statsFileTokens)
 	}
-	_, err := f.a.Stats("missing.txt")
+	_, err := f.a.Stats(t.Context(), "missing.txt")
 	checkLifecycleError(t, err, "missing.txt")
 	outside := filepath.Join(t.TempDir(), "outside.txt")
 	putFile(t, outside, "outside the workspace")
 	if linkErr := os.Symlink(outside, filepath.Join(f.workspace, "escape.txt")); linkErr != nil {
 		t.Fatal(linkErr)
 	}
-	_, err = f.a.Stats("escape.txt")
+	_, err = f.a.Stats(t.Context(), "escape.txt")
 	checkLifecycleError(t, err, "escape.txt")
 }
 
@@ -165,7 +165,7 @@ func statsRenderedAsSingleBlock(view string) bool {
 
 func checkStats(t *testing.T, a *agent.Agent, path string) agent.StatsReport {
 	t.Helper()
-	report, err := a.Stats(path)
+	report, err := a.Stats(t.Context(), path)
 	if err != nil {
 		t.Fatalf("Stats(%q): %v", path, err)
 	}
