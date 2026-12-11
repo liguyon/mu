@@ -2,6 +2,7 @@ package session_test
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,8 +18,12 @@ import (
 
 func TestSessionWriterLock(t *testing.T) {
 	t.Parallel()
-	log, dir := createSession(t, t.TempDir())
+	workspace := t.TempDir()
+	log, dir := createSession(t, workspace)
 	assertHeld(t, dir)
+	if _, err := session.OpenByID(workspace, filepath.Base(dir)); !errors.Is(err, session.ErrBusy) {
+		t.Fatalf("OpenByID while held = %v", err)
+	}
 	lockPath := filepath.Join(dir, "session.lock")
 	pid := strconv.Itoa(os.Getpid())
 	if got := strings.TrimSpace(string(readFile(t, lockPath))); got != pid {
@@ -33,7 +38,7 @@ func TestSessionWriterLock(t *testing.T) {
 	if _, statErr := os.Stat(lockPath); !os.IsNotExist(statErr) {
 		t.Fatalf("released lock stat = %v, want no lockfile", statErr)
 	}
-	reopened, err := session.Open(dir)
+	reopened, err := session.OpenByID(workspace, filepath.Base(dir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,5 +256,46 @@ func appendLogBytes(t *testing.T, path, suffix string) {
 	closeErr := file.Close()
 	if writeErr != nil || closeErr != nil {
 		t.Fatalf("could not write log fixture: write %v, close %v", writeErr, closeErr)
+	}
+}
+
+func TestOpenByID(t *testing.T) {
+	t.Parallel()
+	workspace := t.TempDir()
+	log, dir := createSession(t, workspace)
+	closeSession(t, log)
+	root := filepath.Dir(dir)
+	opaque := "opaque session"
+	if err := os.Rename(dir, filepath.Join(root, opaque)); err != nil {
+		t.Fatal(err)
+	}
+	corrupt, createErr := session.Create(workspace)
+	if createErr != nil {
+		t.Fatal(createErr)
+	}
+	corruptDir := corrupt.Directory()
+	closeSession(t, corrupt)
+	if err := os.WriteFile(filepath.Join(corruptDir, "events.jsonl"), []byte("invalid\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, opaque), filepath.Join(root, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"unknown", "", ".", "..", "../sessions", dir, "part/child", "nul\x00", "alias", filepath.Base(corruptDir)} {
+		got, err := session.OpenByID(workspace, id)
+		if err == nil {
+			closeSession(t, got)
+			t.Errorf("OpenByID(%q) succeeded", id)
+		} else if errors.Is(err, session.ErrBusy) {
+			t.Errorf("OpenByID(%q) reported writer contention: %v", id, err)
+		}
+	}
+	reopened, err := session.OpenByID(workspace, opaque)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closeSession(t, reopened)
+	if entries := readDir(t, root); len(entries) != 3 {
+		t.Errorf("session inventory changed: %v", entries)
 	}
 }

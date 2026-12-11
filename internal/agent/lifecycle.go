@@ -167,9 +167,23 @@ func (a *Agent) New(parent context.Context) (SessionOutcome, error) {
 }
 
 // Resume prepares a workspace session and waits for cache cost confirmation.
-//
+func (a *Agent) Resume(parent context.Context, id string) (SessionOutcome, error) {
+	return a.resume(parent, id, true)
+}
+
+// StartResumed activates an existing session using the supplied ID as authorization.
+func StartResumed(ctx context.Context, id string, lifecycle Lifecycle, tools Tools, policy Policy, options Options) (*Agent, error) {
+	a := newAgent(tools, policy, options)
+	a.lifecycle = lifecycle
+	a.statsSkillBodies = lifecycle.SkillBodies
+	if _, err := a.resume(ctx, id, false); err != nil {
+		return nil, err
+	}
+	return a, nil
+}
+
 //nolint:gocognit,cyclop // The ordered validation and commit steps are part of the lifecycle boundary.
-func (a *Agent) Resume(parent context.Context, id string) (_ SessionOutcome, result error) {
+func (a *Agent) resume(parent context.Context, id string, confirm bool) (_ SessionOutcome, result error) {
 	ctx, finish, err := a.beginLifecycle(parent)
 	if err != nil {
 		return SessionOutcome{}, err
@@ -206,16 +220,15 @@ func (a *Agent) Resume(parent context.Context, id string) (_ SessionOutcome, res
 	if serverWindow < wq {
 		return SessionOutcome{}, fmt.Errorf("server window %d is below recorded working window %d", serverWindow, wq)
 	}
-	req := ctxmgr.Compile(events)
-	if req.MaxTokens <= 0 {
-		req.MaxTokens = config.R(wq)
-	}
 	results := pendingInterruptResults(events)
 	previewEvents := append([]core.Event(nil), events...)
 	for i := range results {
 		previewEvents = append(previewEvents, &results[i])
 	}
 	compiled := ctxmgr.Compile(previewEvents)
+	if compiled.MaxTokens <= 0 {
+		compiled.MaxTokens = config.R(wq)
+	}
 	if compiled.Tools == nil {
 		compiled.Tools = a.tools.Schemas()
 	}
@@ -224,11 +237,14 @@ func (a *Agent) Resume(parent context.Context, id string) (_ SessionOutcome, res
 		return SessionOutcome{}, err
 	}
 	message := estimateMessage("Resume", estimate)
-	if !awaitConfirm(ctx, a.events, message) {
+	if confirm && !awaitConfirm(ctx, a.events, message) {
 		return SessionOutcome{}, ctx.Err()
 	}
 	if ctx.Err() != nil {
 		return SessionOutcome{}, ctx.Err()
+	}
+	if !confirm {
+		message = fmt.Sprintf("Activated session by ID · %d prefill tokens", estimate.Tokens)
 	}
 	for i := range results {
 		if err := target.Append(&results[i]); err != nil {
@@ -246,10 +262,7 @@ func (a *Agent) Resume(parent context.Context, id string) (_ SessionOutcome, res
 	a.mu.Lock()
 	iterationCap, toolCallCap := a.options.IterationCap, a.options.ToolCallCap
 	a.mu.Unlock()
-	build := LifecycleBuild{Options: Options{Params: req.Params, Budget: ctxmgr.NewBudget(wq), MaxTokens: req.MaxTokens, IterationCap: iterationCap, ToolCallCap: toolCallCap}, Model: model, ModelName: modelName, Quant: quant}
-	if l.Activate != nil {
-		build.Activate = l.Activate
-	}
+	build := LifecycleBuild{Options: Options{Params: compiled.Params, Budget: ctxmgr.NewBudget(wq), MaxTokens: compiled.MaxTokens, IterationCap: iterationCap, ToolCallCap: toolCallCap}, Model: model, ModelName: modelName, Quant: quant}
 	a.activate(target, build, wq)
 	keep = true
 	outcome := SessionOutcome{Committed: true, View: a.CurrentSession()}

@@ -63,6 +63,28 @@ func Create(workspace string) (*Session, error) {
 	return &Session{dir: dir, lock: lock}, nil
 }
 
+// ErrBusy indicates that another writer holds the session lock.
+var ErrBusy = errors.New("session writer busy")
+
+// OpenByID opens an existing session by its literal workspace directory name.
+func OpenByID(workspace, id string) (*Session, error) {
+	if id == "" || id == "." || id == ".." || filepath.IsAbs(id) || strings.ContainsAny(id, "/\\\x00") {
+		return nil, fmt.Errorf("invalid session ID %q", id)
+	}
+	dir := filepath.Join(workspace, ".mu", "sessions", id)
+	entry, err := os.Lstat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("session %q not found: %w", id, err)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("inspect session %q: %w", id, err)
+	}
+	if !entry.IsDir() {
+		return nil, fmt.Errorf("session %q is not a directory", id)
+	}
+	return Open(dir)
+}
+
 // Open replays the event log and finds the latest artifact reservation.
 func Open(dir string) (*Session, error) {
 	dir, err := filepath.Abs(dir)
@@ -202,7 +224,7 @@ func acquireLock(dir string) (*os.File, error) {
 			return nil, lockErr
 		}
 		if !stale {
-			return nil, fmt.Errorf("session %s is held by another writer (lock %s)", filepath.Base(dir), lockPath)
+			return nil, fmt.Errorf("session %s is held by another writer (lock %s): %w", filepath.Base(dir), lockPath, ErrBusy)
 		}
 	}
 }
@@ -254,7 +276,7 @@ func inspectStaleLock(path string, file *os.File) (bool, error) {
 	}
 	err = syscall.Kill(pid, 0)
 	if err == nil || errors.Is(err, syscall.EPERM) {
-		return false, fmt.Errorf("session %s is held by pid %d (lock %s)", filepath.Base(filepath.Dir(path)), pid, path)
+		return false, fmt.Errorf("session %s is held by pid %d (lock %s): %w", filepath.Base(filepath.Dir(path)), pid, path, ErrBusy)
 	}
 	if !errors.Is(err, syscall.ESRCH) {
 		return false, fmt.Errorf("cannot determine whether pid %d from session lock %s is alive: %w", pid, path, err)

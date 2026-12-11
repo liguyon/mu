@@ -85,20 +85,11 @@ func (s workspaceSessionStore) Create() (agent.SessionHandle, error) {
 	return &workspaceLog{Session: log, id: filepath.Base(logDir(log))}, nil
 }
 func (s workspaceSessionStore) Open(id string) (agent.SessionHandle, error) {
-	list, err := session.List(s.workspace)
+	log, err := session.OpenByID(s.workspace, id)
 	if err != nil {
 		return nil, err
 	}
-	for _, info := range list {
-		if filepath.Base(info.Dir) == id {
-			log, openErr := session.Open(info.Dir)
-			if openErr != nil {
-				return nil, openErr
-			}
-			return &workspaceLog{Session: log, id: id}, nil
-		}
-	}
-	return nil, fmt.Errorf("session %q not found", id)
+	return &workspaceLog{Session: log, id: id}, nil
 }
 func (s workspaceSessionStore) List() ([]agent.SessionInfo, error) {
 	list, err := session.List(s.workspace)
@@ -143,10 +134,39 @@ func startRuntime(ctx context.Context, workspace string, diagnostics io.Writer) 
 	}
 	build.Activate(current)
 	a := agent.New(build.Model, current, runner, policy.ForWorkspace(workspace), build.Options)
-	a.ConfigureLifecycle(agent.Lifecycle{
-		Store:       store,
-		SkillBodies: build.SkillBodies,
-		Activate:    build.Activate,
+	a.ConfigureLifecycle(workspaceLifecycle(workspace, resolver, build.SkillBodies, build.Activate), current, build.ModelName, build.Quant, build.Start.Wq)
+	return &startupRuntime{
+		agent: a, workspace: workspace, model: build.ModelName, quant: build.Quant,
+		window: build.Start.Wq, resolver: resolver,
+	}, nil
+}
+
+func startResumedRuntime(ctx context.Context, workspace, id string) (*startupRuntime, error) {
+	cfg, err := config.Load()
+	if err != nil {
+		return nil, err
+	}
+	userDir, err := userHeadDir()
+	if err != nil {
+		return nil, err
+	}
+	registry := skill.New(workspace, filepath.Join(userDir, "skills"))
+	resolver := &startupResolver{}
+	lifecycle := workspaceLifecycle(workspace, resolver, captureSkillBodies(registry), activateResolver(resolver, registry))
+	options := agent.Options{IterationCap: cfg.IterationCap, ToolCallCap: cfg.ToolCallCap}
+	a, err := agent.StartResumed(ctx, id, lifecycle, tool.New(workspace, resolver), policy.ForWorkspace(workspace), options)
+	if err != nil {
+		return nil, err
+	}
+	view := a.CurrentSession()
+	return &startupRuntime{agent: a, workspace: workspace, model: view.Model, quant: view.Quant, window: view.Wq, resolver: resolver}, nil
+}
+
+func workspaceLifecycle(workspace string, resolver *startupResolver, bodies func() ([]agent.SkillBody, error), activate func(agent.SessionHandle)) agent.Lifecycle {
+	return agent.Lifecycle{
+		Store:       workspaceSessionStore{workspace: workspace},
+		SkillBodies: bodies,
+		Activate:    activate,
 		Build: func(ctx context.Context) (agent.LifecycleBuild, error) {
 			fresh, _, err := prepareRuntime(ctx, workspace, resolver, io.Discard)
 			return fresh, err
@@ -165,11 +185,7 @@ func startRuntime(ctx context.Context, workspace string, diagnostics io.Writer) 
 			}
 			return probeClient, freshProps.Model, freshProps.Quant, freshProps.Window, nil
 		},
-	}, current, build.ModelName, build.Quant, build.Start.Wq)
-	return &startupRuntime{
-		agent: a, workspace: workspace, model: build.ModelName, quant: build.Quant,
-		window: build.Start.Wq, resolver: resolver,
-	}, nil
+	}
 }
 
 func startupWindow(cfg config.Config, serverWindow int) (int, int, error) {
@@ -256,11 +272,15 @@ func prepareRuntime(ctx context.Context, workspace string, resolver *startupReso
 	return agent.LifecycleBuild{Start: start, Options: options, Model: client, ModelName: props.Model, Quant: props.Quant,
 		HeadReport:  fmt.Sprintf("Session head (%s)", head.tokens.report(headLimit)),
 		SkillBodies: captureSkillBodies(head.skills),
-		Activate: func(handle agent.SessionHandle) {
-			if wrapped, ok := handle.(*workspaceLog); ok {
-				resolver.Set(wrapped.Session, head.skills)
-			}
-		}}, runner, nil
+		Activate:    activateResolver(resolver, head.skills)}, runner, nil
+}
+
+func activateResolver(resolver *startupResolver, registry *skill.Registry) func(agent.SessionHandle) {
+	return func(handle agent.SessionHandle) {
+		if wrapped, ok := handle.(*workspaceLog); ok {
+			resolver.Set(wrapped.Session, registry)
+		}
+	}
 }
 
 func captureSkillBodies(registry *skill.Registry) func() ([]agent.SkillBody, error) {

@@ -129,21 +129,25 @@ type Agent struct {
 
 // New attaches the agent to an initialized session.
 func New(model Model, log Log, tools Tools, policy Policy, options Options) *Agent {
+	a := newAgent(tools, policy, options)
+	a.model, a.log = model, log
+	for _, event := range log.Events() {
+		if trace, ok := event.(*core.Trace); ok && trace != nil && trace.Kind == "warn" && strings.Contains(trace.Text, "fold exhausted") {
+			a.foldWarned = true
+		}
+	}
+	return a
+}
+
+func newAgent(tools Tools, policy Policy, options Options) *Agent {
 	if options.ToolCallCap <= 0 {
 		options.ToolCallCap = config.Defaults().ToolCallCap
 	}
-	warned := false
-	for _, event := range log.Events() {
-		if trace, ok := event.(*core.Trace); ok && trace != nil && trace.Kind == "warn" && strings.Contains(trace.Text, "fold exhausted") {
-			warned = true
-		}
-	}
 	return &Agent{
-		model: model, log: log, tools: tools, policy: policy, options: options,
+		tools: tools, policy: policy, options: options,
 		events: make(chan Event, 1), schemas: tools.Schemas(),
 		lastPrefillRate: options.InitialPrefillRate,
 		foldCounts:      make(map[string]int),
-		foldWarned:      warned,
 	}
 }
 

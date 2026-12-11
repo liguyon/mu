@@ -48,12 +48,19 @@ func (t headTokens) report(limit int) string {
 		t.core, t.coreWithSchemas-t.core, t.total-t.coreWithSchemas, t.total, limit, limit-t.coreWithSchemas)
 }
 
-func buildHead(ctx context.Context, client *server.Client, workspace string, req core.Request, diagnostics io.Writer) (sessionHead, error) {
+func userHeadDir() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return sessionHead{}, fmt.Errorf("locate user head files: %w", err)
+		return "", fmt.Errorf("locate user head files: %w", err)
 	}
-	userDir := filepath.Join(home, ".config", "harness")
+	return filepath.Join(home, ".config", "harness"), nil
+}
+
+func buildHead(ctx context.Context, client *server.Client, workspace string, req core.Request, diagnostics io.Writer) (sessionHead, error) {
+	userDir, err := userHeadDir()
+	if err != nil {
+		return sessionHead{}, err
+	}
 	registry := skill.New(workspace, filepath.Join(userDir, "skills"))
 	system, entries, err := assembleHead(workspace, userDir, registry, diagnostics)
 	if err != nil {

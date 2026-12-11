@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -123,6 +124,101 @@ func TestLifecycleResume(t *testing.T) {
 	}
 }
 
+func TestStartResumedRuntimeLookup(t *testing.T) {
+	f := startLifecycle(t)
+	initial := f.a.CurrentSession().ID
+	probes := f.probes.Load()
+	if _, err := startResumedRuntime(t.Context(), f.workspace, initial); !errors.Is(err, session.ErrBusy) {
+		t.Fatalf("idle writer contention = %v", err)
+	}
+	if _, err := startResumedRuntime(t.Context(), f.workspace, "unknown"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unknown ID = %v", err)
+	}
+	if f.probes.Load() != probes {
+		t.Fatal("lookup failures reached the model probe")
+	}
+	if err := f.a.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := startResumedRuntime(t.Context(), f.workspace, initial)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if operationErr := reopened.agent.Close(); operationErr != nil {
+		t.Fatal(operationErr)
+	}
+
+	if got := len(lifecycleSessions(t, f.workspace)); got != 1 {
+		t.Errorf("session count = %d, want 1", got)
+	}
+}
+
+//nolint:cyclop // Exercise validation, replay, submission, and reopening through one fixture.
+func TestStartResumedRuntime(t *testing.T) {
+	f := startLifecycle(t)
+
+	target := createLifecycleHistory(t, f.workspace)
+	dir := target.Directory()
+	id := filepath.Base(dir)
+	artifact, err := target.ReserveArtifact()
+	if err != nil {
+		t.Fatal(err)
+	}
+	artifactPath := target.ArtifactPath(artifact)
+	closeLifecycleLog(t, target)
+	f.window.Store(16384)
+	_, err = startResumedRuntime(t.Context(), f.workspace, id)
+	checkLifecycleError(t, err, "24576")
+	checkLifecycleLock(t, dir, false)
+	f.window.Store(32768)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	runtime, err := startResumedRuntime(ctx, f.workspace, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if closeErr := runtime.agent.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+	view := runtime.agent.CurrentSession()
+	if view.ID != id || runtime.window != 24576 || runtime.model != "lifecycle-model" || runtime.quant != "IQ4_XS" {
+		t.Errorf("unexpected resumed runtime metadata: %s %d %s %s", view.ID, runtime.window, runtime.model, runtime.quant)
+	}
+	if got := runtime.resolver.ArtifactPath(artifact); got != artifactPath {
+		t.Errorf("artifact path = %q, want %q", got, artifactPath)
+	}
+	checkLifecycleReplay(t, view.Events)
+	checkLifecycleLock(t, dir, true)
+	if operationErr := runtime.agent.Submit(agent.Input{Text: "continue"}); operationErr != nil {
+		t.Fatal(operationErr)
+	}
+	finishTurn(t, runtime.agent)
+	req := <-f.turns
+	if req.MaxTokens != 3072 || len(req.Tools) != 1 || req.Tools[0].Function.Name != "read" ||
+		len(req.Messages) != 6 || req.Messages[0].Content != "recorded head" || req.Messages[1].Content != "old request" ||
+		req.Messages[3].Content != "recorded result" || req.Messages[4].ToolCallID != "missing" || req.Messages[5].Content != "continue" {
+		t.Errorf("unexpected resumed request: %+v", req)
+	}
+
+	if operationErr := runtime.agent.Close(); operationErr != nil {
+		t.Fatal(operationErr)
+	}
+	reopened, err := startResumedRuntime(ctx, f.workspace, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkLifecycleReplay(t, reopened.agent.CurrentSession().Events)
+	if operationErr := reopened.agent.Close(); operationErr != nil {
+		t.Fatal(operationErr)
+	}
+	if got := len(lifecycleSessions(t, f.workspace)); got != 2 {
+		t.Errorf("session count = %d, want 2", got)
+	}
+}
+
 func createLifecycleHistory(t *testing.T, workspace string) *session.Session {
 	t.Helper()
 	log, err := session.Create(workspace)
@@ -132,6 +228,7 @@ func createLifecycleHistory(t *testing.T, workspace string) *session.Session {
 	t.Cleanup(func() { closeLifecycleLog(t, log) })
 	start := &core.SessionStart{Model: "old-model", W: 32768, Wq: 24576, Ceiling: 24576}
 	start.Head = "recorded head"
+	start.ToolSchemas = []core.ToolSchema{{Name: "read", Parameters: map[string]any{"type": "object"}}}
 	start.RequestSettings = &core.RequestSettings{MaxTokens: 3072}
 	for _, event := range []core.Event{
 		start,
@@ -251,6 +348,7 @@ type lifecycleFixture struct {
 	diagnostics *bytes.Buffer
 	a           *agent.Agent
 	window      *atomic.Int64
+	probes      *atomic.Int64
 	turns       chan turnRequest
 	workspace   string
 	url         string
@@ -259,11 +357,12 @@ type lifecycleFixture struct {
 
 func startLifecycle(t *testing.T) lifecycleFixture {
 	t.Helper()
-	f := lifecycleFixture{workspace: t.TempDir(), window: &atomic.Int64{}, turns: make(chan turnRequest, 2)}
+	f := lifecycleFixture{workspace: t.TempDir(), window: &atomic.Int64{}, probes: &atomic.Int64{}, turns: make(chan turnRequest, 2)}
 	f.window.Store(32768)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/props":
+			f.probes.Add(1)
 			writeResponse(t, w, "application/json", fmt.Sprintf(`{"model_alias":"lifecycle-model","model_ftype":"IQ4_XS","default_generation_settings":{"n_ctx":%d}}`, f.window.Load()))
 		case "/apply-template":
 			renderHeadFixture(t, w, r, lifecyclePromptCount)
