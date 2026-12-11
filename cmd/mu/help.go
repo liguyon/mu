@@ -5,69 +5,26 @@ const rootHelp = `mu - local coding agent
 Usage
   mu                                Open the interactive terminal UI
   mu run [--resume ID] [--] [TASK]  Delegate one task and exit
-  mu help [run]                     Show help
-  mu --help, mu -h                  Show this help
+  mu generate-config                Create config.example.toml and allow.example.toml
+  mu help [run | generate-config]   Show help
+  mu -h, --help                     Show this help
 
 Launch mu from the intended workspace directory. Mu uses that directory
 for files, instructions, and sessions. In the terminal UI, /resume opens
 the session picker and /quit exits.
 
-For automation, use mu run. See mu run --help for task input, the JSON
-result format, session storage, and approval stops.
+A fresh session reads AGENTS.md from ~/.config/mu/ and the workspace
+root when present. Skills are discovered under .mu/skills/ in the
+workspace and ~/.config/mu/skills/.
 
-Configuration
-  ~/.config/mu/config.toml is optional. Missing keys retain defaults.
-
-  Key                  Default                 Description
-  server_url           http://127.0.0.1:9931   llama-server address.
-  ceiling              32768                   Context limit in tokens.
-  temperature          server default          Sampling temperature, 0 for greedy.
-  top_p                server default          Nucleus threshold from 0 to 1.
-  top_k                server default          Candidate limit, 0 disables it.
-  min_p                server default          Relative threshold from 0 to 1.
-  seed                 server default          Unsigned 32-bit seed, -1 or
-                                               4294967295 for a random seed.
-  reasoning            off                     Off or budget reasoning tokens.
-  reasoning_effort     unset                   Template effort in budget mode.
-  reasoning_cap        unset                   Uses the computed budget when
-                                               unset. Set to cap it in tokens.
-                                               Unset uses the template default.
-  iteration_cap        50                      Max model iterations per turn.
-  tool_call_cap        4                       Max tool calls per model reply.
-  edit_write_approval  prompt                  Prompt or auto-approve edits
-                                               and writes.
-  bash_allowlist       Built-in rules          Bash commands eligible to run
-                                               without prompting.
-
-  Built-in Bash rules cover ls, cat, head, tail, wc, pwd, rg, fd,
-  git status, git diff, git log, and git show, with argument restrictions.
-  ~/.config/mu/allow.toml holds additional Bash rules and saved exact
-  approvals. Approval settings are checked at tool-call time.
-
-  Generation settings are recorded when a session starts and reused on
-  resume and /reload. Omitted sampling keys use the server's current
-  defaults. Explicit zeros are sent to the server.
-
-  Use llama-server --reasoning auto when serving sessions in both modes.
-  Explicit reasoning effort requires support from the server template.
-  The reasoning cap controls the token reservation and stream meter.
-
-  A fresh session requires at least 16384 tokens per server slot,
-  with additional room when reserving reasoning tokens.
-
-  A fresh session reads AGENTS.md from ~/.config/mu/ and the workspace
-  root when present. Skills are discovered under .mu/skills/ in the
-  workspace and ~/.config/mu/skills/. Mention a skill by name in your
-  task so the delegated agent can read it.
+For automation, use mu run. See mu run --help.
 `
 
 const runHelp = `mu run - delegate one turn to the local coding agent
 
 Usage
   mu run [--resume ID] [--] [TASK]
-  mu run --help
-  mu run -h
-  mu help run
+  mu run -h, --help
 
 Launch from the intended workspace directory. Pass TASK as one argument,
 or omit it to read the entire task from stdin through EOF. The task must
@@ -138,6 +95,33 @@ Approvals
   in the TUI.
 `
 
+const generateConfigHelp = `mu generate-config - create documented example settings
+
+Usage
+  mu generate-config
+  mu generate-config -h, --help
+
+Creates ./config.example.toml and ./allow.example.toml in the current
+directory. Both files must be absent. The command accepts no arguments
+and uses built-in defaults without connecting to llama-server.
+
+Configuration
+  ~/.config/mu/config.toml is optional. Missing keys retain defaults.
+  ~/.config/mu/allow.toml holds additional Bash rules and saved exact
+  approvals. Approval settings are checked at tool-call time.
+
+  Generation settings are recorded when a session starts and reused on
+  resume and /reload. Omitted sampling keys use the server's current
+  defaults. Explicit zeros are sent to the server.
+
+  Use llama-server --reasoning auto when serving sessions in both modes.
+  Explicit reasoning effort requires support from the server template.
+  The reasoning cap controls the token reservation and stream meter.
+
+  A fresh session requires at least 16384 tokens per server slot,
+  with additional room when reserving reasoning tokens.
+`
+
 func commandHelp(args []string) string {
 	switch len(args) {
 	case 1:
@@ -148,12 +132,19 @@ func commandHelp(args []string) string {
 	case 2:
 		switch args[0] {
 		case "help":
-			if args[1] == "run" {
+			switch args[1] {
+			case "run":
 				return runHelp
+			case "generate-config":
+				return generateConfigHelp
 			}
 		case "run":
 			if args[1] == "--help" || args[1] == "-h" {
 				return runHelp
+			}
+		case "generate-config":
+			if args[1] == "--help" || args[1] == "-h" {
+				return generateConfigHelp
 			}
 		}
 	}
