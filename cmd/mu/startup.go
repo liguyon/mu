@@ -114,14 +114,21 @@ type startupRuntime struct {
 	window    int
 }
 
-func startRuntime(ctx context.Context, workspace string, diagnostics io.Writer) (*startupRuntime, error) {
+type startupOutput struct {
+	diagnostics io.Writer
+	reportHead  bool
+}
+
+func startRuntime(ctx context.Context, workspace string, output startupOutput) (*startupRuntime, error) {
 	resolver := &startupResolver{}
-	build, runner, err := prepareRuntime(ctx, workspace, resolver, diagnostics)
+	build, runner, err := prepareRuntime(ctx, workspace, resolver, output.diagnostics)
 	if err != nil {
 		return nil, err
 	}
-	if _, err = fmt.Fprintln(diagnostics, build.HeadReport); err != nil {
-		return nil, fmt.Errorf("report session head budget: %w", err)
+	if output.reportHead {
+		if _, err = fmt.Fprintln(output.diagnostics, build.HeadReport); err != nil {
+			return nil, fmt.Errorf("report session head budget: %w", err)
+		}
 	}
 
 	store := workspaceSessionStore{workspace: workspace}

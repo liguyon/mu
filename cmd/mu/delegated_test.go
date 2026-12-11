@@ -88,6 +88,7 @@ func TestDelegatedFreshAndResume(t *testing.T) {
 	const second = "follow up\nwith detail\n\n"
 	const final = "Final answer."
 	putFile(t, filepath.Join(workspace, "sample.txt"), "fixture")
+	putStartupSkill(t, filepath.Join(workspace, ".mu", "skills"), "stats", "---\ndescription: Reserved guide\n---\n")
 	requests := make(chan []turnMessage, 6)
 	server := serveDelegatedTurns(t, func(w http.ResponseWriter, _ *http.Request, req turnRequest) {
 		requests <- req.Messages
@@ -112,7 +113,7 @@ func TestDelegatedFreshAndResume(t *testing.T) {
 			args = []string{"--resume", id}
 			want.Answer, want.Truncated = new(""), new(true)
 		}
-		var stdout bytes.Buffer
+		var stdout, stderr bytes.Buffer
 		writer := delegatedWriter(func(data []byte) (int, error) {
 			var result delegatedResult
 			if err := json.Unmarshal(data, &result); err != nil {
@@ -121,12 +122,18 @@ func TestDelegatedFreshAndResume(t *testing.T) {
 			checkDelegatedLock(t, workspace, result.SessionID)
 			return stdout.Write(data)
 		})
-		status := runDelegated(t.Context(), args, strings.NewReader(second), writer, io.Discard)
+		status := runDelegated(t.Context(), args, strings.NewReader(second), writer, &stderr)
 		if !resume {
 			id = delegatedID(t, stdout.Bytes())
+			if !strings.Contains(stderr.String(), "shadowed by built-in /stats") {
+				t.Errorf("fresh stderr = %q, want skill collision warning", stderr.String())
+			}
 		}
 		want.SessionID = id
 		checkDelegatedResult(t, status, stdout.Bytes(), want)
+		if strings.Contains(stdout.String(), "Session head (") || strings.Contains(stderr.String(), "Session head (") {
+			t.Errorf("unexpected head report (resume=%t) in stdout %q or stderr %q", resume, stdout.String(), stderr.String())
+		}
 	}
 	checkDelegatedReplay(t, requests, first, final, second)
 	log := checkDelegatedLock(t, workspace, id)

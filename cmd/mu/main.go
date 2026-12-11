@@ -61,7 +61,7 @@ func start(ctx context.Context, workspace string) (*agent.Agent, ui.FooterInfo, 
 }
 
 func startWithDiagnostics(ctx context.Context, workspace string, diagnostics io.Writer) (*agent.Agent, ui.FooterInfo, ui.SkillSource, error) {
-	rt, err := startRuntime(ctx, workspace, diagnostics)
+	rt, err := startRuntime(ctx, workspace, startupOutput{diagnostics: diagnostics, reportHead: true})
 	if err != nil {
 		return nil, ui.FooterInfo{}, nil, err
 	}

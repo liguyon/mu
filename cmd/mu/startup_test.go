@@ -383,19 +383,19 @@ func TestStartRuntimeTurn(t *testing.T) {
 	setStartupConfig(t, server.URL)
 	workspace := t.TempDir()
 	var diagnostics bytes.Buffer
-	rt, err := startRuntime(t.Context(), workspace, &diagnostics)
+	a, _, _, err := startWithDiagnostics(t.Context(), workspace, &diagnostics)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := rt.agent.Close(); err != nil {
+		if err := a.Close(); err != nil {
 			t.Error(err)
 		}
 	})
-	if err := rt.agent.Submit(agent.Input{Text: headUserInput}); err != nil {
+	if err := a.Submit(agent.Input{Text: headUserInput}); err != nil {
 		t.Fatal(err)
 	}
-	if got := finishTurn(t, rt.agent); got != "Done." {
+	if got := finishTurn(t, a); got != "Done." {
 		t.Errorf("turn response = %q, want Done.", got)
 	}
 	readSessionStart(t, workspace)
@@ -412,7 +412,7 @@ func TestStartRuntimeHeadReportFailure(t *testing.T) {
 	if err := reader.Close(); err != nil {
 		t.Fatal(err)
 	}
-	_, err := startRuntime(t.Context(), workspace, writer)
+	_, _, _, err := startWithDiagnostics(t.Context(), workspace, writer)
 	if !errors.Is(err, io.ErrClosedPipe) {
 		t.Fatalf("startup error = %v, want diagnostics write error", err)
 	}

@@ -69,7 +69,7 @@ func delegate(ctx context.Context, args []string, stdin io.Reader, stderr io.Wri
 	}
 	var rt *startupRuntime
 	if id == "" {
-		rt, err = startRuntime(ctx, workspace, stderr)
+		rt, err = startRuntime(ctx, workspace, startupOutput{diagnostics: stderr})
 	} else {
 		rt, err = startResumedRuntime(ctx, workspace, id)
 	}
