@@ -175,7 +175,7 @@ func openSessionUI(t *testing.T) (*uiDriver, *sessionUIAgent) {
 		current:   agent.SessionView{ID: "original", Model: "old-model", Wq: 16384},
 		asks:      make(chan sessionUIAsk, 1),
 	}
-	m := ui.New(a, ui.FooterInfo{Model: "old-model", Wq: 16384})
+	m := ui.New(a, ui.FooterInfo{Model: "old-model", Wq: 16384}, nil)
 	pump := m.Init()
 	m, _ = m.Update(tea.WindowSizeMsg{Width: 100, Height: 40})
 	return &uiDriver{t: t, model: m, agent: a.fakeAgent, pump: pump}, a

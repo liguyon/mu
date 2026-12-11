@@ -22,7 +22,7 @@ func (*rejectingAgent) Interrupt() {}
 
 func TestRejectedSubmissionKeepsReasoning(t *testing.T) {
 	a := &rejectingAgent{}
-	m := newModel(context.Background(), a, FooterInfo{})
+	m := newModel(context.Background(), a, FooterInfo{}, nil)
 	m.width, m.height = 100, 40
 	m.transcript.reasoning(agent.ReasoningProgress{Text: "private draft", Tokens: 3, Budget: 8})
 	m.transcript.reasoningOpen = true

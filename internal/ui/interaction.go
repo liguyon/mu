@@ -55,6 +55,9 @@ func (m *model) interruptInteraction() {
 	switch state := m.interaction.(type) {
 	case editing:
 		m.input = editor{}
+		m.completion = completion{}
+	case *skillInvocation:
+		m.interaction = editing{}
 	case *sessionPicker:
 		m.interaction = editing{}
 	case *runningTurn:
@@ -84,8 +87,8 @@ func (m *model) routeInput(msg tea.Msg) tea.Cmd {
 		} else if isPaste {
 			m.pastePrompt(paste.Content)
 		}
-		if m.isEditing() {
-			m.refreshCompletion()
+		if cmd == nil && m.isEditing() {
+			return m.refreshCompletion()
 		}
 		return cmd
 	case *runningTurn:

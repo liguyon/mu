@@ -3,9 +3,11 @@ package ui
 import (
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/clipperhouse/uax29/v2/graphemes"
 )
 
 type editor struct {
@@ -14,17 +16,18 @@ type editor struct {
 }
 
 func (e *editor) insert(text string) {
-	runes := []rune(text)
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	runes := []rune(strings.ReplaceAll(text, "\r", "\n"))
 	e.text = slices.Insert(e.text, e.cursor, runes...)
-	e.cursor += len(runes)
+	e.placeAfter(e.cursor + len(runes))
 }
 
 func (e *editor) onKey(key tea.KeyPressMsg) {
 	switch key.Keystroke() {
 	case "left":
-		e.cursor = max(0, e.cursor-1)
+		e.cursor, _ = e.graphemeAt(e.cursor - 1)
 	case "right":
-		e.cursor = min(len(e.text), e.cursor+1)
+		_, e.cursor = e.graphemeAt(e.cursor)
 	case "home":
 		e.cursor = e.lineStart()
 	case "end":
@@ -35,12 +38,15 @@ func (e *editor) onKey(key tea.KeyPressMsg) {
 		e.moveDown()
 	case "backspace":
 		if e.cursor > 0 {
-			e.text = slices.Delete(e.text, e.cursor-1, e.cursor)
-			e.cursor--
+			start, _ := e.graphemeAt(e.cursor - 1)
+			e.text = slices.Delete(e.text, start, e.cursor)
+			e.placeAfter(start)
 		}
 	case "delete":
 		if e.cursor < len(e.text) {
-			e.text = slices.Delete(e.text, e.cursor, e.cursor+1)
+			_, end := e.graphemeAt(e.cursor)
+			e.text = slices.Delete(e.text, e.cursor, end)
+			e.placeAfter(e.cursor)
 		}
 	default:
 		if key.Text != "" && key.Mod&(tea.ModCtrl|tea.ModAlt) == 0 {
@@ -49,11 +55,38 @@ func (e *editor) onKey(key tea.KeyPressMsg) {
 	}
 }
 
+// graphemeAt returns the rune offsets surrounding the rune at pos.
+func (e *editor) graphemeAt(pos int) (start, end int) {
+	if pos < 0 || pos >= len(e.text) {
+		boundary := min(max(pos, 0), len(e.text))
+		return boundary, boundary
+	}
+	start = e.startAt(pos)
+	clusters := graphemes.FromString(string(e.text[start:]))
+	for clusters.Next() {
+		end = start + utf8.RuneCountInString(clusters.Value())
+		if pos < end {
+			return start, end
+		}
+		start = end
+	}
+	return start, start
+}
+
+// Edits can join the clusters on either side of the insertion or deletion.
+func (e *editor) placeAfter(pos int) {
+	start, end := e.graphemeAt(pos)
+	e.cursor = pos
+	if start < pos {
+		e.cursor = end
+	}
+}
+
 func (e *editor) moveUp() {
 	start := e.lineStart()
 	if start > 0 {
 		previous := e.startAt(start - 1)
-		e.cursor = min(previous+e.cursor-start, start-1)
+		e.cursor, _ = e.graphemeAt(min(previous+e.cursor-start, start-1))
 	}
 }
 
@@ -61,7 +94,7 @@ func (e *editor) moveDown() {
 	end := e.lineEnd()
 	if end < len(e.text) {
 		next := end + 1
-		e.cursor = min(next+e.cursor-e.lineStart(), e.endFrom(next))
+		e.cursor, _ = e.graphemeAt(min(next+e.cursor-e.lineStart(), e.endFrom(next)))
 	}
 }
 

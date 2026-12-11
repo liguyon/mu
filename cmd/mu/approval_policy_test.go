@@ -42,7 +42,7 @@ func TestStartupReloadsApprovalPolicy(t *testing.T) {
 	putFile(t, filepath.Join(workspaceConfig, "allow.toml"), "bash_allowlist = ["+customEntry+"]\n")
 	putFile(t, filepath.Join(workspace, "sample.txt"), "needle\n")
 
-	a, _, err := start(t.Context(), workspace)
+	a, _, _, err := start(t.Context(), workspace)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +116,7 @@ func TestStartupDefaultPolicyDoesNotRunConfiguredHelpers(t *testing.T) {
 			workspace := t.TempDir()
 			marker := configureApprovalHelper(t, workspace, tt.program)
 
-			a, _, err := start(t.Context(), workspace)
+			a, _, _, err := start(t.Context(), workspace)
 			if err != nil {
 				t.Fatal(err)
 			}

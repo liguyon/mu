@@ -190,6 +190,7 @@ func (m *model) finishSession(result sessionCommandResult) {
 }
 
 func (m *model) applySession(action sessionAction, view agent.SessionView, headReport string) {
+	m.completion = completion{}
 	if action == reloadSession {
 		m.transcript.recordReload(view.Events)
 	} else {

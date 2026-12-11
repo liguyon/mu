@@ -90,7 +90,7 @@ func TestStartupApprovalSaveFailureLeavesCallUnrun(t *testing.T) {
 
 func startApprovalAgent(t *testing.T, workspace string) *agent.Agent {
 	t.Helper()
-	a, _, err := start(t.Context(), workspace)
+	a, _, _, err := start(t.Context(), workspace)
 	if err != nil {
 		t.Fatal(err)
 	}

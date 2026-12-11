@@ -116,30 +116,30 @@ func (s workspaceSessionStore) List() ([]agent.SessionInfo, error) {
 
 func logDir(log *session.Session) string { return log.Directory() }
 
-func start(ctx context.Context, workspace string) (*agent.Agent, ui.FooterInfo, error) {
+func start(ctx context.Context, workspace string) (*agent.Agent, ui.FooterInfo, ui.SkillSource, error) {
 	return startWithDiagnostics(ctx, workspace, os.Stderr)
 }
 
 //nolint:cyclop // Startup validates and wires the complete session boundary.
-func startWithDiagnostics(ctx context.Context, workspace string, diagnostics io.Writer) (*agent.Agent, ui.FooterInfo, error) {
+func startWithDiagnostics(ctx context.Context, workspace string, diagnostics io.Writer) (*agent.Agent, ui.FooterInfo, ui.SkillSource, error) {
 	cfg, err := config.Load()
 	if err != nil {
-		return nil, ui.FooterInfo{}, err
+		return nil, ui.FooterInfo{}, nil, err
 	}
 	client := server.New(cfg.ServerURL)
 	propsCtx, cancel := context.WithTimeout(ctx, propsTimeout)
 	props, err := client.Props(propsCtx)
 	cancel()
 	if err != nil {
-		return nil, ui.FooterInfo{}, fmt.Errorf("connect to llama-server at %s: %w", cfg.ServerURL, err)
+		return nil, ui.FooterInfo{}, nil, fmt.Errorf("connect to llama-server at %s: %w", cfg.ServerURL, err)
 	}
 	if props.Window < config.MinimumWindow {
-		return nil, ui.FooterInfo{}, fmt.Errorf("per-slot context window %d is below the required %d; increase --ctx-size or use fewer slots", props.Window, config.MinimumWindow)
+		return nil, ui.FooterInfo{}, nil, fmt.Errorf("per-slot context window %d is below the required %d; increase --ctx-size or use fewer slots", props.Window, config.MinimumWindow)
 	}
 
 	window, reasoningBudget, err := startupWindow(cfg, props.Window)
 	if err != nil {
-		return nil, ui.FooterInfo{}, err
+		return nil, ui.FooterInfo{}, nil, err
 	}
 	budget := ctxmgr.NewBudget(window)
 	reasoningEnabled := cfg.Reasoning == config.ReasoningBudget
@@ -156,19 +156,19 @@ func startWithDiagnostics(ctx context.Context, workspace string, diagnostics io.
 	// startup fingerprints and replay fingerprints cover the same bytes.
 	schemaData, err := json.Marshal(req.Tools)
 	if err != nil {
-		return nil, ui.FooterInfo{}, fmt.Errorf("encode tool schemas: %w", err)
+		return nil, ui.FooterInfo{}, nil, fmt.Errorf("encode tool schemas: %w", err)
 	}
 	if err = json.Unmarshal(schemaData, &req.Tools); err != nil {
-		return nil, ui.FooterInfo{}, fmt.Errorf("normalize tool schemas: %w", err)
+		return nil, ui.FooterInfo{}, nil, fmt.Errorf("normalize tool schemas: %w", err)
 	}
 	head, err := buildHead(ctx, client, workspace, req, diagnostics)
 	if err != nil {
-		return nil, ui.FooterInfo{}, err
+		return nil, ui.FooterInfo{}, nil, err
 	}
 	headLimit := config.HeadCap(window)
 	report := head.tokens.report(headLimit)
 	if head.tokens.total > headLimit {
-		return nil, ui.FooterInfo{}, fmt.Errorf("session head exceeds its token cap (%s)", report)
+		return nil, ui.FooterInfo{}, nil, fmt.Errorf("session head exceeds its token cap (%s)", report)
 	}
 	probe := req
 	probe.Messages = []core.Message{{Role: core.RoleSystem, Content: head.system}, {Role: core.RoleUser, Content: startupProbeInput}}
@@ -181,16 +181,16 @@ func startWithDiagnostics(ctx context.Context, workspace string, diagnostics io.
 	probeTimings, probeErr := startupProbe(probeCtx, client, probe, reasoningEnabled)
 	if probeErr != nil {
 		cancelProbe()
-		return nil, ui.FooterInfo{}, fmt.Errorf("startup probe: %w", probeErr)
+		return nil, ui.FooterInfo{}, nil, fmt.Errorf("startup probe: %w", probeErr)
 	}
 	cancelProbe()
 	if _, reportErr := fmt.Fprintf(diagnostics, "Session head (%s)\n", report); reportErr != nil {
-		return nil, ui.FooterInfo{}, fmt.Errorf("report session head budget: %w", reportErr)
+		return nil, ui.FooterInfo{}, nil, fmt.Errorf("report session head budget: %w", reportErr)
 	}
 
 	log, err := session.Create(workspace)
 	if err != nil {
-		return nil, ui.FooterInfo{}, fmt.Errorf("create session: %w", err)
+		return nil, ui.FooterInfo{}, nil, fmt.Errorf("create session: %w", err)
 	}
 	if err := log.Append(&core.SessionStart{
 		Head:            head.system,
@@ -204,7 +204,7 @@ func startWithDiagnostics(ctx context.Context, workspace string, diagnostics io.
 		Ceiling:         cfg.Ceiling,
 		Wq:              window,
 	}); err != nil {
-		return nil, ui.FooterInfo{}, errors.Join(fmt.Errorf("record session start: %w", err), log.Close())
+		return nil, ui.FooterInfo{}, nil, errors.Join(fmt.Errorf("record session start: %w", err), log.Close())
 	}
 	resolver.Set(log, head.skills)
 	initialPrefillRate := probeTimings.PrefillPerSec
@@ -246,8 +246,7 @@ func startWithDiagnostics(ctx context.Context, workspace string, diagnostics io.
 	return a, ui.FooterInfo{
 		Workspace: workspace, Model: props.Model, Quant: props.Quant, Wq: window,
 		PromptCap: budget.PromptCap, FoldTrigger: config.FoldTrigger(window),
-		SkillBody: resolver.SkillBody, SkillEntries: resolver.SkillEntries,
-	}, nil
+	}, resolver, nil
 }
 
 func startupWindow(cfg config.Config, serverWindow int) (int, int, error) {

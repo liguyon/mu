@@ -280,7 +280,7 @@ func startLifecycle(t *testing.T) lifecycleFixture {
 	setStartupConfig(t, server.URL)
 	putStartupSkill(t, filepath.Join(f.workspace, ".mu", "skills"), "stats", "---\ndescription: Reserved guide\n---\n")
 	f.diagnostics = &bytes.Buffer{}
-	a, info, err := startWithDiagnostics(t.Context(), f.workspace, f.diagnostics)
+	a, info, _, err := startWithDiagnostics(t.Context(), f.workspace, f.diagnostics)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -486,7 +486,7 @@ func TestSessionUICleanupFailureAfterCommit(t *testing.T) {
 		t.Run(operation, func(t *testing.T) {
 			f := startLifecycle(t)
 			previous := lifecycleSessions(t, f.workspace)[0].Dir
-			m, _ := ui.New(f.a, f.footer).Update(tea.WindowSizeMsg{Width: 240, Height: 45})
+			m, _ := ui.New(f.a, f.footer, nil).Update(tea.WindowSizeMsg{Width: 240, Height: 45})
 			driver := slashSkillFixture{t: t, a: f.a, m: m, turns: f.turns}
 			driver.turn("previous conversation")
 			<-f.turns

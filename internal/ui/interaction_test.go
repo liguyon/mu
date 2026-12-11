@@ -76,7 +76,7 @@ func TestInterruptPendingOperation(t *testing.T) {
 				d.key('c', tea.ModCtrl)
 				close(a.release)
 			})
-			d.model = ui.New(a, ui.FooterInfo{})
+			d.model = ui.New(a, ui.FooterInfo{}, nil)
 			d.pump = d.model.Init()
 			d.model, _ = d.model.Update(tea.WindowSizeMsg{Width: 100, Height: 40})
 			if name == "resume" {

@@ -9,7 +9,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/liguyon/mu/internal/agent"
-	"github.com/liguyon/mu/internal/skill"
 )
 
 // Agent is the turn facade used by the terminal interface.
@@ -28,6 +27,7 @@ type model struct {
 	ctx            context.Context //nolint:containedctx // Bubble Tea commands share the program lifetime.
 	interaction    interaction
 	activity       string
+	skills         SkillSource
 	input          editor
 	completion     completion
 	transcript     transcript
@@ -39,27 +39,22 @@ type model struct {
 
 // FooterInfo holds workspace, model and budget metadata supplied at startup.
 type FooterInfo struct {
-	SkillBody func(string) (string, string, error)
-	// SkillNames provides names when SkillEntries is unset.
-	SkillNames func() ([]string, error)
-	// SkillEntries provides completion metadata for the slash menu.
-	SkillEntries func() ([]skill.Entry, error)
-	Workspace    string
-	Model        string
-	Quant        string
-	Wq           int
-	PromptCap    int
-	FoldTrigger  int
+	Workspace   string
+	Model       string
+	Quant       string
+	Wq          int
+	PromptCap   int
+	FoldTrigger int
 }
 
 // New constructs the terminal model for one agent.
-func New(a Agent, info FooterInfo) tea.Model {
-	return newModel(context.Background(), a, info)
+func New(a Agent, info FooterInfo, skills SkillSource) tea.Model {
+	return newModel(context.Background(), a, info, skills)
 }
 
-func newModel(ctx context.Context, a Agent, info FooterInfo) *model {
+func newModel(ctx context.Context, a Agent, info FooterInfo, skills SkillSource) *model {
 	return &model{
-		agent: a, events: a.Events(), ctx: ctx, interaction: editing{}, activity: "idle", width: 80, height: 24,
+		agent: a, skills: skills, events: a.Events(), ctx: ctx, interaction: editing{}, activity: "idle", width: 80, height: 24,
 		theme:      newTheme(false),
 		transcript: transcript{follow: true, calls: make(map[string]int)},
 		footer: footer{
@@ -106,6 +101,10 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Batch(m.readEvent, m.refreshBranch())
 		}
 		return m, m.readEvent
+	case completionResult:
+		m.finishCompletion(msg)
+	case skillBodyResult:
+		m.finishSkillInvocation(msg)
 	case branchResult:
 		if msg.revision == m.branchRevision {
 			m.footer.branch = msg.name
@@ -173,9 +172,6 @@ func (m *model) onKey(key tea.KeyPressMsg) tea.Cmd {
 		m.scroll(1)
 	case "ctrl+c":
 		m.interruptInteraction()
-		if m.isEditing() {
-			m.refreshCompletion()
-		}
 	case "ctrl+r":
 		if m.activeApproval() == nil {
 			m.transcript.toggleReasoning()
@@ -187,13 +183,13 @@ func (m *model) onKey(key tea.KeyPressMsg) tea.Cmd {
 }
 
 // Run starts the terminal interface using the process terminal.
-func Run(a Agent, info FooterInfo) error {
-	return run(a, info)
+func Run(a Agent, info FooterInfo, skills SkillSource) error {
+	return run(a, info, skills)
 }
 
-func run(a Agent, info FooterInfo, options ...tea.ProgramOption) error {
+func run(a Agent, info FooterInfo, skills SkillSource, options ...tea.ProgramOption) error {
 	ctx, cancel := context.WithCancel(context.Background())
-	m := newModel(ctx, a, info)
+	m := newModel(ctx, a, info, skills)
 	_, err := tea.NewProgram(m, append(options, tea.WithContext(ctx))...).Run()
 	cancel()
 	// Close may drain agent events. First release the UI's outstanding read.

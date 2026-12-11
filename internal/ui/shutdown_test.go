@@ -39,7 +39,7 @@ func TestClosedEventStreamShutsDownPendingWork(t *testing.T) {
 	a := &shutdownAgent{events: make(chan agent.Event), stopped: make(chan struct{})}
 	result := make(chan error, 1)
 	go func() {
-		result <- run(a, FooterInfo{}, tea.WithInput(strings.NewReader("/stats \r")), tea.WithOutput(io.Discard))
+		result <- run(a, FooterInfo{}, nil, tea.WithInput(strings.NewReader("/stats \r")), tea.WithOutput(io.Discard))
 	}()
 	select {
 	case err := <-result:

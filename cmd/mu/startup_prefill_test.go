@@ -23,7 +23,7 @@ func TestStartupMakesFullPrefillEstimateAvailable(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			setStartupConfig(t, prefillStartupServer(t, tc.probeChunks))
-			a, _, err := start(t.Context(), t.TempDir())
+			a, _, _, err := start(t.Context(), t.TempDir())
 			if err != nil {
 				t.Fatal(err)
 			}

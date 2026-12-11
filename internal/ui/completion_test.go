@@ -2,6 +2,7 @@ package ui_test
 
 import (
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
@@ -11,11 +12,19 @@ import (
 	"github.com/liguyon/mu/internal/ui"
 )
 
+type testSkills struct {
+	entries func() ([]skill.Entry, error)
+	body    func(string) (string, string, error)
+}
+
+func (s testSkills) SkillEntries() ([]skill.Entry, error)          { return s.entries() }
+func (s testSkills) SkillBody(name string) (string, string, error) { return s.body(name) }
+
 func TestCompletionDescriptionsAlign(t *testing.T) {
 	t.Parallel()
 	const widest = "/z漢漢漢"
-	d := openUIWithFooter(t, ui.FooterInfo{
-		SkillEntries: func() ([]skill.Entry, error) {
+	d := openUIWithSkills(t, ui.FooterInfo{}, testSkills{
+		entries: func() ([]skill.Entry, error) {
 			return []skill.Entry{
 				{Name: "alpha", Description: "Project guide"},
 				{Name: "beta"},
@@ -66,10 +75,9 @@ func TestCompletionDescriptionsAlign(t *testing.T) {
 
 func TestCompletionSelectionSurvivesResize(t *testing.T) {
 	t.Parallel()
-	d := openUIWithFooter(t, ui.FooterInfo{
-		Model: "test-model",
-		SkillNames: func() ([]string, error) {
-			return []string{"zip", "new", "alpha", "beta"}, nil
+	d := openUIWithSkills(t, ui.FooterInfo{Model: "test-model"}, testSkills{
+		entries: func() ([]skill.Entry, error) {
+			return []skill.Entry{{Name: "zip"}, {Name: "new"}, {Name: "alpha"}, {Name: "beta"}}, nil
 		},
 	})
 	initial := d.model.View().Cursor.Y
@@ -110,4 +118,64 @@ func TestCompletionDismissalSurvivesCursorMovement(t *testing.T) {
 	d.typeText("X")
 	d.shows("› /resX", "second line")
 	d.hides("/resume")
+}
+
+func TestLateCompletionKeepsCurrentMenu(t *testing.T) {
+	t.Parallel()
+	started, release := make(chan struct{}), make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	var calls atomic.Int32
+	d := openUIWithSkills(t, ui.FooterInfo{}, testSkills{
+		entries: func() ([]skill.Entry, error) {
+			if calls.Add(1) == 1 {
+				close(started)
+				<-release
+				return []skill.Entry{{Name: "old"}}, nil
+			}
+			return []skill.Entry{{Name: "current"}}, nil
+		},
+	})
+	var lookup tea.Cmd
+	d.model, lookup = d.model.Update(tea.PasteMsg{Content: "/"})
+	oldResult := make(chan tea.Msg, 1)
+	go func() { oldResult <- lookup() }()
+	awaitSignal(t, started, "completion lookup")
+
+	d.model, _ = d.model.Update(tea.WindowSizeMsg{Width: 42, Height: 12})
+	d.key(tea.KeyLeft, 0)
+	d.key(tea.KeyDelete, 0)
+	d.hides("› /")
+	d.typeText("/")
+	d.shows("› /current")
+	release <- struct{}{}
+	d.finishSessionCommand(oldResult)
+	d.shows("› /current")
+	d.hides("/old")
+
+	d.key(tea.KeyBackspace, 0)
+	d.model, lookup = d.model.Update(tea.PasteMsg{Content: "/"})
+	d.key(tea.KeyEscape, 0)
+	d.model, _ = d.model.Update(runCommand(t, lookup))
+	d.hides("/current")
+}
+
+func TestSessionChangeDiscardsPreviousSkillLookup(t *testing.T) {
+	t.Parallel()
+	d, a := openSessionUI(t)
+	source := testSkills{entries: func() ([]skill.Entry, error) {
+		return []skill.Entry{{Name: a.current.ID + "-guide"}}, nil
+	}}
+	d.model = ui.New(a, ui.FooterInfo{}, source)
+	var lookup tea.Cmd
+	d.model, lookup = d.model.Update(tea.PasteMsg{Content: "/"})
+	oldResult := runCommand(t, lookup)
+
+	d.key('c', tea.ModCtrl)
+	d.model, _ = d.model.Update(tea.PasteMsg{Content: "/new "})
+	d.runSessionCommand(d.key(tea.KeyEnter, 0))
+	d.typeText("/")
+	d.shows("/fresh-guide")
+	d.model, _ = d.model.Update(oldResult)
+	d.shows("/fresh-guide")
+	d.hides("/original-guide")
 }

@@ -32,14 +32,14 @@ func TestStartupWiresWorkspaceTurn(t *testing.T) {
 	workspace := t.TempDir()
 	putFile(t, filepath.Join(workspace, "AGENTS.md"), instruction+"\n")
 	putFile(t, filepath.Join(workspace, "sample.txt"), fileContent+"\n")
-	a, footer, err := start(t.Context(), workspace)
+	a, footer, _, err := start(t.Context(), workspace)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if footer.Workspace != workspace || footer.Model != "startup-test" || footer.Quant != "IQ4_XS" || footer.Wq != 16384 {
 		t.Errorf("unexpected footer metadata: %+v", footer)
 	}
-	checkStartupFooter(t, ui.New(a, footer))
+	checkStartupFooter(t, ui.New(a, footer, nil))
 
 	// The first request should use the snapshot captured at startup.
 	putFile(t, filepath.Join(workspace, "AGENTS.md"), "changed after startup\n")
@@ -86,7 +86,7 @@ func TestStartupWiresToolCallCap(t *testing.T) {
 	workspace := t.TempDir()
 	putFile(t, filepath.Join(workspace, "sample.txt"), "allowed read\n")
 	putFile(t, filepath.Join(workspace, "overflow.txt"), "overflow read\n")
-	a, _, err := start(t.Context(), workspace)
+	a, _, _, err := start(t.Context(), workspace)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func TestStartupReportsMinimumRawWindowForDefaultCeiling(t *testing.T) {
 	workspace := t.TempDir()
 	server, requests := serveStartupRequests(t, workspace, 16_384, http.StatusOK, probeReasoningSSE+probeFinish)
 	setStartupRequestConfig(t, server.URL, "budget", config.DefaultCeiling, nil)
-	a, _, err := startWithDiagnostics(t.Context(), workspace, io.Discard)
+	a, _, _, err := startWithDiagnostics(t.Context(), workspace, io.Discard)
 	if a != nil || err == nil || !strings.Contains(err.Error(), "18724") {
 		t.Fatalf("startup agent = %t, error = %v; want minimum raw window 18724", a != nil, err)
 	}
@@ -334,7 +334,7 @@ func checkStartupFailure(t *testing.T, url string, fragments ...string) {
 	t.Helper()
 	setStartupConfig(t, url)
 	workspace := t.TempDir()
-	a, _, err := start(t.Context(), workspace)
+	a, _, _, err := start(t.Context(), workspace)
 	if err == nil || a != nil {
 		t.Fatalf("start() = (%v, %v), want an error and no agent", a, err)
 	}

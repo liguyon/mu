@@ -21,9 +21,9 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("locate workspace: %w", err)
 	}
-	a, footer, err := start(context.Background(), workspace)
+	a, footer, skills, err := start(context.Background(), workspace)
 	if err != nil {
 		return err
 	}
-	return ui.Run(a, footer)
+	return ui.Run(a, footer, skills)
 }

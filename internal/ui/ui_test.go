@@ -257,9 +257,14 @@ func openUI(t *testing.T) *uiDriver {
 
 func openUIWithFooter(t *testing.T, info ui.FooterInfo) *uiDriver {
 	t.Helper()
+	return openUIWithSkills(t, info, nil)
+}
+
+func openUIWithSkills(t *testing.T, info ui.FooterInfo, skills ui.SkillSource) *uiDriver {
+	t.Helper()
 	a := &fakeAgent{events: make(chan agent.Event, 1)}
 	t.Cleanup(func() { close(a.events) })
-	m := ui.New(a, info)
+	m := ui.New(a, info, skills)
 	pump := m.Init()
 	m, _ = m.Update(tea.WindowSizeMsg{Width: 100, Height: 40})
 	return &uiDriver{t: t, model: m, agent: a, pump: pump}
@@ -268,7 +273,11 @@ func openUIWithFooter(t *testing.T, info ui.FooterInfo) *uiDriver {
 func (d *uiDriver) typeText(s string) {
 	d.t.Helper()
 	for _, r := range s {
-		d.model, _ = d.model.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+		var cmd tea.Cmd
+		d.model, cmd = d.model.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+		if cmd != nil {
+			d.model, _ = d.model.Update(runCommand(d.t, cmd))
+		}
 	}
 }
 

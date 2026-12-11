@@ -17,7 +17,7 @@ func TestStartupRecordsAReplayableToolHead(t *testing.T) {
 	workspace := t.TempDir()
 	server, _ := serveStartupRequests(t, workspace, 32768, http.StatusOK, probeFinish)
 	setStartupRequestConfig(t, server.URL, "", 32768, nil)
-	if _, _, err := startWithDiagnostics(t.Context(), workspace, io.Discard); err != nil {
+	if _, _, _, err := startWithDiagnostics(t.Context(), workspace, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	events := readStartupEvents(t, workspace)

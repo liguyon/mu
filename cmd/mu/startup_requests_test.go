@@ -48,7 +48,7 @@ func TestStartupFreezesRequestSettings(t *testing.T) {
 			}
 			server, requests := serveStartupRequests(t, workspace, tc.window, http.StatusOK, probeStream)
 			configPath := setStartupRequestConfig(t, server.URL, mode, tc.ceiling, tc.cap)
-			a, footer, err := startWithDiagnostics(t.Context(), workspace, io.Discard)
+			a, footer, _, err := startWithDiagnostics(t.Context(), workspace, io.Discard)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -117,7 +117,7 @@ func TestStartupRejectsProbeFailure(t *testing.T) {
 			workspace := t.TempDir()
 			server, requests := serveStartupRequests(t, workspace, 24576, tc.status, tc.response)
 			setStartupRequestConfig(t, server.URL, tc.mode, 16384, nil)
-			a, _, err := startWithDiagnostics(t.Context(), workspace, io.Discard)
+			a, _, _, err := startWithDiagnostics(t.Context(), workspace, io.Discard)
 			if a != nil || err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "probe") {
 				t.Errorf("startup created agent = %t, error = %v; want a startup probe error mentioning %q", a != nil, err, tc.want)
 			}
@@ -133,7 +133,7 @@ func TestStartupRejectsWindowAfterReservingReasoning(t *testing.T) {
 	workspace := t.TempDir()
 	server, requests := serveStartupRequests(t, workspace, 18431, http.StatusOK, probeReasoningSSE+probeFinish)
 	setStartupRequestConfig(t, server.URL, "budget", 16384, nil)
-	a, _, err := startWithDiagnostics(t.Context(), workspace, io.Discard)
+	a, _, _, err := startWithDiagnostics(t.Context(), workspace, io.Discard)
 	if a != nil || err == nil {
 		t.Errorf("startup created agent = %t, error = %v; want a window error", a != nil, err)
 	} else {

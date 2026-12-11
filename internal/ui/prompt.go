@@ -8,7 +8,26 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/liguyon/mu/internal/agent"
+	"github.com/liguyon/mu/internal/skill"
 )
+
+// SkillSource supplies the active registry to the prompt.
+type SkillSource interface {
+	SkillEntries() ([]skill.Entry, error)
+	SkillBody(string) (string, string, error)
+}
+
+type skillInvocation struct {
+	input, name, args string
+}
+
+func (*skillInvocation) interactionState() {}
+
+type skillBodyResult struct {
+	err   error
+	owner *skillInvocation
+	text  string
+}
 
 func (m *model) onInputKey(key tea.KeyPressMsg) tea.Cmd {
 	if m.onCompletionKey(key.Keystroke()) {
@@ -50,34 +69,59 @@ func (m *model) submit() tea.Cmd {
 		return m.startStats(strings.TrimSpace(strings.TrimPrefix(trimmed, "/stats")))
 	}
 
-	agentInput := agent.Input{Text: input}
-	skillInvocation := false
 	if name, args, ok := splitSkillInvocation(input); ok {
-		if m.footer.info.SkillBody == nil {
-			m.transcript.warn(errors.New("skill lookup is unavailable"))
-			return nil
-		}
-		_, body, err := m.footer.info.SkillBody(name)
-		if err != nil {
-			m.transcript.warn(err)
-			return nil
-		}
-		agentInput = agent.Input{
-			Text: strings.ReplaceAll(body, "$ARGUMENTS", args), Invocation: input,
-		}
-		skillInvocation = true
+		return m.loadSkill(&skillInvocation{input: input, name: name, args: args})
 	}
+	m.submitTurn(agent.Input{Text: input})
+	return nil
+}
 
-	if err := m.agent.Submit(agentInput); err != nil {
-		m.transcript.warn(err)
+func (m *model) loadSkill(invocation *skillInvocation) tea.Cmd {
+	source := m.skills
+	if source == nil {
+		m.transcript.warn(errors.New("skill lookup is unavailable"))
 		return nil
 	}
+	m.interaction = invocation
+	m.completion = completion{}
+	ctx := m.ctx
+	return func() tea.Msg {
+		if ctx.Err() != nil {
+			return nil
+		}
+		_, body, err := source.SkillBody(invocation.name)
+		return skillBodyResult{
+			owner: invocation, text: strings.ReplaceAll(body, "$ARGUMENTS", invocation.args), err: err,
+		}
+	}
+}
+
+func (m *model) finishSkillInvocation(result skillBodyResult) {
+	if result.owner == nil || m.interaction != result.owner {
+		return
+	}
+	m.interaction = editing{}
+	if result.err != nil {
+		m.transcript.warn(result.err)
+		return
+	}
+	m.submitTurn(agent.Input{Text: result.text, Invocation: result.owner.input})
+}
+
+func (m *model) submitTurn(agentInput agent.Input) {
+	if err := m.agent.Submit(agentInput); err != nil {
+		m.transcript.warn(err)
+		return
+	}
 	m.interaction = &runningTurn{}
-	m.transcript.startTurn(input, skillInvocation)
+	display := agentInput.Text
+	if agentInput.Invocation != "" {
+		display = agentInput.Invocation
+	}
+	m.transcript.startTurn(display, agentInput.Invocation != "")
 	m.activity = "generating"
 	m.completion = completion{}
 	m.input = editor{}
-	return nil
 }
 
 func splitSkillInvocation(input string) (name, args string, ok bool) {
@@ -94,6 +138,5 @@ func splitSkillInvocation(input string) (name, args string, ok bool) {
 }
 
 func (m *model) pastePrompt(text string) {
-	text = strings.ReplaceAll(text, "\r\n", "\n")
-	m.input.insert(strings.ReplaceAll(text, "\r", "\n"))
+	m.input.insert(text)
 }

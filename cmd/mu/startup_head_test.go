@@ -46,7 +46,7 @@ func TestStartupAssemblesFrozenHead(t *testing.T) {
 	putFile(t, workspaceFile, workspaceInstructions)
 	skillFile := writeHeadSkills(t, userDir, workspace)
 
-	a, _, err := startWithDiagnostics(t.Context(), workspace, &bytes.Buffer{})
+	a, _, _, err := startWithDiagnostics(t.Context(), workspace, &bytes.Buffer{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +141,7 @@ func TestStartupEnforcesRenderedHeadCap(t *testing.T) {
 			workspace := t.TempDir()
 			putFile(t, filepath.Join(workspace, "AGENTS.md"), instructions)
 			var diagnostics bytes.Buffer
-			a, _, err := startWithDiagnostics(t.Context(), workspace, &diagnostics)
+			a, _, _, err := startWithDiagnostics(t.Context(), workspace, &diagnostics)
 			if tc.total > headCap {
 				checkOverCapStartup(t, workspace, a, err, tc.total)
 				return
@@ -186,7 +186,7 @@ func TestStartupRejectsHeadMeasurementFailure(t *testing.T) {
 			server := serveHeadStartup(t, func(headRequest) int { return 50 }, nil, endpoint)
 			setStartupConfig(t, server.URL)
 			workspace := t.TempDir()
-			a, _, err := startWithDiagnostics(t.Context(), workspace, &bytes.Buffer{})
+			a, _, _, err := startWithDiagnostics(t.Context(), workspace, &bytes.Buffer{})
 			if a != nil || err == nil || !strings.Contains(err.Error(), endpoint) ||
 				!strings.Contains(err.Error(), "head") || !strings.Contains(err.Error(), "fixture failure") {
 				t.Errorf("startup created agent = %t, error = %v, want the head measurement failure from %s", a != nil, err, endpoint)
@@ -204,7 +204,7 @@ func TestStartupRejectsUnreadableHeadInstructions(t *testing.T) {
 		t.Fatal(err)
 	}
 	workspace := t.TempDir()
-	a, _, err := startWithDiagnostics(t.Context(), workspace, &bytes.Buffer{})
+	a, _, _, err := startWithDiagnostics(t.Context(), workspace, &bytes.Buffer{})
 	if a != nil || err == nil || !strings.Contains(err.Error(), path) {
 		t.Errorf("startup created agent = %t, error = %v, want an error naming %s", a != nil, err, path)
 	}

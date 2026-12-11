@@ -6,73 +6,90 @@ import (
 	"strings"
 	"unicode"
 
+	tea "charm.land/bubbletea/v2"
+
 	"github.com/liguyon/mu/internal/skill"
 )
 
 type completion struct {
-	prefix           string
-	entries, matches []skill.Entry
-	selected         int
-	dismissed        bool
+	pending   *completionLookup
+	prefix    string
+	matches   []skill.Entry
+	selected  int
+	dismissed bool
 }
 
-func (m *model) refreshCompletion() {
-	menu := &m.completion
+type completionLookup struct {
+	prefix string
+}
+
+type completionResult struct {
+	err     error
+	lookup  *completionLookup
+	matches []skill.Entry
+}
+
+func (m *model) refreshCompletion() tea.Cmd {
 	draft := string(m.input.text)
 	if !strings.HasPrefix(draft, "/") || strings.ContainsFunc(draft, unicode.IsSpace) {
-		*menu = completion{}
-		return
+		m.completion = completion{}
+		return nil
 	}
-	if draft == menu.prefix {
-		return
+	if draft == m.completion.prefix {
+		return nil
 	}
-	if menu.entries == nil {
-		menu.entries = skill.BuiltinEntries()
-		for _, entry := range m.completableSkills() {
-			if entry.Name != "" && !strings.ContainsFunc(entry.Name, unicode.IsSpace) {
-				menu.entries = append(menu.entries, entry)
-			}
+	m.completion = completion{prefix: draft}
+	source := m.skills
+	if source == nil {
+		m.completion.matches = matchCompletions(draft, nil)
+		return nil
+	}
+	ctx := m.ctx
+	lookup := &completionLookup{prefix: draft}
+	m.completion.pending = lookup
+	return func() tea.Msg {
+		if ctx.Err() != nil {
+			return nil
 		}
-		slices.SortStableFunc(menu.entries, func(a, b skill.Entry) int {
-			return cmp.Compare(a.Name, b.Name)
-		})
-		menu.entries = slices.CompactFunc(menu.entries, func(a, b skill.Entry) bool {
-			return a.Name == b.Name
-		})
-	}
-	menu.prefix, menu.selected, menu.dismissed = draft, 0, false
-	menu.matches = menu.matches[:0]
-	for _, entry := range menu.entries {
-		if strings.HasPrefix(entry.Name, draft[1:]) {
-			menu.matches = append(menu.matches, entry)
-		}
+		entries, err := source.SkillEntries()
+		return completionResult{lookup: lookup, matches: matchCompletions(lookup.prefix, entries), err: err}
 	}
 }
 
-func (m *model) completableSkills() []skill.Entry {
-	if load := m.footer.info.SkillEntries; load != nil {
-		entries, err := load()
-		if err != nil {
-			return nil
+func matchCompletions(draft string, entries []skill.Entry) []skill.Entry {
+	var matches []skill.Entry
+	for _, group := range [][]skill.Entry{skill.BuiltinEntries(), entries} {
+		for _, entry := range group {
+			if entry.Name != "" && strings.HasPrefix(entry.Name, draft[1:]) && !strings.ContainsFunc(entry.Name, unicode.IsSpace) {
+				matches = append(matches, entry)
+			}
 		}
-		return entries
 	}
-	if load := m.footer.info.SkillNames; load != nil {
-		names, err := load()
-		if err != nil {
-			return nil
-		}
-		entries := make([]skill.Entry, len(names))
-		for i, name := range names {
-			entries[i].Name = name
-		}
-		return entries
+	slices.SortStableFunc(matches, func(a, b skill.Entry) int {
+		return cmp.Compare(a.Name, b.Name)
+	})
+	return slices.CompactFunc(matches, func(a, b skill.Entry) bool {
+		return a.Name == b.Name
+	})
+}
+
+func (m *model) finishCompletion(result completionResult) {
+	menu := &m.completion
+	if !m.isEditing() || result.lookup != menu.pending || result.lookup == nil {
+		return
 	}
-	return nil
+	menu.pending = nil
+	menu.matches = result.matches
+	m.transcript.warn(result.err)
 }
 
 func (m *model) onCompletionKey(key string) bool {
 	menu := &m.completion
+	if key == "esc" && menu.pending != nil {
+		menu.pending = nil
+		menu.dismissed = true
+		return true
+	}
 	if menu.dismissed || len(menu.matches) == 0 {
 		return false
 	}

@@ -138,6 +138,8 @@ func (m *model) View() tea.View {
 		activity := m.activity
 		if m.activeApproval() != nil {
 			activity = "awaiting approval"
+		} else if _, ok := m.interaction.(*skillInvocation); ok {
+			activity = "loading skill"
 		}
 		rows = append(rows, fitLine(terminalText(activity), m.width))
 	}

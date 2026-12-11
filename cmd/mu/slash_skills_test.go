@@ -138,7 +138,7 @@ func startSlashSkills(t *testing.T, userGuide bool) *slashSkillFixture {
 		root := filepath.Join(os.Getenv("HOME"), ".config", "harness", "skills")
 		putStartupSkill(t, root, "guide", "---\ndescription: User description\n---\nUser guide $ARGUMENTS.\n")
 	}
-	a, info, err := startWithDiagnostics(t.Context(), f.workspace, io.Discard)
+	a, info, skills, err := startWithDiagnostics(t.Context(), f.workspace, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +148,7 @@ func startSlashSkills(t *testing.T, userGuide bool) *slashSkillFixture {
 		}
 	})
 	f.a = a
-	f.m, _ = ui.New(a, info).Update(tea.WindowSizeMsg{Width: 140, Height: 45})
+	f.m, _ = ui.New(a, info, skills).Update(tea.WindowSizeMsg{Width: 140, Height: 45})
 	return f
 }
 
@@ -190,7 +190,9 @@ func (f *slashSkillFixture) key(key tea.KeyPressMsg) tea.Cmd {
 func (f *slashSkillFixture) typeDraft(input string) {
 	f.t.Helper()
 	for _, char := range input {
-		f.key(tea.KeyPressMsg{Code: char, Text: string(char)})
+		if cmd := f.key(tea.KeyPressMsg{Code: char, Text: string(char)}); cmd != nil {
+			f.applyCommand(runSlashCommand(cmd))
+		}
 	}
 }
 
