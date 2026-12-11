@@ -16,6 +16,16 @@ import (
 )
 
 func main() {
+	if help := commandHelp(os.Args[1:]); help != "" {
+		// Report a broken stdout pipe through the write-error path.
+		signal.Ignore(syscall.SIGPIPE)
+		if _, err := io.WriteString(os.Stdout, help); err != nil {
+			fmt.Fprintf(os.Stderr, "write help: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	if len(os.Args) > 1 && os.Args[1] == "run" {
 		os.Exit(runDelegatedCommand(os.Args[2:]))
 	}
