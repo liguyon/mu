@@ -4,6 +4,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"slices"
+	"strconv"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -14,35 +15,92 @@ import (
 )
 
 type approval struct {
-	reply          chan<- agent.Answer
-	callID         string
-	reason         editor
-	denying        bool
-	canAllowAlways bool
+	reply                 chan<- agent.Answer
+	callID                string
+	preview               string
+	reason                editor
+	previewTop            int
+	inspecting, inspected bool
+	denying               bool
+	canAllowAlways        bool
 }
 
 func (a *approval) panel(width, height int) ([]string, *tea.Cursor) {
 	if a.denying {
 		return a.denialPanel(width, height)
 	}
+	if height == 1 {
+		return []string{a.choices(width)}, nil
+	}
+	return []string{"Allow tool call?", a.choices(width), ""}[:height], nil
+}
+
+func (a *approval) choices(width int) string {
 	choices, compact, keys := "[y] allow once · [n] deny", "[y][n]", "yn"
 	if a.canAllowAlways {
 		choices, compact, keys = choices+" · [a] always", compact+"[a]", keys+"a"
 	}
-	if ansi.StringWidth(choices) > width {
-		choices = compact
-		if len(compact) > width {
-			choices = keys
+	if ansi.StringWidth(choices) <= width {
+		return choices
+	}
+	if len(compact) <= width {
+		return compact
+	}
+	return keys
+}
+
+func (a *approval) compactPanel(width, height int) ([]string, *tea.Cursor) {
+	switch {
+	case a.denying:
+		return a.denialPanel(width, height)
+	case height == 2:
+		return []string{a.previewRow(width), a.choices(width)}, nil
+	case a.inspecting:
+		return []string{a.previewRow(width)}, nil
+	case a.inspected:
+		return []string{a.choices(width)}, nil
+	default:
+		hint := "[Enter] inspect/return · PgUp/PgDn page · [n] deny · Ctrl+C cancel"
+		if ansi.StringWidth(hint) > width {
+			hint = "↵ inspect · n deny"
 		}
+		if ansi.StringWidth(hint) > width {
+			hint = "↵n"
+		}
+		return []string{hint}, nil
 	}
-	if height == 1 {
-		return []string{choices}, nil
+}
+
+func (a *approval) previewRows(width int) []string {
+	text := terminalText(a.preview)
+	if width == 1 {
+		// Spell out wide graphemes when the terminal cannot display them.
+		var narrow strings.Builder
+		for text != "" {
+			cluster, cells := ansi.FirstGraphemeCluster(text, ansi.GraphemeWidth)
+			if cells > width {
+				quoted := strconv.QuoteToASCII(cluster)
+				narrow.WriteString(quoted[1 : len(quoted)-1])
+			} else {
+				narrow.WriteString(cluster)
+			}
+			text = text[len(cluster):]
+		}
+		text = narrow.String()
 	}
-	return []string{"Allow tool call?", choices, ""}[:height], nil
+	return strings.Split(ansi.Hardwrap(text, width, true), "\n")
+}
+
+func (a *approval) previewRow(width int) string {
+	rows := a.previewRows(width)
+	return rows[min(a.previewTop, len(rows)-1)]
 }
 
 func (a *approval) denialPanel(width, height int) ([]string, *tea.Cursor) {
-	prefix := ansi.Truncate("› ", width-1, "")
+	prefix := ""
+	if width >= 3 {
+		prefix = "› "
+	}
 	text := terminalText(string(a.reason.text))
 	before := terminalText(string(a.reason.text[:a.reason.cursor]))
 	fieldWidth := width - ansi.StringWidth(prefix)
@@ -80,16 +138,39 @@ func (m *model) onApprovalKey(key tea.KeyPressMsg) {
 		}
 		return
 	}
+	if m.height == 1 && prompt.onInspectionKey(key.Keystroke()) {
+		return
+	}
 	switch key.Keystroke() {
-	case "y":
-		m.answer(agent.Answer{Allow: true})
-	case "a":
-		if prompt.canAllowAlways {
-			m.answer(agent.Answer{Allow: true, AllowAlways: true})
+	case "y", "a":
+		always := key.Keystroke() == "a"
+		if (m.height > 1 || prompt.inspected) && (!always || prompt.canAllowAlways) {
+			m.answer(agent.Answer{Allow: true, AllowAlways: always})
 		}
 	case "n":
 		prompt.denying = true
 	}
+}
+
+func (a *approval) onInspectionKey(key string) bool {
+	if key == "enter" {
+		if a.inspecting {
+			a.inspected = true
+		}
+		a.inspecting = !a.inspecting
+		return true
+	}
+	if !a.inspecting {
+		return false
+	}
+	switch key {
+	case "esc":
+		a.inspecting = false
+	case "n":
+		a.inspecting = false
+		a.denying = true
+	}
+	return true
 }
 
 func (m *model) answer(answer agent.Answer) {

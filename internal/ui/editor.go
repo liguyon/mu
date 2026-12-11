@@ -87,19 +87,28 @@ func (e *editor) endFrom(start int) int {
 	return len(e.text)
 }
 
-func (e *editor) view(prefix string, width, maxRows int) ([]string, *tea.Cursor) {
-	if maxRows < 1 {
-		return nil, nil
-	}
+type editorViewport struct {
+	text                       string
+	start, height, column, row int
+}
+
+func (e *editor) measure(prefix string, width, maxRows int) editorViewport {
 	prefix = ansi.Truncate(prefix, width-1, "")
 	text := prefix + terminalText(string(e.text))
 	before := prefix + terminalText(string(e.text[:e.cursor]))
 	// A trailing cell gives the cursor a row even at an exact wrap boundary.
-	lines := strings.Split(ansi.Hardwrap(text+" ", width, true), "\n")
-	cursorLines := strings.Split(ansi.Hardwrap(before+" ", width, true), "\n")
-	row := min(len(cursorLines)-1, len(lines)-1)
-	col := min(ansi.StringWidth(cursorLines[len(cursorLines)-1])-1, width-1)
+	wrapped := ansi.Hardwrap(text+" ", width, true)
+	cursorLines := ansi.Hardwrap(before+" ", width, true)
+	total := strings.Count(wrapped, "\n") + 1
+	row := min(strings.Count(cursorLines, "\n"), total-1)
+	last := cursorLines[strings.LastIndexByte(cursorLines, '\n')+1:]
+	column := max(0, min(ansi.StringWidth(last)-1, width-1))
 	start := max(0, row-maxRows+1)
-	end := min(len(lines), start+maxRows)
-	return lines[start:end], tea.NewCursor(col, row-start)
+	return editorViewport{wrapped, start, min(total-start, maxRows), column, row - start}
+}
+
+func (e *editor) view(prefix string, width, height int) ([]string, *tea.Cursor) {
+	v := e.measure(prefix, width, height)
+	lines := strings.Split(v.text, "\n")
+	return lines[v.start : v.start+v.height], tea.NewCursor(v.column, v.row)
 }

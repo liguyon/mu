@@ -60,17 +60,31 @@ func workspaceBranch(ctx context.Context, workspace string) string {
 	return name
 }
 
-func (f footer) rows(width, available int) []string {
-	if available < 1 {
+func (f footer) rowCount(width, available int) int {
+	if width < 3 || available < 1 {
+		return 0
+	}
+	count := 0
+	speeds, usage, hit := footerMeasurements(f.metrics, f.startup)
+	if speeds != "" || usage != "" || hit != "" || f.modelLabel() != "" || f.info.Wq > 0 {
+		count++
+	}
+	if f.info.Workspace != "" && available >= 2 {
+		count++
+	}
+	return count
+}
+
+func (f footer) rows(width, count int) []string {
+	if count == 0 {
 		return nil
 	}
-	status := inset(f.status(max(0, width-2)), width)
-	workspace := inset(f.workspace(), width)
-	var rows []string
-	if workspace != "" && available >= 2 {
-		rows = append(rows, workspace)
+	status := inset(f.status(width-2), width)
+	if count == 1 && status != "" {
+		return []string{status}
 	}
-	if status != "" {
+	rows := []string{inset(f.workspace(), width)}
+	if count == 2 {
 		rows = append(rows, status)
 	}
 	return rows
@@ -111,9 +125,15 @@ func (f footer) status(width int) string {
 	left = f.withMeter(width, left, right, speeds, usage, hit)
 	if statusWidth(left, right) > width {
 		left = measurementGroup("", "", usage, hit)
+		if left == "" && right == "" {
+			return fitLine(speeds, width)
+		}
 	}
 	if statusWidth(left, right) > width {
 		left = usage
+		if left == "" && right == "" {
+			return fitLine(hit, width)
+		}
 	}
 	if statusWidth(left, right) > width {
 		modelWidth := width - statusWidth(left, window)
@@ -126,6 +146,9 @@ func (f footer) status(width int) string {
 		right = statusGroup(fitLine(model, max(0, modelWidth)), window)
 	}
 	if statusWidth(left, right) > width {
+		if right == "" {
+			return fitLine(left, width)
+		}
 		left, right = "", fitLine(right, width)
 	}
 	if right == "" {

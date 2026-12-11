@@ -185,13 +185,13 @@ func (t *transcript) callBlock(id string) *block {
 	return &t.blocks[i]
 }
 
-func (t *transcript) expandApproval(call core.ToolCall) {
+func (t *transcript) expandApproval(call core.ToolCall, preview string) {
 	b := t.callBlock(call.ID)
 	if b.text == "" {
 		b.text = call.Name
 	}
 	b.approvalHeader = call.Name + " · needs approval"
-	b.preview, b.lines = approvalPreview(call), nil
+	b.preview, b.lines = preview, nil
 	t.showPreview = true
 }
 
@@ -351,17 +351,21 @@ func (t *transcript) visible(total, rows, previewStart int) (top, bottom int) {
 }
 
 func (m *model) scroll(direction int) {
-	layout := m.layout()
-	if layout.transcriptRows == 0 {
+	g := m.geometry()
+	if g.transcriptRows == 0 {
+		if a := m.approval; a != nil && !a.denying && (g.inputRows == 2 || a.inspecting) {
+			last := len(a.previewRows(g.inputWidth)) - 1
+			a.previewTop = min(last, max(0, a.previewTop+direction))
+		}
 		return
 	}
-	total := len(layout.transcript)
-	top, _ := m.transcript.visible(total, layout.transcriptRows, layout.previewStart)
-	lastTop := max(0, total-layout.transcriptRows)
+	total := len(m.transcript.lines(m.width, m.lightBackground))
+	top, _ := m.transcript.visible(total, g.transcriptRows, m.transcript.previewStart)
+	lastTop := max(0, total-g.transcriptRows)
 	if direction > 0 && top >= lastTop {
 		return
 	}
-	m.transcript.top = min(lastTop, max(0, top+direction*layout.transcriptRows))
+	m.transcript.top = min(lastTop, max(0, top+direction*g.transcriptRows))
 	m.transcript.follow = m.transcript.top == lastTop
 	m.transcript.showPreview = false
 }

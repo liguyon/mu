@@ -121,8 +121,6 @@ func TestShortTerminalKeepsApprovalControls(t *testing.T) {
 	d := openUI(t)
 	reply := d.approval("bash", `{"command":"echo preview"}`)
 	d.model, _ = d.model.Update(tea.WindowSizeMsg{Width: 80, Height: 2})
-	d.shows("approval", "[y] allow once", "[n] deny")
-	d.key(tea.KeyPgDown, 0)
 	d.shows("echo preview", "[y] allow once", "[n] deny")
 	d.typeText("n")
 	d.typeText("decline this")

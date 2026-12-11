@@ -78,7 +78,7 @@ func (m *model) onCompletionKey(key string) bool {
 	}
 	switch key {
 	case "up", "down", "tab", "enter", "esc":
-		if len(m.inputLayout().completions) == 0 {
+		if m.geometry().completionRows == 0 {
 			return false
 		}
 	default:

@@ -144,7 +144,12 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.footer.branch = msg.name
 		}
 	case tea.WindowSizeMsg:
-		m.width, m.height = max(1, msg.Width), max(1, msg.Height)
+		width, height := max(1, msg.Width), max(1, msg.Height)
+		if m.approval != nil && (m.width != width || m.height != height) {
+			m.approval.previewTop = 0
+			m.approval.inspecting, m.approval.inspected = false, false
+		}
+		m.width, m.height = width, height
 	case tea.BackgroundColorMsg:
 		m.lightBackground = msg.Color != nil && !msg.IsDark()
 	case tea.KeyPressMsg:
@@ -201,7 +206,12 @@ func (m *model) onEvent(event agent.Event) {
 			m.approval = &approval{
 				callID: event.Call.ID, reply: event.Reply, canAllowAlways: event.CanAllowAlways,
 			}
-			m.transcript.expandApproval(event.Call)
+			preview := approvalPreview(event.Call)
+			if strings.TrimSpace(preview) == "" {
+				preview = event.Call.Name + " " + event.Call.Arguments
+			}
+			m.approval.preview = preview
+			m.transcript.expandApproval(event.Call, preview)
 		}
 	case agent.Done:
 		m.busy, m.canceled = false, false
