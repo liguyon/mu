@@ -1,6 +1,7 @@
 package ui_test
 
 import (
+	"errors"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -19,6 +20,70 @@ type testSkills struct {
 
 func (s testSkills) SkillEntries() ([]skill.Entry, error)          { return s.entries() }
 func (s testSkills) SkillBody(name string) (string, string, error) { return s.body(name) }
+
+func TestCompletionMatchesWhileLookupIsPending(t *testing.T) {
+	t.Parallel()
+	entries := []skill.Entry{{Name: "alpha"}, {Name: "beta"}}
+	d := openUIWithSkills(t, ui.FooterInfo{}, testSkills{
+		entries: func() ([]skill.Entry, error) { return entries, nil },
+	})
+	var lookup tea.Cmd
+	d.model, lookup = d.model.Update(tea.PasteMsg{Content: "/"})
+	d.shows("/new")
+	d.model, _ = d.model.Update(runCommand(t, lookup))
+	d.shows("› /alpha", "/beta")
+	d.key(tea.KeyDown, 0)
+	d.shows("› /beta")
+
+	d.model, lookup = d.model.Update(tea.KeyPressMsg{Code: 'a', Text: "a"})
+	d.shows("› /alpha")
+	d.hides("/beta", "/new")
+	broaderLookup := d.key(tea.KeyBackspace, 0)
+	d.shows("› /alpha", "/beta", "/new")
+
+	entries = []skill.Entry{{Name: "amber"}}
+	narrowerResult := runCommand(t, lookup)
+	entries = []skill.Entry{{Name: "alpha"}, {Name: "bravo"}}
+	d.model, _ = d.model.Update(runCommand(t, broaderLookup))
+	d.shows("› /alpha", "/bravo")
+	d.model, _ = d.model.Update(narrowerResult)
+	d.shows("› /alpha", "/bravo")
+	d.hides("/amber", "/beta")
+}
+
+func TestCompletionRefreshPreservesSelection(t *testing.T) {
+	t.Parallel()
+	entries := []skill.Entry{{Name: "alpha"}, {Name: "amber"}}
+	var lookupErr error
+	d := openUIWithSkills(t, ui.FooterInfo{}, testSkills{
+		entries: func() ([]skill.Entry, error) { return entries, lookupErr },
+	})
+	d.typeText("/")
+	var lookup tea.Cmd
+	d.model, lookup = d.model.Update(tea.KeyPressMsg{Code: 'a', Text: "a"})
+	d.key(tea.KeyDown, 0)
+	d.shows("› /amber")
+	entries = []skill.Entry{{Name: "aardvark"}, {Name: "alpha"}, {Name: "amber"}}
+	d.model, _ = d.model.Update(runCommand(t, lookup))
+	d.shows("/aardvark", "› /amber")
+
+	lookupErr = errors.New("skill lookup failed")
+	entries = nil
+	lookup = d.key(tea.KeyBackspace, 0)
+	d.key(tea.KeyDown, 0)
+	d.shows("› /alpha")
+	d.model, _ = d.model.Update(runCommand(t, lookup))
+	d.shows("skill lookup failed", "/aardvark", "› /alpha", "/amber")
+
+	lookupErr = nil
+	entries = []skill.Entry{{Name: "aardvark"}}
+	d.model, lookup = d.model.Update(tea.KeyPressMsg{Code: 'a', Text: "a"})
+	d.key(tea.KeyDown, 0)
+	d.shows("› /alpha")
+	d.model, _ = d.model.Update(runCommand(t, lookup))
+	d.shows("› /aardvark")
+	d.hides("/alpha", "/amber")
+}
 
 func TestCompletionDescriptionsAlign(t *testing.T) {
 	t.Parallel()

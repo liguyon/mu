@@ -14,8 +14,10 @@ import (
 type completion struct {
 	pending   *completionLookup
 	prefix    string
+	entries   []skill.Entry
 	matches   []skill.Entry
 	selected  int
+	navigated bool
 	dismissed bool
 }
 
@@ -26,7 +28,7 @@ type completionLookup struct {
 type completionResult struct {
 	err     error
 	lookup  *completionLookup
-	matches []skill.Entry
+	entries []skill.Entry
 }
 
 func (m *model) refreshCompletion() tea.Cmd {
@@ -38,10 +40,13 @@ func (m *model) refreshCompletion() tea.Cmd {
 	if draft == m.completion.prefix {
 		return nil
 	}
-	m.completion = completion{prefix: draft}
+	m.completion = completion{
+		prefix:  draft,
+		entries: m.completion.entries,
+		matches: matchCompletions(draft, m.completion.entries),
+	}
 	source := m.skills
 	if source == nil {
-		m.completion.matches = matchCompletions(draft, nil)
 		return nil
 	}
 	ctx := m.ctx
@@ -52,7 +57,7 @@ func (m *model) refreshCompletion() tea.Cmd {
 			return nil
 		}
 		entries, err := source.SkillEntries()
-		return completionResult{lookup: lookup, matches: matchCompletions(lookup.prefix, entries), err: err}
+		return completionResult{lookup: lookup, entries: entries, err: err}
 	}
 }
 
@@ -79,8 +84,19 @@ func (m *model) finishCompletion(result completionResult) {
 		return
 	}
 	menu.pending = nil
-	menu.matches = result.matches
-	m.transcript.warn(result.err)
+	if result.err != nil {
+		m.transcript.warn(result.err)
+		return
+	}
+	var selectedName string
+	if menu.navigated && len(menu.matches) > 0 {
+		selectedName = menu.matches[menu.selected].Name
+	}
+	menu.entries = result.entries
+	menu.matches = matchCompletions(result.lookup.prefix, menu.entries)
+	menu.selected = max(0, slices.IndexFunc(menu.matches, func(entry skill.Entry) bool {
+		return entry.Name == selectedName
+	}))
 }
 
 func (m *model) onCompletionKey(key string) bool {
@@ -104,8 +120,10 @@ func (m *model) onCompletionKey(key string) bool {
 	switch key {
 	case "up":
 		menu.selected = max(0, menu.selected-1)
+		menu.navigated = true
 	case "down":
 		menu.selected = min(len(menu.matches)-1, menu.selected+1)
+		menu.navigated = true
 	case "tab", "enter":
 		m.input = editor{}
 		m.input.insert("/" + menu.matches[menu.selected].Name + " ")
