@@ -20,7 +20,6 @@ import (
 )
 
 const (
-	probeInput        = "What is 2 + 2?"
 	answerNow         = "Answer now."
 	probeFinish       = "data: {\"choices\":[{\"index\":0,\"finish_reason\":\"length\",\"delta\":{}}]}\n\ndata: [DONE]\n\n"
 	probePrompt       = "rendered startup probe"
@@ -338,7 +337,7 @@ func checkWireRequestSettings(t *testing.T, label string, req startupWireRequest
 func isStartupProbe(messages []turnMessage) bool {
 	return len(messages) == 2 &&
 		messages[0].Role == core.RoleSystem &&
-		messages[1] == (turnMessage{Role: core.RoleUser, Content: probeInput})
+		messages[1] == (turnMessage{Role: core.RoleUser, Content: startupProbeInput})
 }
 
 func respondToStartupProbe(t *testing.T, w http.ResponseWriter, messages []turnMessage) bool {

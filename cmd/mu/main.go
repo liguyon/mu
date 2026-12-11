@@ -8,10 +8,12 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 
 	"github.com/liguyon/mu/internal/agent"
 	"github.com/liguyon/mu/internal/config"
+	"github.com/liguyon/mu/internal/core"
 	"github.com/liguyon/mu/internal/ctxmgr"
 	"github.com/liguyon/mu/internal/ui"
 )
@@ -65,18 +67,47 @@ func run() error {
 	}
 	uiErr := ui.Run(a, footer, skills)
 	signal.Ignore(syscall.SIGPIPE)
-	return reportSessionExit(os.Stderr, a.CurrentSession(), uiErr)
+	view, estimate := a.FinalSession()
+	return reportSessionExit(os.Stderr, view, estimate, uiErr)
 }
 
-func reportSessionExit(stderr io.Writer, view agent.SessionView, uiErr error) error {
-	metrics := "token metrics unavailable"
-	if d := view.HeadDiagnostics; d != nil {
-		metrics = formatHeadMetrics(d.Core, d.SchemaTokens, d.UserContent, d.Total, view.HeadCap)
+func reportSessionExit(stderr io.Writer, view agent.SessionView, estimate *agent.PrefillEstimate, uiErr error) error {
+	folds := 0
+	for _, event := range view.Events {
+		if fold, ok := event.(*core.Fold); ok && fold != nil {
+			folds++
+		}
 	}
-	if _, err := fmt.Fprintf(stderr, "Session ID: %s\nSession head (%s)\n", view.ID, metrics); err != nil {
+	head := "unavailable"
+	if d := view.HeadDiagnostics; d != nil {
+		head = fmt.Sprintf("%s / %s tok · core %s · schemas %s · user %s · user allowance %s",
+			groupCount(d.Total), groupCount(view.HeadCap), groupCount(d.Core), groupCount(d.SchemaTokens),
+			groupCount(d.UserContent), groupCount(view.HeadCap-d.Core-d.SchemaTokens))
+	}
+	prompt := "unavailable"
+	if estimate != nil {
+		prompt = groupCount(estimate.Tokens) + " tok"
+		if estimate.Seconds != nil {
+			prompt += fmt.Sprintf(" · estimated re-prefill %.1fs", *estimate.Seconds)
+		}
+	}
+	if _, err := fmt.Fprintf(stderr, "Session ID  · %s\nFolds       · %s\nHead        · %s\nExit prompt · %s\n",
+		view.ID, groupCount(folds), head, prompt); err != nil {
 		return errors.Join(uiErr, fmt.Errorf("report final session: %w", err))
 	}
 	return uiErr
+}
+
+func groupCount(count int) string {
+	digits := strconv.Itoa(count)
+	start := 0
+	if count < 0 {
+		start = 1
+	}
+	for i := len(digits) - 3; i > start; i -= 3 {
+		digits = digits[:i] + "," + digits[i:]
+	}
+	return digits
 }
 
 func start(ctx context.Context, workspace string) (*agent.Agent, ui.FooterInfo, ui.SkillSource, error) {

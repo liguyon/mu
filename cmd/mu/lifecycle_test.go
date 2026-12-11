@@ -32,7 +32,7 @@ func TestLifecycleNew(t *testing.T) {
 	}
 	finishTurn(t, f.a)
 	putFile(t, filepath.Join(f.workspace, "AGENTS.md"), "new instructions")
-	report := checkNewHeadReport(t, f)
+	checkNewHeadReport(t, f)
 	list, err := f.a.Sessions(t.Context())
 	if err != nil || len(list) != 2 || list[1].ID != filepath.Base(initial.Dir) || list[1].FirstUserLine != "old history" ||
 		list[1].StartedAt.IsZero() || list[1].Model != "lifecycle-model" {
@@ -48,10 +48,10 @@ func TestLifecycleNew(t *testing.T) {
 	}
 	checkLifecycleLock(t, initial.Dir, false)
 	checkLifecycleLock(t, filepath.Join(filepath.Dir(initial.Dir), view.ID), true)
-	checkExitReport(t, f.a, list[0].ID, report)
+	checkFinalSession(t, f.a, list[0].ID, 3, 3)
 }
 
-func checkNewHeadReport(t *testing.T, f lifecycleFixture) string {
+func checkNewHeadReport(t *testing.T, f lifecycleFixture) {
 	t.Helper()
 	startupDiagnostics := f.diagnostics.String()
 	if strings.Contains(startupDiagnostics, "Session head (") || !strings.Contains(startupDiagnostics, "shadowed by built-in /stats") {
@@ -72,21 +72,24 @@ func checkNewHeadReport(t *testing.T, f lifecycleFixture) string {
 	if got := f.diagnostics.String(); got != startupDiagnostics {
 		t.Errorf("interactive operation changed startup diagnostics: %q", got)
 	}
-	return report
 }
 
-func checkExitReport(t *testing.T, a *agent.Agent, id, head string) {
+func checkFinalSession(t *testing.T, a *agent.Agent, id string, tokens, headTotal int) (agent.SessionView, *agent.PrefillEstimate) {
 	t.Helper()
 	if err := a.Close(); err != nil {
 		t.Fatal(err)
 	}
-	var diagnostics bytes.Buffer
-	if err := reportSessionExit(&diagnostics, a.CurrentSession(), nil); err != nil {
-		t.Fatal(err)
+	view, estimate := a.FinalSession()
+	if view.ID != id {
+		t.Errorf("final session = %q, want %q", view.ID, id)
 	}
-	if want := "Session ID: " + id + "\n" + head + "\n"; diagnostics.String() != want {
-		t.Errorf("exit report = %q, want %q", diagnostics.String(), want)
+	if estimate == nil || estimate.Tokens != tokens || estimate.Seconds == nil || *estimate.Seconds != float64(tokens)/10 {
+		t.Errorf("final estimate = %+v, want %d tokens at 10 tokens/s", estimate, tokens)
 	}
+	if d := view.HeadDiagnostics; (d == nil && headTotal != 0) || (d != nil && d.Total != headTotal) {
+		t.Errorf("final head diagnostics = %+v, want total %d", d, headTotal)
+	}
+	return view, estimate
 }
 
 func TestLifecycleResume(t *testing.T) {
@@ -107,21 +110,21 @@ func TestLifecycleResume(t *testing.T) {
 	f.window.Store(32768)
 
 	ask, result := beginLifecycleConfirmation(t, f.a, func() (agent.SessionOutcome, error) { return f.a.Resume(t.Context(), id) })
-	checkLifecycleCost(t, ask, 5)
+	checkLifecycleCost(t, ask, 7)
 	outcome, err = f.a.New(t.Context())
 	checkLifecycleFailure(t, outcome, err, "busy")
 	checkLifecycleError(t, f.a.Submit(agent.Input{Text: "blocked"}), "busy")
 	if current := f.a.CurrentSession(); current.ID != filepath.Base(initial.Dir) {
 		t.Errorf("switched before confirmation: %+v", current)
 	}
-	if got := strings.Count(lifecycleLog(t, dir), "\n"); got != 4 {
+	if got := strings.Count(lifecycleLog(t, dir), "\n"); got != 6 {
 		t.Errorf("target changed before confirmation: %d records", got)
 	}
 	endLifecycleConfirmation(t, f.a, ask, result, false)
 	checkLifecycleLock(t, dir, false)
 
 	ask, result = beginLifecycleConfirmation(t, f.a, func() (agent.SessionOutcome, error) { return f.a.Resume(t.Context(), id) })
-	checkLifecycleCost(t, ask, 5)
+	checkLifecycleCost(t, ask, 7)
 	endLifecycleConfirmation(t, f.a, ask, result, true)
 	view := f.a.CurrentSession()
 	if view.ID != id || view.Wq != 24576 || view.Model != "lifecycle-model" {
@@ -130,15 +133,24 @@ func TestLifecycleResume(t *testing.T) {
 	checkLifecycleReplay(t, view.Events)
 	checkLifecycleLock(t, initial.Dir, false)
 	checkLifecycleLock(t, dir, true)
-	if err := f.a.Submit(agent.Input{Text: "continue"}); err != nil {
+	before := lifecycleLog(t, dir)
+	final, estimate := checkFinalSession(t, f.a, id, 7, 0)
+	var report bytes.Buffer
+	if err := reportSessionExit(&report, final, estimate, nil); err != nil {
 		t.Fatal(err)
 	}
-	finishTurn(t, f.a)
-	req := <-f.turns
-	if req.MaxTokens != 3072 || len(req.Messages) != 6 || req.Messages[0].Content != "recorded head" || req.Messages[4].ToolCallID != "missing" {
-		t.Errorf("first resumed request has incorrect budget, head or replay: %+v", req)
+	lines := strings.Split(report.String(), "\n")
+	if got := strings.Fields(lines[1]); len(got) != 3 || got[2] != "2" {
+		t.Errorf("fold count line = %q, want count 2", lines[1])
 	}
-	checkExitReport(t, f.a, id, "Session head (token metrics unavailable)")
+	if after := lifecycleLog(t, dir); after != before {
+		t.Error("exit summary changed the session log")
+	}
+	f.failRender.Store(true)
+	failed, unavailable := f.a.FinalSession()
+	if failed.ID != id || unavailable != nil {
+		t.Errorf("failed render returned ID %q and estimate %+v, want ID %q and no estimate", failed.ID, unavailable, id)
+	}
 }
 
 func TestStartResumedRuntimeLookup(t *testing.T) {
@@ -216,7 +228,7 @@ func TestStartResumedRuntime(t *testing.T) {
 	req := <-f.turns
 	if req.MaxTokens != 3072 || len(req.Tools) != 1 || req.Tools[0].Function.Name != "read" ||
 		len(req.Messages) != 6 || req.Messages[0].Content != "recorded head" || req.Messages[1].Content != "old request" ||
-		req.Messages[3].Content != "recorded result" || req.Messages[4].ToolCallID != "missing" || req.Messages[5].Content != "continue" {
+		req.Messages[3].Content != "folded result" || req.Messages[4].ToolCallID != "missing" || req.Messages[5].Content != "continue" {
 		t.Errorf("unexpected resumed request: %+v", req)
 	}
 
@@ -254,6 +266,8 @@ func createLifecycleHistory(t *testing.T, workspace string) *session.Session {
 			{ID: "finished", Name: "read", Arguments: "{}"}, {ID: "missing", Name: "bash", Arguments: "{}"},
 		}},
 		&core.ToolResult{CallID: "finished", Text: "recorded result"},
+		&core.Fold{Masks: []core.Mask{{EventIndex: 3, Text: "first fold"}}},
+		&core.Fold{Masks: []core.Mask{{EventIndex: 3, Text: "folded result"}}},
 	} {
 		if err := log.Append(event); err != nil {
 			t.Fatal(err)
@@ -323,8 +337,7 @@ func TestLifecycleReload(t *testing.T) {
 	if req.MaxTokens != 2048 || !strings.Contains(req.Messages[0].Content, "changed instructions") {
 		t.Errorf("first request after reload did not use the rebuilt head: %+v", req)
 	}
-	checkExitReport(t, f.a, filepath.Base(path),
-		"Session head (core 3, schemas 0, user content 2, total 5, cap 2457, user allowance 2454 tokens)")
+	checkFinalSession(t, f.a, filepath.Base(path), 5, 5)
 }
 
 func TestLifecycleRejectsActiveTurn(t *testing.T) {
@@ -361,6 +374,7 @@ func TestLifecycleRejectsActiveTurn(t *testing.T) {
 }
 
 type lifecycleFixture struct {
+	failRender  *atomic.Bool
 	diagnostics *bytes.Buffer
 	a           *agent.Agent
 	window      *atomic.Int64
@@ -373,7 +387,7 @@ type lifecycleFixture struct {
 
 func startLifecycle(t *testing.T) lifecycleFixture {
 	t.Helper()
-	f := lifecycleFixture{workspace: t.TempDir(), window: &atomic.Int64{}, probes: &atomic.Int64{}, turns: make(chan turnRequest, 2)}
+	f := lifecycleFixture{failRender: &atomic.Bool{}, workspace: t.TempDir(), window: &atomic.Int64{}, probes: &atomic.Int64{}, turns: make(chan turnRequest, 2)}
 	f.window.Store(32768)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -381,6 +395,10 @@ func startLifecycle(t *testing.T) lifecycleFixture {
 			f.probes.Add(1)
 			writeResponse(t, w, "application/json", fmt.Sprintf(`{"model_alias":"lifecycle-model","model_ftype":"IQ4_XS","default_generation_settings":{"n_ctx":%d}}`, f.window.Load()))
 		case "/apply-template":
+			if f.failRender.Load() {
+				http.Error(w, "render failed", http.StatusBadRequest)
+				return
+			}
 			renderHeadFixture(t, w, r, lifecyclePromptCount)
 		case "/tokenize":
 			prefillStartupTokensForLifecycle(t, w, r)
@@ -416,12 +434,16 @@ func lifecyclePromptCount(r headRequest) int {
 	case strings.Contains(r.Messages[0].Content, "changed instructions"):
 		return 5
 	case r.Messages[0].Content == "recorded head":
+		count := 4
 		for _, message := range r.Messages {
-			if message.ToolCallID == "missing" {
-				return 5
+			switch {
+			case message.ToolCallID == "missing":
+				count++
+			case message.Content == "folded result":
+				count += 2
 			}
 		}
-		return 4
+		return count
 	default:
 		return 3
 	}

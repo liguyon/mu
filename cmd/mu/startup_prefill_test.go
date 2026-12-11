@@ -4,8 +4,10 @@ import (
 	"encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 
+	"github.com/liguyon/mu/internal/agent"
 	"github.com/liguyon/mu/internal/core"
 )
 
@@ -35,17 +37,37 @@ func TestStartupMakesFullPrefillEstimateAvailable(t *testing.T) {
 			if got.Tokens != 5 {
 				t.Errorf("Estimated tokens = %d, want all 5 rendered prompt tokens", got.Tokens)
 			}
-			switch {
-			case got.Seconds == nil && tc.wantSeconds == nil:
-			case tc.wantSeconds == nil:
-				t.Errorf("Estimated seconds = %g, want an unknown duration", *got.Seconds)
-			case got.Seconds == nil:
-				t.Errorf("Estimated duration is unknown, want %g seconds", *tc.wantSeconds)
-			case *got.Seconds != *tc.wantSeconds:
-				t.Errorf("Estimated seconds = %g, want %g", *got.Seconds, *tc.wantSeconds)
+			if !reflect.DeepEqual(got.Seconds, tc.wantSeconds) {
+				t.Errorf("Estimated seconds = %v, want %v", durationValue(got.Seconds), durationValue(tc.wantSeconds))
 			}
+			checkStartupExitEstimate(t, a, tc.wantSeconds != nil)
 		})
 	}
+}
+
+func checkStartupExitEstimate(t *testing.T, a *agent.Agent, hasRate bool) {
+	t.Helper()
+	id := a.CurrentSession().ID
+	if err := a.Close(); err != nil {
+		t.Fatal(err)
+	}
+	view, estimate := a.FinalSession()
+	var wantExitSeconds *float64
+	if hasRate {
+		wantExitSeconds = new(0.1)
+	}
+	if view.ID != id || id == "" || estimate == nil || estimate.Tokens != 1 ||
+		!reflect.DeepEqual(estimate.Seconds, wantExitSeconds) {
+		t.Errorf("final view ID = %q, estimate = %+v, want ID %q and one token with duration %v",
+			view.ID, estimate, id, durationValue(wantExitSeconds))
+	}
+}
+
+func durationValue(seconds *float64) any {
+	if seconds == nil {
+		return nil
+	}
+	return *seconds
 }
 
 func prefillStartupServer(t *testing.T, probeChunks string) string {

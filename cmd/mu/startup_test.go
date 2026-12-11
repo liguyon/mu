@@ -404,6 +404,60 @@ func TestStartRuntimeTurn(t *testing.T) {
 	}
 }
 
+func TestSessionExitReport(t *testing.T) {
+	const sessionID = "8f2c1a"
+	for _, tc := range []struct {
+		name     string
+		want     string
+		estimate *agent.PrefillEstimate
+		view     agent.SessionView
+	}{
+		{
+			name: "complete",
+			view: agent.SessionView{
+				ID: sessionID, HeadCap: 8000,
+				HeadDiagnostics: &core.HeadDiagnostics{Total: 4200, Core: 1200, SchemaTokens: 2400, UserContent: 600},
+				Events:          []core.Event{&core.Fold{}, &core.User{}, (*core.Fold)(nil), &core.Fold{}, &core.Fold{}},
+			},
+			estimate: &agent.PrefillEstimate{Tokens: 24300, Seconds: new(12.16)},
+			want: `Session ID  · 8f2c1a
+Folds       · 3
+Head        · 4,200 / 8,000 tok · core 1,200 · schemas 2,400 · user 600 · user allowance 4,400
+Exit prompt · 24,300 tok · estimated re-prefill 12.2s
+`,
+		},
+		{
+			name:     "unknown rate",
+			view:     agent.SessionView{ID: sessionID},
+			estimate: &agent.PrefillEstimate{Tokens: 24300},
+			want: `Session ID  · 8f2c1a
+Folds       · 0
+Head        · unavailable
+Exit prompt · 24,300 tok
+`,
+		},
+		{
+			name: "unknown prompt size",
+			view: agent.SessionView{ID: sessionID},
+			want: `Session ID  · 8f2c1a
+Folds       · 0
+Head        · unavailable
+Exit prompt · unavailable
+`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var output bytes.Buffer
+			if err := reportSessionExit(&output, tc.view, tc.estimate, nil); err != nil {
+				t.Fatal(err)
+			}
+			if got := output.String(); got != tc.want {
+				t.Errorf("exit report = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestSessionExitReportWriteFailure(t *testing.T) {
 	reader, writer := io.Pipe()
 	defer func() {
@@ -415,7 +469,7 @@ func TestSessionExitReportWriteFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	uiErr := errors.New("terminal failed")
-	err := reportSessionExit(writer, agent.SessionView{ID: "final-session"}, uiErr)
+	err := reportSessionExit(writer, agent.SessionView{ID: "final-session"}, nil, uiErr)
 	if !errors.Is(err, io.ErrClosedPipe) || !errors.Is(err, uiErr) {
 		t.Fatalf("exit error = %v, want both UI and stderr errors", err)
 	}

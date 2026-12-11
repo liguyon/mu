@@ -223,18 +223,7 @@ func (a *Agent) resume(parent context.Context, id string, confirm bool) (_ Sessi
 	if serverWindow < wq {
 		return SessionOutcome{}, fmt.Errorf("server window %d is below recorded working window %d", serverWindow, wq)
 	}
-	results := pendingInterruptResults(events)
-	previewEvents := append([]core.Event(nil), events...)
-	for i := range results {
-		previewEvents = append(previewEvents, &results[i])
-	}
-	compiled := ctxmgr.Compile(previewEvents)
-	if compiled.MaxTokens <= 0 {
-		compiled.MaxTokens = config.R(wq)
-	}
-	if compiled.Tools == nil {
-		compiled.Tools = a.tools.Schemas()
-	}
+	compiled, results := a.prepareResume(events, wq)
 	estimate, err := a.estimate(ctx, model, nil, compiled)
 	if err != nil {
 		return SessionOutcome{}, err
@@ -273,6 +262,22 @@ func (a *Agent) resume(parent context.Context, id string, confirm bool) (_ Sessi
 		return outcome, active.Close()
 	}
 	return outcome, nil
+}
+
+func (a *Agent) prepareResume(events []core.Event, wq int) (core.Request, []core.ToolResult) {
+	results := pendingInterruptResults(events)
+	previewEvents := append([]core.Event(nil), events...)
+	for i := range results {
+		previewEvents = append(previewEvents, &results[i])
+	}
+	compiled := ctxmgr.Compile(previewEvents)
+	if compiled.MaxTokens <= 0 {
+		compiled.MaxTokens = config.R(wq)
+	}
+	if compiled.Tools == nil {
+		compiled.Tools = a.tools.Schemas()
+	}
+	return compiled, results
 }
 
 // Reload prepares a new head and waits for cache cost confirmation.
@@ -397,6 +402,19 @@ func (a *Agent) Close() error {
 		}
 	})
 	return a.closeErr
+}
+
+// FinalSession returns the session and its estimated resume cost after Close completes.
+func (a *Agent) FinalSession() (SessionView, *PrefillEstimate) {
+	view := a.CurrentSession()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, _ := a.prepareResume(view.Events, view.Wq)
+	estimate, err := a.estimate(ctx, a.model, nil, req)
+	if err != nil || ctx.Err() != nil {
+		return view, nil
+	}
+	return view, &estimate
 }
 
 func (a *Agent) activate(log SessionHandle, candidate LifecycleBuild, wq int) {

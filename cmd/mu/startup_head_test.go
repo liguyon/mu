@@ -82,7 +82,7 @@ func writeHeadSkills(t *testing.T, userDir, workspace string) string {
 func checkHeadOrder(t *testing.T, head, user, workspace string) {
 	t.Helper()
 	remaining := head
-	for _, part := range []string{"You are a coding agent", user, workspace, "alpha: User guide", "zulu: Workspace guide"} {
+	for _, part := range []string{codingPrompt, user, workspace, "alpha: User guide", "zulu: Workspace guide"} {
 		_, after, found := strings.Cut(remaining, part)
 		if !found {
 			t.Errorf("expected %q in that order in the frozen head %q", part, head)
@@ -152,9 +152,24 @@ func TestStartupEnforcesRenderedHeadCap(t *testing.T) {
 			if strings.Contains(diagnostics.String(), "Session head (") {
 				t.Errorf("startup printed a head report: %q", diagnostics.String())
 			}
-			checkExitReport(t, a, a.CurrentSession().ID,
-				"Session head (core 31, schemas 100, user content 2326, total 2457, cap 2457, user allowance 2326 tokens)")
+			checkStartupExitHead(t, a, tc.total)
 		})
+	}
+}
+
+func checkStartupExitHead(t *testing.T, a *agent.Agent, total int) {
+	t.Helper()
+	id := a.CurrentSession().ID
+	if err := a.Close(); err != nil {
+		t.Fatal(err)
+	}
+	view, estimate := a.FinalSession()
+	if view.ID != id || id == "" || estimate == nil || estimate.Tokens != total {
+		t.Errorf("final view ID = %q, estimate = %+v, want ID %q and %d tokens", view.ID, estimate, id, total)
+	}
+	if d := view.HeadDiagnostics; d == nil || d.Core != 31 || d.SchemaTokens != 100 ||
+		d.UserContent != 2326 || d.Total != total || view.HeadCap != headCap {
+		t.Errorf("final diagnostics = %+v, cap = %d", d, view.HeadCap)
 	}
 }
 
