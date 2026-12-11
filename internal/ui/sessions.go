@@ -173,7 +173,7 @@ func (m *model) finishSessionPicker(result sessionPickerResult) {
 		m.transcript.warn(result.err)
 	case result.owner.canceled:
 	case len(result.sessions) == 0:
-		m.transcript.add(agent.Trace{Kind: "info", Text: "no sessions found"})
+		m.transcript.recordTrace("info", "no sessions found")
 	default:
 		m.interaction = &sessionPicker{sessions: result.sessions}
 	}

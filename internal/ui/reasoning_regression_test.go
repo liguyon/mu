@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	tea "charm.land/bubbletea/v2"
+
 	"github.com/liguyon/mu/internal/agent"
 )
 
@@ -23,10 +25,9 @@ func (*rejectingAgent) Interrupt() {}
 func TestRejectedSubmissionKeepsReasoning(t *testing.T) {
 	a := &rejectingAgent{}
 	m := newModel(context.Background(), a, FooterInfo{}, nil)
-	m.width, m.height = 100, 40
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 40})
 	m.transcript.reasoning(agent.ReasoningProgress{Text: "private draft", Tokens: 3, Budget: 8})
-	m.transcript.reasoningOpen = true
-	m.transcript.refreshReasoning()
+	m.transcript.toggleReasoning()
 	m.input.insert("retry")
 	a.reject = true
 	m.submit()
@@ -40,16 +41,18 @@ func TestRejectedSubmissionKeepsReasoning(t *testing.T) {
 }
 
 func TestReasoningOverrunRemovesEveryRejectedProseBlock(t *testing.T) {
-	tr := transcript{calls: make(map[string]int)}
-	tr.add(agent.State{Activity: "generating"})
-	tr.add(agent.TextDelta{Text: "Rejected first"})
-	tr.add(agent.ReasoningProgress{Text: "private", Tokens: 6, Budget: 4})
-	tr.add(agent.TextDelta{Text: "Rejected second"})
-	tr.add(agent.ToolCall{CallID: "ok", Description: "accepted tool"})
-	tr.add(agent.ToolDone{CallID: "ok", Summary: "kept result"})
-	tr.add(agent.Trace{Kind: "stop", Text: "reasoning overrun"})
-	tr.add(agent.Done{Reason: agent.ReasoningOverrun})
-	lines := tr.lines(100)
+	tr := transcript{width: 100}
+	tr.project(agent.State{Activity: "generating"})
+	tr.project(agent.TextDelta{Text: "Earlier accepted prose"})
+	tr.project(agent.State{Activity: "generating"})
+	tr.project(agent.TextDelta{Text: "Rejected first"})
+	tr.project(agent.ReasoningProgress{Text: "private", Tokens: 6, Budget: 4})
+	tr.project(agent.TextDelta{Text: "Rejected second"})
+	tr.project(agent.ToolCall{CallID: "ok", Description: "accepted tool"})
+	tr.project(agent.Trace{Kind: "stop", Text: "reasoning overrun"})
+	tr.project(agent.Done{Reason: agent.ReasoningOverrun})
+	tr.project(agent.ToolDone{CallID: "ok", Summary: "kept result"})
+	lines := tr.visibleRows(100)
 	rows := make([]string, len(lines))
 	for i, line := range lines {
 		rows[i] = line.text
@@ -60,7 +63,7 @@ func TestReasoningOverrunRemovesEveryRejectedProseBlock(t *testing.T) {
 			t.Errorf("overrun transcript retained %q: %s", rejected, text)
 		}
 	}
-	for _, kept := range []string{"✓ accepted  tool", "kept result", "stop: reasoning overrun"} {
+	for _, kept := range []string{"Earlier accepted prose", "✓ accepted  tool", "kept result", "stop: reasoning overrun"} {
 		if !strings.Contains(text, kept) {
 			t.Errorf("overrun transcript lost %q: %s", kept, text)
 		}

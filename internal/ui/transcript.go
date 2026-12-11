@@ -4,6 +4,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -26,91 +27,102 @@ type transcriptRow struct {
 }
 
 type block struct {
+	prose                   strings.Builder
 	kind, text, result      string
 	approvalHeader, preview string
 	status                  string
-	lines                   []transcriptRow
+	rows                    []transcriptRow
+	index, offset           int
+	wrappedBytes, fixedRows int
 }
 
 type transcript struct {
-	reasoningText                    string
-	calls                            map[string]int
-	blocks                           []block
-	width, top, previewStart         int
+	calls                            map[string]*block
+	blocks                           []*block
+	reasoningBlock, approvalBlock    *block
+	reasoningText                    strings.Builder
+	width, top, total                int
 	reasoningTokens, reasoningBudget int
 	follow, showPreview              bool
 	reasoningOpen                    bool
-	turnStart                        int
+	generationStart                  int
+}
+
+func (t *transcript) appendBlock(kind, text string) *block {
+	b := &block{kind: kind, text: text, index: len(t.blocks)}
+	t.blocks = append(t.blocks, b)
+	return b
 }
 
 func (t *transcript) addUser(text string) {
-	t.closeReasoning()
-	t.reasoningText = ""
-	t.reasoningTokens, t.reasoningBudget = 0, 0
-	t.blocks = append(t.blocks, block{kind: userKind, text: text})
+	t.resetReasoning()
+	t.prepare(t.appendBlock(userKind, text))
+	t.generationStart = len(t.blocks)
 }
 
-func (t *transcript) closeReasoning() { t.reasoningOpen = false }
+func (t *transcript) resetReasoning() {
+	if t.reasoningBlock != nil {
+		i := t.reasoningBlock.index
+		t.blocks = slices.Delete(t.blocks, i, i+1)
+		t.reindex(i)
+		t.reasoningBlock = nil
+	}
+	t.reasoningText.Reset()
+	t.reasoningOpen = false
+}
 
 func (t *transcript) reasoning(event agent.ReasoningProgress) {
-	t.reasoningText += event.Text
+	t.reasoningText.WriteString(event.Text)
 	t.reasoningTokens, t.reasoningBudget = event.Tokens, event.Budget
 	t.refreshReasoning()
 }
 
 func (t *transcript) refreshReasoning() {
-	text := "reasoning " + strconv.Itoa(t.reasoningTokens) + "/" + strconv.Itoa(t.reasoningBudget) + " tok · ctrl+r"
-	if t.reasoningOpen {
-		text += "\n" + t.reasoningText
+	if t.reasoningBlock == nil {
+		t.reasoningBlock = t.appendBlock(reasoningKind, "")
 	}
-	for i := range t.blocks {
-		if t.blocks[i].kind == reasoningKind {
-			t.blocks[i].text, t.blocks[i].lines = text, nil
-			return
-		}
-	}
-	t.blocks = append(t.blocks, block{kind: reasoningKind, text: text})
+	t.reasoningBlock.text = "reasoning " + strconv.Itoa(t.reasoningTokens) + "/" + strconv.Itoa(t.reasoningBudget) + " tok · ctrl+r"
+	t.prepare(t.reasoningBlock)
 }
 
-func (t *transcript) add(event agent.Event) bool {
-	if t.addLifecycle(event) {
-		return false
+func (t *transcript) appendProse(text string, streaming bool) {
+	if text == "" {
+		return
 	}
+	last := len(t.blocks) - 1
+	var b *block
+	if streaming && last >= t.generationStart && t.blocks[last].kind == assistantKind {
+		b = t.blocks[last]
+	} else {
+		b = t.appendBlock(assistantKind, "")
+	}
+	b.prose.WriteString(text)
+	t.prepare(b)
+}
+
+func (t *transcript) project(event agent.Event) {
 	switch event := event.(type) {
 	case agent.UserRecorded:
 		t.addUser(event.Display)
 	case agent.TextDelta:
-		if last := len(t.blocks) - 1; last >= 0 && t.blocks[last].kind == assistantKind {
-			t.blocks[last].text += event.Text
-			t.blocks[last].lines = nil
-		} else {
-			t.blocks = append(t.blocks, block{kind: assistantKind, text: event.Text})
-		}
+		t.appendProse(event.Text, true)
 	case agent.ToolCall:
-		b := t.callBlock(event.CallID)
-		b.text, b.lines = event.Description, nil
+		t.recordCall(event.CallID, event.Description)
 	case agent.ToolDone:
-		if i, ok := t.calls[event.CallID]; ok {
-			t.collapseApproval(event.CallID)
-			b := &t.blocks[i]
-			b.result, b.status, b.lines = toolSummary(event), "✓", nil
-			if event.IsError || event.Denied {
-				b.status = "✗"
-			}
-			delete(t.calls, event.CallID)
-		}
+		t.recordResult(event.CallID, toolSummary(event), event.IsError || event.Denied)
 	case agent.Trace:
-		kind := traceKind
-		if event.Kind == "stats" {
-			kind = "stats"
-		}
-		t.blocks = append(t.blocks, block{kind: kind, text: event.Kind + ": " + event.Text})
+		t.recordTrace(event.Kind, event.Text)
 	case agent.ReasoningProgress:
 		t.reasoning(event)
-	default:
-		return false
+	case agent.State:
+		if event.Activity == "generating" {
+			t.generationStart = len(t.blocks)
+		}
+	case agent.Done:
+		if event.Reason == agent.ReasoningOverrun {
+			t.discardRejectedProse()
+		}
 	}
-	return true
 }
 
 func (t *transcript) replay(events []core.Event) {
@@ -122,68 +134,85 @@ func (t *transcript) replay(events []core.Event) {
 func (t *transcript) replayEvent(event core.Event) {
 	switch event := event.(type) {
 	case *core.User:
-		if event == nil {
-			return
+		if event != nil {
+			text := event.Display
+			if text == "" {
+				text = event.Text
+			}
+			t.addUser(text)
 		}
-		text := event.Display
-		if text == "" {
-			text = event.Text
-		}
-		t.addUser(text)
 	case *core.Assistant:
-		if event == nil {
-			return
-		}
-		if event.Content != "" {
-			t.add(agent.TextDelta{Text: event.Content})
-		}
-		for _, call := range event.ToolCalls {
-			t.add(agent.ToolCall{CallID: call.ID, Description: replayCallDescription(call)})
+		if event != nil {
+			t.appendProse(event.Content, false)
+			for _, call := range event.ToolCalls {
+				t.recordCall(call.ID, replayCallDescription(call))
+			}
 		}
 	case *core.ToolResult:
-		if event == nil {
-			return
+		if event != nil {
+			t.replayResult(event)
 		}
-		result := agent.ToolDone{CallID: event.CallID, Summary: event.Summary, ArtifactID: event.ArtifactID, IsError: event.IsError}
-		if result.Summary == "" {
-			result.Summary = "tool result"
-		}
-		t.add(result)
 	case *core.Trace:
 		if event != nil {
-			t.add(agent.Trace{Kind: event.Kind, Text: event.Text})
+			t.recordTrace(event.Kind, event.Text)
 		}
 	}
 }
 
-func (t *transcript) addLifecycle(event agent.Event) bool {
-	switch event := event.(type) {
-	case agent.State:
-		if event.Activity == "generating" {
-			t.turnStart = len(t.blocks)
-		}
-	case agent.Done:
-		if event.Reason == agent.ReasoningOverrun {
-			for i := len(t.blocks) - 1; i >= t.turnStart; i-- {
-				if t.blocks[i].kind == assistantKind {
-					t.blocks = append(t.blocks[:i], t.blocks[i+1:]...)
-				}
-			}
-		}
-	default:
-		return false
+func (t *transcript) replayResult(result *core.ToolResult) {
+	summary := result.Summary
+	if result.ArtifactID != "" {
+		summary = strings.TrimPrefix(summary, "@"+result.ArtifactID+" · ")
 	}
-	return true
+	if summary == "" {
+		summary = "tool result"
+	}
+	t.recordResult(result.CallID, toolSummary(agent.ToolDone{Summary: summary, ArtifactID: result.ArtifactID}), result.IsError)
+}
+
+func (t *transcript) discardRejectedProse() {
+	start := min(t.generationStart, len(t.blocks))
+	t.blocks = append(t.blocks[:start], slices.DeleteFunc(t.blocks[start:], func(b *block) bool {
+		return b.kind == assistantKind
+	})...)
+	t.reindex(start)
+	t.reasoningText.Reset()
+	t.reasoningOpen = false
+	if t.reasoningBlock != nil {
+		t.refreshReasoning()
+	}
 }
 
 func (t *transcript) callBlock(id string) *block {
-	i, ok := t.calls[id]
-	if !ok {
-		i = len(t.blocks)
-		t.calls[id] = i
-		t.blocks = append(t.blocks, block{kind: toolKind})
+	b := t.calls[id]
+	if b == nil {
+		if t.calls == nil {
+			t.calls = make(map[string]*block)
+		}
+		b = t.appendBlock(toolKind, "")
+		t.calls[id] = b
 	}
-	return &t.blocks[i]
+	return b
+}
+
+func (t *transcript) recordCall(id, description string) {
+	b := t.callBlock(id)
+	b.text = description
+	t.prepare(b)
+}
+
+func (t *transcript) recordResult(id, summary string, failed bool) {
+	b := t.calls[id]
+	if b == nil {
+		return
+	}
+	t.collapseApproval(id)
+	b.result, b.status = summary, "✓"
+	if failed {
+		b.status = "✗"
+	}
+	t.prepare(b)
+	delete(t.calls, id)
 }
 
 func (t *transcript) expandApproval(call core.ToolCall, preview string) {
@@ -192,16 +221,16 @@ func (t *transcript) expandApproval(call core.ToolCall, preview string) {
 		b.text = call.Name
 	}
 	b.approvalHeader = call.Name + " · needs approval"
-	b.preview, b.lines = preview, nil
-	t.showPreview = true
+	b.preview = preview
+	t.approvalBlock, t.showPreview = b, true
+	t.prepare(b)
 }
 
 func (t *transcript) collapseApproval(id string) {
-	t.showPreview = false
-	t.follow = true
-	if i, ok := t.calls[id]; ok {
-		b := &t.blocks[i]
-		b.approvalHeader, b.preview, b.lines = "", "", nil
+	if b := t.calls[id]; b != nil && b == t.approvalBlock {
+		t.approvalBlock, t.showPreview, t.follow = nil, false, true
+		b.approvalHeader, b.preview = "", ""
+		t.prepare(b)
 	}
 }
 
@@ -226,44 +255,90 @@ func toolSummary(event agent.ToolDone) string {
 	return line
 }
 
-func (t *transcript) lines(width int) []transcriptRow {
-	var lines []transcriptRow
-	t.previewStart = 0
-	for i := range t.blocks {
-		if i > 0 {
-			lines = append(lines, transcriptRow{})
-		}
-		b := &t.blocks[i]
-		if b.approvalHeader != "" {
-			t.previewStart = len(lines)
-		}
-		if width != t.width || b.lines == nil {
-			b.lines = b.wrap(width)
-		}
-		lines = append(lines, b.lines...)
+func (t *transcript) resize(width int) {
+	if width == t.width {
+		return
 	}
 	t.width = width
-	return lines
+	for _, b := range t.blocks {
+		b.rows = nil
+		b.wrappedBytes, b.fixedRows = 0, 0
+		t.wrap(b)
+	}
+	t.reindex(0)
 }
 
-func (b block) wrap(width int) []transcriptRow {
+func (t *transcript) prepare(b *block) {
+	oldRows := len(b.rows)
+	t.wrap(b)
+	if b.index == len(t.blocks)-1 || oldRows != len(b.rows) {
+		t.reindex(b.index)
+	}
+}
+
+// reindex updates only the offsets that can have changed.
+func (t *transcript) reindex(start int) {
+	offset := 0
+	if start > 0 {
+		prev := t.blocks[start-1]
+		offset = prev.offset + len(prev.rows) + 1
+	}
+	for i := start; i < len(t.blocks); i++ {
+		b := t.blocks[i]
+		b.index, b.offset = i, offset
+		offset += len(b.rows) + 1
+	}
+	t.total = max(0, offset-1)
+}
+
+func (t *transcript) wrap(b *block) {
 	gutter := 0
-	if width >= 3 {
+	if t.width >= 3 {
 		gutter = 2
 	}
-	contentWidth := width - gutter
-	marker, content := b.renderContent(contentWidth)
-	rows := make([]transcriptRow, len(content))
-	for i, line := range content {
-		line = ansi.Truncate(line, contentWidth, "…")
+	width := t.width - gutter
+	if b.kind == assistantKind {
+		b.wrapProse(width, gutter)
+		return
+	}
+	marker, content := b.renderContent(width)
+	if b.kind == reasoningKind && t.reasoningOpen {
+		body := strings.Split(ansi.Wrap(terminalText(t.reasoningText.String()), width, ""), "\n")
+		content = append(content, body...)
+	}
+	b.rows = appendTranscriptRows(b.rows[:0], content, b.kind, marker, width, gutter)
+}
+
+// Explicit line breaks finalize the preceding rows. Only the unfinished
+// logical line can change when more prose arrives.
+func (b *block) wrapProse(width, gutter int) {
+	b.rows = b.rows[:b.fixedRows]
+	tail := b.prose.String()[b.wrappedBytes:]
+	if end := strings.LastIndexByte(tail, '\n'); end >= 0 {
+		b.appendProseRows(tail[:end], width, gutter)
+		b.fixedRows = len(b.rows)
+		b.wrappedBytes += end + 1
+		tail = tail[end+1:]
+	}
+	b.appendProseRows(tail, width, gutter)
+}
+
+func (b *block) appendProseRows(text string, width, gutter int) {
+	content := strings.Split(ansi.Wrap(terminalText(text), width, ""), "\n")
+	b.rows = appendTranscriptRows(b.rows, content, b.kind, "•", width, gutter)
+}
+
+func appendTranscriptRows(rows []transcriptRow, content []string, kind, marker string, width, gutter int) []transcriptRow {
+	for _, line := range content {
+		line = ansi.Truncate(line, width, "…")
 		if gutter != 0 {
 			prefix := "  "
-			if i == 0 && marker != "" {
+			if len(rows) == 0 && marker != "" {
 				prefix = marker + " "
 			}
 			line = prefix + line
 		}
-		rows[i] = transcriptRow{text: line, kind: b.kind}
+		rows = append(rows, transcriptRow{text: line, kind: kind})
 	}
 	return rows
 }
@@ -284,7 +359,7 @@ func paintTranscript(lines []transcriptRow, width int, theme theme) []string {
 	return rows
 }
 
-func (b block) renderContent(width int) (marker string, rows []string) {
+func (b *block) renderContent(width int) (marker string, rows []string) {
 	text := terminalText(b.text)
 	switch b.kind {
 	case toolKind:
@@ -311,10 +386,8 @@ func (b block) renderContent(width int) (marker string, rows []string) {
 		return "~", strings.Split(ansi.Wrap(text, width, ""), "\n")
 	case reasoningKind:
 		return "", strings.Split(ansi.Wrap(text, width, ""), "\n")
-	case userKind:
-		return "›", strings.Split(ansi.Hardwrap(text, width, true), "\n")
 	default:
-		return "•", strings.Split(ansi.Wrap(text, width, ""), "\n")
+		return "›", strings.Split(ansi.Hardwrap(text, width, true), "\n")
 	}
 }
 
@@ -331,37 +404,51 @@ func renderApproval(header, preview, prefix string, width int) []string {
 	return append([]string{fitLine(terminalText(header), width)}, lines...)
 }
 
-func (t *transcript) visible(total, rows, previewStart int) (top, bottom int) {
-	lastTop := max(0, total-rows)
+func (t *transcript) viewport(rows int) (top, bottom int) {
+	lastTop := max(0, t.total-rows)
 	switch {
-	case t.showPreview:
-		top = min(previewStart, lastTop)
+	case t.showPreview && t.approvalBlock != nil:
+		top = min(t.approvalBlock.offset, lastTop)
 	case t.follow:
 		top = lastTop
 	default:
 		top = min(t.top, lastTop)
 	}
-	return top, min(top+rows, total)
+	return top, min(top+rows, t.total)
 }
 
-func (m *model) scroll(direction int) {
-	g := m.geometry()
-	if g.transcriptRows == 0 {
-		if a := m.activeApproval(); a != nil && !a.denying && (g.inputRows == 2 || a.inspecting) {
-			last := len(a.previewRows(g.inputWidth)) - 1
-			a.previewTop = min(last, max(0, a.previewTop+direction))
-		}
-		return
+func (t *transcript) visibleRows(rows int) []transcriptRow {
+	top, bottom := t.viewport(rows)
+	if top == bottom {
+		return nil
 	}
-	total := len(m.transcript.lines(m.width))
-	top, _ := m.transcript.visible(total, g.transcriptRows, m.transcript.previewStart)
-	lastTop := max(0, total-g.transcriptRows)
+	i := sort.Search(len(t.blocks), func(i int) bool {
+		b := t.blocks[i]
+		return b.offset+len(b.rows) >= top
+	})
+	visible := make([]transcriptRow, 0, bottom-top)
+	for ; i < len(t.blocks) && top < bottom; i++ {
+		b := t.blocks[i]
+		end := b.offset + len(b.rows)
+		visible = append(visible, b.rows[top-b.offset:min(bottom, end)-b.offset]...)
+		top = min(bottom, end)
+		if top < bottom {
+			visible = append(visible, transcriptRow{})
+			top++
+		}
+	}
+	return visible
+}
+
+func (t *transcript) page(direction, rows int) {
+	top, _ := t.viewport(rows)
+	lastTop := max(0, t.total-rows)
 	if direction > 0 && top >= lastTop {
 		return
 	}
-	m.transcript.top = min(lastTop, max(0, top+direction*g.transcriptRows))
-	m.transcript.follow = m.transcript.top == lastTop
-	m.transcript.showPreview = false
+	t.top = min(lastTop, max(0, top+direction*rows))
+	t.follow = t.top == lastTop
+	t.showPreview = false
 }
 
 func replayCallDescription(call core.ToolCall) string {
@@ -374,43 +461,44 @@ func replayCallDescription(call core.ToolCall) string {
 		case args.Path != "":
 			return call.Name + " " + args.Path
 		case args.Command != "":
-			return call.Name + " " + args.Command
+			return strings.Join(strings.Fields(call.Name+" "+args.Command), " ")
 		}
 	}
 	return call.Name
 }
 
-func removeKind(blocks []block, kind string) []block {
-	for i := range blocks {
-		if blocks[i].kind == kind {
-			return append(blocks[:i], blocks[i+1:]...)
-		}
-	}
-	return blocks
-}
-
 func (t *transcript) startTurn(input string, skillInvocation bool) {
-	t.closeReasoning()
-	t.reasoningText = ""
-	t.reasoningTokens, t.reasoningBudget = 0, 0
-	t.blocks = removeKind(t.blocks, reasoningKind)
-	if !skillInvocation {
+	if skillInvocation {
+		t.resetReasoning()
+	} else {
 		t.addUser(input)
 	}
+	t.generationStart = len(t.blocks)
 	t.follow = true
 }
 
-func (t *transcript) finishTurn() { clear(t.calls) }
+func (t *transcript) finishTurn() {
+	clear(t.calls)
+	t.generationStart = len(t.blocks)
+}
 
 func (t *transcript) toggleReasoning() {
-	if t.reasoningText != "" {
+	if t.reasoningText.Len() > 0 {
 		t.reasoningOpen = !t.reasoningOpen
 		t.refreshReasoning()
 	}
 }
 
+func (t *transcript) recordTrace(kind, text string) {
+	style := traceKind
+	if kind == "stats" {
+		style = kind
+	}
+	t.prepare(t.appendBlock(style, kind+": "+text))
+}
+
 func (t *transcript) addTrace(kind, text string) {
-	t.add(agent.Trace{Kind: kind, Text: text})
+	t.recordTrace(kind, text)
 	t.follow = true
 }
 
@@ -421,11 +509,12 @@ func (t *transcript) warn(err error) {
 }
 
 func (t *transcript) replaceSession(events []core.Event, headReport string) {
-	*t = transcript{follow: true, calls: make(map[string]int)}
+	*t = transcript{follow: true, width: t.width}
 	if headReport != "" {
 		t.addTrace("info", headReport)
 	}
 	t.replay(events)
+	t.finishTurn()
 }
 
 func (t *transcript) recordReload(events []core.Event) {

@@ -129,9 +129,7 @@ func (m *model) View() tea.View {
 	g := m.geometry()
 	rows := make([]string, 0, m.height)
 	if g.transcriptRows > 0 {
-		lines := m.transcript.lines(m.width)
-		top, bottom := m.transcript.visible(len(lines), g.transcriptRows, m.transcript.previewStart)
-		rows = append(rows, paintTranscript(lines[top:bottom], m.width, m.theme)...)
+		rows = append(rows, paintTranscript(m.transcript.visibleRows(g.transcriptRows), m.width, m.theme)...)
 		rows = append(rows, make([]string, g.transcriptRows-len(rows))...)
 	}
 	if g.stateRows > 0 {
@@ -170,4 +168,15 @@ func (m *model) View() tea.View {
 		view.Cursor = cursor
 	}
 	return view
+}
+
+func (m *model) scroll(direction int) {
+	g := m.geometry()
+	if g.transcriptRows > 0 {
+		m.transcript.page(direction, g.transcriptRows)
+		return
+	}
+	if a := m.activeApproval(); a != nil && !a.denying && (g.inputRows == 2 || a.inspecting) {
+		a.pagePreview(direction, g.inputWidth)
+	}
 }

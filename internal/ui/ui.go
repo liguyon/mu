@@ -53,10 +53,11 @@ func New(a Agent, info FooterInfo, skills SkillSource) tea.Model {
 }
 
 func newModel(ctx context.Context, a Agent, info FooterInfo, skills SkillSource) *model {
+	const initialWidth = 80
 	return &model{
-		agent: a, skills: skills, events: a.Events(), ctx: ctx, interaction: editing{}, activity: "idle", width: 80, height: 24,
+		agent: a, skills: skills, events: a.Events(), ctx: ctx, interaction: editing{}, activity: "idle", width: initialWidth, height: 24,
 		theme:      newTheme(false),
-		transcript: transcript{follow: true, calls: make(map[string]int)},
+		transcript: transcript{follow: true, width: initialWidth},
 		footer: footer{
 			info: info, ascii: asciiMeter(), startup: info.PromptCap > 0,
 			metrics: agent.Metrics{PromptCap: info.PromptCap, FoldTrigger: info.FoldTrigger},
@@ -116,6 +117,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			a.inspecting, a.inspected = false, false
 		}
 		m.width, m.height = width, height
+		m.transcript.resize(width)
 	case tea.BackgroundColorMsg:
 		m.theme = newTheme(msg.Color != nil && !msg.IsDark())
 	case tea.KeyPressMsg:
@@ -133,9 +135,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *model) onEvent(event agent.Event) {
-	if m.transcript.add(event) {
-		return
-	}
+	m.transcript.project(event)
 	switch event := event.(type) {
 	case agent.Metrics:
 		m.footer.metrics = event
@@ -159,8 +159,8 @@ func (m *model) onEvent(event agent.Event) {
 			m.clearApproval(turn)
 			m.interaction = editing{}
 			m.activity = "idle"
-			m.transcript.finishTurn()
 		}
+		m.transcript.finishTurn()
 	}
 }
 

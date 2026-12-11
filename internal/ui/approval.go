@@ -268,3 +268,8 @@ func diffLines(prefix, text string) string {
 	}
 	return diff.String()
 }
+
+func (a *approval) pagePreview(direction, width int) {
+	last := len(a.previewRows(width)) - 1
+	a.previewTop = min(last, max(0, a.previewTop+direction))
+}

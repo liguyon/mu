@@ -47,9 +47,3 @@ Compute a single layout plan from terminal dimensions, the active interaction, a
 ## Styling
 
 Resolve a small set of semantic styles from the terminal background and pass them to the renderers. Use roles such as input, selected, muted, and meter accent. Geometry owns padding and width. Style roles own color and emphasis. Keep selection, success, failure, and approval recognizable through text or markers in addition to styling.
-
-## Verification
-
-Exercise transitions through Bubble Tea messages and their command results. Include late results, cancellation, confirmation, and asynchronous ordering where they can change what the user sees. For layout, assert focused behavior such as visible actions, row bounds, cursor position, and selection across resize. Cover narrow widths, short heights, wide and combining characters, and light and dark backgrounds where they affect the feature. Keep palette-specific assertions near the theme tests.
-
-The [UI refactor plan](ui-refac.md) describes how to move the existing code to this architecture. Follow the repository's [verification instructions](../AGENTS.md#verification) for Go changes.
