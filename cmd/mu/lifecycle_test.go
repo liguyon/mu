@@ -15,9 +15,12 @@ import (
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
+
 	"github.com/liguyon/mu/internal/agent"
 	"github.com/liguyon/mu/internal/core"
 	"github.com/liguyon/mu/internal/session"
+	"github.com/liguyon/mu/internal/ui"
 )
 
 func TestLifecycleNew(t *testing.T) {
@@ -52,10 +55,14 @@ func checkNewHeadReport(t *testing.T, f lifecycleFixture) {
 	if !strings.Contains(startupDiagnostics, "Session head (") || !strings.Contains(startupDiagnostics, "shadowed by built-in /stats") {
 		t.Fatalf("missing startup diagnostics: %q", startupDiagnostics)
 	}
-	report, err := f.a.New()
+	outcome, err := f.a.New()
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !outcome.Committed || outcome.View.ID != f.a.CurrentSession().ID {
+		t.Fatalf("unexpected new outcome: %+v", outcome)
+	}
+	report := outcome.HeadReport
 	if !strings.HasPrefix(report, "Session head (core 3, schemas 0, user content 0, total 3, cap ") ||
 		!strings.Contains(report, "user allowance") {
 		t.Errorf("unexpected head report: %q", report)
@@ -71,19 +78,21 @@ func TestLifecycleResume(t *testing.T) {
 	target := createLifecycleHistory(t, f.workspace)
 	dir := target.Directory()
 	id := filepath.Base(dir)
-	checkLifecycleError(t, f.a.Resume(id), "held")
-	if err := target.Close(); err != nil {
-		t.Fatal(err)
+	outcome, err := f.a.Resume(id)
+	checkLifecycleFailure(t, outcome, err, "held")
+	if closeErr := target.Close(); closeErr != nil {
+		t.Fatal(closeErr)
 	}
 	f.window.Store(16384)
-	checkLifecycleError(t, f.a.Resume(id), "24576")
+	outcome, err = f.a.Resume(id)
+	checkLifecycleFailure(t, outcome, err, "24576")
 	checkLifecycleLock(t, dir, false)
 	f.window.Store(32768)
 
-	ask, result := beginLifecycleConfirmation(t, f.a, func() error { return f.a.Resume(id) })
+	ask, result := beginLifecycleConfirmation(t, f.a, func() (agent.SessionOutcome, error) { return f.a.Resume(id) })
 	checkLifecycleCost(t, ask, 5)
-	_, err := f.a.New()
-	checkLifecycleError(t, err, "busy")
+	outcome, err = f.a.New()
+	checkLifecycleFailure(t, outcome, err, "busy")
 	checkLifecycleError(t, f.a.Submit(agent.Input{Text: "blocked"}), "busy")
 	if current := f.a.CurrentSession(); current.ID != filepath.Base(initial.Dir) {
 		t.Errorf("switched before confirmation: %+v", current)
@@ -94,7 +103,7 @@ func TestLifecycleResume(t *testing.T) {
 	endLifecycleConfirmation(t, f.a, ask, result, false)
 	checkLifecycleLock(t, dir, false)
 
-	ask, result = beginLifecycleConfirmation(t, f.a, func() error { return f.a.Resume(id) })
+	ask, result = beginLifecycleConfirmation(t, f.a, func() (agent.SessionOutcome, error) { return f.a.Resume(id) })
 	checkLifecycleCost(t, ask, 5)
 	endLifecycleConfirmation(t, f.a, ask, result, true)
 	view := f.a.CurrentSession()
@@ -168,12 +177,15 @@ func TestLifecycleReload(t *testing.T) {
 	before := lifecycleLog(t, path)
 	head := filepath.Join(f.workspace, "AGENTS.md")
 	putFile(t, head, "too large")
-	checkLifecycleError(t, f.a.Reload(), "cap")
+	outcome, err := f.a.Reload()
+	checkLifecycleFailure(t, outcome, err, "cap")
 	putFile(t, head, "changed instructions")
 	setStartupConfig(t, f.url, "reasoning = \"budget\"\n")
-	checkLifecycleError(t, f.a.Reload(), "reasoning")
+	outcome, err = f.a.Reload()
+	checkLifecycleFailure(t, outcome, err, "reasoning")
 	setStartupRequestConfig(t, f.url, "", 8192, nil)
-	checkLifecycleError(t, f.a.Reload(), "ceiling")
+	outcome, err = f.a.Reload()
+	checkLifecycleFailure(t, outcome, err, "ceiling")
 	setStartupRequestConfig(t, f.url, "", 24576, nil)
 
 	ask, result := beginLifecycleConfirmation(t, f.a, f.a.Reload)
@@ -214,10 +226,12 @@ func TestLifecycleRejectsActiveTurn(t *testing.T) {
 		select {
 		case event := <-f.a.Events():
 			if state, ok := event.(agent.State); ok && state.Activity == "generating" {
-				_, err := f.a.New()
-				checkLifecycleError(t, err, "busy")
-				checkLifecycleError(t, f.a.Resume("irrelevant"), "busy")
-				checkLifecycleError(t, f.a.Reload(), "busy")
+				outcome, err := f.a.New()
+				checkLifecycleFailure(t, outcome, err, "busy")
+				outcome, err = f.a.Resume("irrelevant")
+				checkLifecycleFailure(t, outcome, err, "busy")
+				outcome, err = f.a.Reload()
+				checkLifecycleFailure(t, outcome, err, "busy")
 				f.a.Interrupt()
 				break
 			}
@@ -240,6 +254,7 @@ type lifecycleFixture struct {
 	turns       chan turnRequest
 	workspace   string
 	url         string
+	footer      ui.FooterInfo
 }
 
 func startLifecycle(t *testing.T) lifecycleFixture {
@@ -265,11 +280,16 @@ func startLifecycle(t *testing.T) lifecycleFixture {
 	setStartupConfig(t, server.URL)
 	putStartupSkill(t, filepath.Join(f.workspace, ".mu", "skills"), "stats", "---\ndescription: Reserved guide\n---\n")
 	f.diagnostics = &bytes.Buffer{}
-	a, _, err := startWithDiagnostics(t.Context(), f.workspace, f.diagnostics)
+	a, info, err := startWithDiagnostics(t.Context(), f.workspace, f.diagnostics)
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.a = a
+	f.a, f.footer = a, info
+	t.Cleanup(func() {
+		if err := a.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 
 	return f
 }
@@ -334,11 +354,19 @@ func streamLifecycleFixture(t *testing.T, w http.ResponseWriter, r *http.Request
 	writeResponse(t, w, "text/event-stream", finish+timing+"data: [DONE]\n\n")
 }
 
-func beginLifecycleConfirmation(t *testing.T, a *agent.Agent, action func() error) (agent.Ask, <-chan error) {
+type lifecycleResult struct {
+	err     error
+	outcome agent.SessionOutcome
+}
+
+func beginLifecycleConfirmation(t *testing.T, a *agent.Agent, action func() (agent.SessionOutcome, error)) (agent.Ask, <-chan lifecycleResult) {
 	t.Helper()
-	done := make(chan error, 1)
+	done := make(chan lifecycleResult, 1)
 	t.Cleanup(a.Interrupt)
-	go func() { done <- action() }()
+	go func() {
+		outcome, err := action()
+		done <- lifecycleResult{outcome: outcome, err: err}
+	}()
 	timeout := time.NewTimer(5 * time.Second)
 	defer timeout.Stop()
 	for {
@@ -350,15 +378,15 @@ func beginLifecycleConfirmation(t *testing.T, a *agent.Agent, action func() erro
 				}
 				return ask, done
 			}
-		case err := <-done:
-			t.Fatalf("returned before confirmation: %v", err)
+		case result := <-done:
+			t.Fatalf("returned before confirmation: %+v", result)
 		case <-timeout.C:
 			t.Fatal("confirmation not received")
 		}
 	}
 }
 
-func endLifecycleConfirmation(t *testing.T, a *agent.Agent, ask agent.Ask, done <-chan error, allow bool) {
+func endLifecycleConfirmation(t *testing.T, a *agent.Agent, ask agent.Ask, done <-chan lifecycleResult, allow bool) {
 	t.Helper()
 	timeout := time.NewTimer(5 * time.Second)
 	defer timeout.Stop()
@@ -370,9 +398,15 @@ func endLifecycleConfirmation(t *testing.T, a *agent.Agent, ask agent.Ask, done 
 	for {
 		select {
 		case <-a.Events():
-		case err := <-done:
-			if err != nil {
-				t.Fatal(err)
+		case result := <-done:
+			if result.err != nil {
+				t.Fatal(result.err)
+			}
+			if result.outcome.Committed != allow {
+				t.Fatalf("committed = %v, want %v", result.outcome.Committed, allow)
+			}
+			if allow && result.outcome.View.ID != a.CurrentSession().ID {
+				t.Errorf("outcome view = %q, want %q", result.outcome.View.ID, a.CurrentSession().ID)
 			}
 			return
 		case <-timeout.C:
@@ -396,6 +430,14 @@ func lifecycleSessions(t *testing.T, workspace string) []session.Info {
 		t.Fatal(err)
 	}
 	return list
+}
+
+func checkLifecycleFailure(t *testing.T, outcome agent.SessionOutcome, err error, fragment string) {
+	t.Helper()
+	checkLifecycleError(t, err, fragment)
+	if outcome.Committed || outcome.View.ID != "" {
+		t.Errorf("failed operation reported an active session: %+v", outcome)
+	}
 }
 
 func checkLifecycleError(t *testing.T, err error, fragment string) {
@@ -436,5 +478,82 @@ func closeLifecycleLog(t *testing.T, log *session.Session) {
 	t.Helper()
 	if err := log.Close(); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestSessionUICleanupFailureAfterCommit(t *testing.T) {
+	for _, operation := range []string{"new", "resume"} {
+		t.Run(operation, func(t *testing.T) {
+			f := startLifecycle(t)
+			previous := lifecycleSessions(t, f.workspace)[0].Dir
+			m, _ := ui.New(f.a, f.footer).Update(tea.WindowSizeMsg{Width: 240, Height: 45})
+			driver := slashSkillFixture{t: t, a: f.a, m: m, turns: f.turns}
+			driver.turn("previous conversation")
+			<-f.turns
+
+			var target string
+			if operation == "resume" {
+				log := createLifecycleHistory(t, f.workspace)
+				target = log.Directory()
+				closeLifecycleLog(t, log)
+			}
+
+			lock := filepath.Join(previous, "session.lock")
+			if err := os.Rename(lock, lock+".original"); err != nil {
+				t.Fatal(err)
+			}
+			putFile(t, lock, "replacement lock")
+
+			want := []string{"was replaced before release", "Wq 16.0K", "Session head ("}
+			switch operation {
+			case "new":
+				driver.submit("/new ")
+				target = filepath.Join(filepath.Dir(previous), f.a.CurrentSession().ID)
+			case "resume":
+				resumeLifecycleSession(t, &driver, filepath.Base(target))
+				want = []string{"was replaced before release", "Wq 24.0K", "old request"}
+			}
+
+			checkCommittedSessionUI(t, &driver, previous, target, want)
+		})
+	}
+}
+
+func resumeLifecycleSession(t *testing.T, driver *slashSkillFixture, id string) {
+	t.Helper()
+	driver.submit("/resume ")
+	list, err := driver.a.Sessions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if list[0].ID != id {
+		driver.key(tea.KeyPressMsg{Code: tea.KeyDown})
+	}
+	cmd := driver.key(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if cmd == nil {
+		t.Fatal("session picker did not schedule resume")
+	}
+	result := runSlashCommand(cmd)
+	driver.m, _ = driver.m.Update(driver.readResumeAsk(result))
+	driver.key(tea.KeyPressMsg{Code: 'y', Text: "y"})
+	driver.applyCommand(result)
+}
+
+func checkCommittedSessionUI(t *testing.T, driver *slashSkillFixture, previous, target string, want []string) {
+	t.Helper()
+	view := driver.m.View().Content
+	for _, fragment := range want {
+		if !strings.Contains(view, fragment) {
+			t.Errorf("active UI lacks %q in %q", fragment, view)
+		}
+	}
+	if target == previous || driver.a.CurrentSession().ID != filepath.Base(target) ||
+		strings.Contains(view, "previous conversation") {
+		t.Fatalf("UI did not switch to the new active session: %q", view)
+	}
+	driver.turn("continue in active session")
+	if !strings.Contains(lifecycleLog(t, target), "continue in active session") ||
+		strings.Contains(lifecycleLog(t, previous), "continue in active session") {
+		t.Error("following turn was logged to the wrong session")
 	}
 }

@@ -68,7 +68,7 @@ func TestStatsHeadAndLiveSkillBodies(t *testing.T) {
 func TestStatsResumedHistoryAndFold(t *testing.T) {
 	f := startStats(t)
 	id := createStatsHistory(t, f)
-	ask, result := beginLifecycleConfirmation(t, f.a, func() error { return f.a.Resume(id) })
+	ask, result := beginLifecycleConfirmation(t, f.a, func() (agent.SessionOutcome, error) { return f.a.Resume(id) })
 	endLifecycleConfirmation(t, f.a, ask, result, true)
 	before := f.a.CurrentSession()
 	report := checkStats(t, f.a, "")

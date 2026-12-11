@@ -31,6 +31,14 @@ type SessionView struct {
 	FoldTrigger int
 }
 
+// SessionOutcome describes a lifecycle operation's effect on the active session.
+// View and any HeadReport are available when Committed is true, even if cleanup failed.
+type SessionOutcome struct {
+	HeadReport string
+	View       SessionView
+	Committed  bool
+}
+
 // SessionHandle combines the event log with writer ownership and its public ID.
 type SessionHandle interface {
 	Log
@@ -121,55 +129,54 @@ func (a *Agent) snapshotState() (SessionHandle, string) {
 	return active, a.activeID
 }
 
-// New creates and activates a fresh session while idle and returns its head budget report.
-func (a *Agent) New() (string, error) {
+// New creates and activates a fresh session while idle and reports the committed view and head budget.
+func (a *Agent) New() (SessionOutcome, error) {
 	ctx, finish, err := a.beginLifecycle()
 	if err != nil {
-		return "", err
+		return SessionOutcome{}, err
 	}
 	defer finish()
 	l := a.lifecycleConfig()
 	if l.Build == nil || l.Store == nil {
-		return "", errors.New("session lifecycle is unavailable")
+		return SessionOutcome{}, errors.New("session lifecycle is unavailable")
 	}
 	candidate, err := l.Build(ctx)
 	if err != nil {
-		return "", err
+		return SessionOutcome{}, err
 	}
 	log, err := l.Store.Create()
 	if err != nil {
-		return "", err
+		return SessionOutcome{}, err
 	}
 	if err := log.Append(candidate.Start); err != nil {
-		return "", errors.Join(err, log.Close())
+		return SessionOutcome{}, errors.Join(err, log.Close())
 	}
 	old, _ := a.snapshotState()
 	a.activate(log, candidate, candidate.Start.Wq)
+	outcome := SessionOutcome{Committed: true, View: a.CurrentSession(), HeadReport: candidate.HeadReport}
 	if old != nil {
-		if err := old.Close(); err != nil {
-			return "", err
-		}
+		return outcome, old.Close()
 	}
-	return candidate.HeadReport, nil
+	return outcome, nil
 }
 
 // Resume prepares a workspace session and waits for cache cost confirmation.
 //
 //nolint:gocognit,cyclop // The ordered validation and commit steps are part of the lifecycle boundary.
-func (a *Agent) Resume(id string) (result error) {
+func (a *Agent) Resume(id string) (_ SessionOutcome, result error) {
 	ctx, finish, err := a.beginLifecycle()
 	if err != nil {
-		return err
+		return SessionOutcome{}, err
 	}
 	defer finish()
 	l := a.lifecycleConfig()
 	if l.Store == nil || l.Probe == nil {
-		return errors.New("session lifecycle is unavailable")
+		return SessionOutcome{}, errors.New("session lifecycle is unavailable")
 	}
 	active, activeID := a.snapshotState()
 	target, err := l.Store.Open(id)
 	if err != nil {
-		return err
+		return SessionOutcome{}, err
 	}
 	keep := false
 	defer func() {
@@ -179,19 +186,19 @@ func (a *Agent) Resume(id string) (result error) {
 	}()
 	model, modelName, quant, serverWindow, err := l.Probe(ctx)
 	if err != nil {
-		return err
+		return SessionOutcome{}, err
 	}
 	if ctx.Err() != nil {
-		return ctx.Err()
+		return SessionOutcome{}, ctx.Err()
 	}
 	events := target.Events()
 	start, ok := firstStart(events)
 	if !ok {
-		return errors.New("session has no start record")
+		return SessionOutcome{}, errors.New("session has no start record")
 	}
 	wq := recordedWq(events, start)
 	if serverWindow < wq {
-		return fmt.Errorf("server window %d is below recorded working window %d", serverWindow, wq)
+		return SessionOutcome{}, fmt.Errorf("server window %d is below recorded working window %d", serverWindow, wq)
 	}
 	req := ctxmgr.Compile(events)
 	if req.MaxTokens <= 0 {
@@ -208,27 +215,27 @@ func (a *Agent) Resume(id string) (result error) {
 	}
 	estimate, err := a.estimate(ctx, model, nil, compiled)
 	if err != nil {
-		return err
+		return SessionOutcome{}, err
 	}
 	message := estimateMessage("Resume", estimate)
 	if !awaitConfirm(ctx, a.events, message) {
-		return nil
+		return SessionOutcome{}, nil
 	}
 	if ctx.Err() != nil {
-		return ctx.Err()
+		return SessionOutcome{}, ctx.Err()
 	}
 	for i := range results {
 		if err := target.Append(&results[i]); err != nil {
-			return err
+			return SessionOutcome{}, err
 		}
 	}
 	if start.Model != "" && modelName != start.Model {
 		if err := target.Append(&core.Trace{Kind: "warn", Text: fmt.Sprintf("session model changed from %s to %s", start.Model, modelName)}); err != nil {
-			return err
+			return SessionOutcome{}, err
 		}
 	}
 	if err := target.Append(&core.Trace{Kind: "resume", Text: message}); err != nil {
-		return err
+		return SessionOutcome{}, err
 	}
 	a.mu.Lock()
 	iterationCap, toolCallCap := a.options.IterationCap, a.options.ToolCallCap
@@ -239,32 +246,31 @@ func (a *Agent) Resume(id string) (result error) {
 	}
 	a.activate(target, build, wq)
 	keep = true
+	outcome := SessionOutcome{Committed: true, View: a.CurrentSession()}
 	if active != nil && activeID != id {
-		if err := active.Close(); err != nil {
-			return err
-		}
+		return outcome, active.Close()
 	}
-	return nil
+	return outcome, nil
 }
 
 // Reload prepares a new head and waits for cache cost confirmation.
-func (a *Agent) Reload() error {
+func (a *Agent) Reload() (SessionOutcome, error) {
 	ctx, finish, err := a.beginLifecycle()
 	if err != nil {
-		return err
+		return SessionOutcome{}, err
 	}
 	defer finish()
 	l := a.lifecycleConfig()
 	if l.Build == nil {
-		return errors.New("session lifecycle is unavailable")
+		return SessionOutcome{}, errors.New("session lifecycle is unavailable")
 	}
 	candidate, err := l.Build(ctx)
 	if err != nil {
-		return err
+		return SessionOutcome{}, err
 	}
 	active, _ := a.snapshotState()
 	if active == nil {
-		return errors.New("active session is unavailable")
+		return SessionOutcome{}, errors.New("active session is unavailable")
 	}
 	previous := ctxmgr.Compile(active.Events())
 	next := ctxmgr.Compile([]core.Event{candidate.Start})
@@ -276,22 +282,22 @@ func (a *Agent) Reload() error {
 	}
 	estimate, err := a.estimate(ctx, candidate.Model, &previous, next)
 	if err != nil {
-		return err
+		return SessionOutcome{}, err
 	}
 	message := estimateMessage("Reload", estimate)
 	if !awaitConfirm(ctx, a.events, message) {
-		return nil
+		return SessionOutcome{}, nil
 	}
 	if ctx.Err() != nil {
-		return ctx.Err()
+		return SessionOutcome{}, ctx.Err()
 	}
 	snapshot := candidate.Start.HeadSnapshot
 	snapshot.W, snapshot.Ceiling, snapshot.Wq = candidate.Start.W, candidate.Start.Ceiling, candidate.Start.Wq
 	if err := active.Append(&core.Trace{Kind: "reload", Text: message, Head: &snapshot}); err != nil {
-		return err
+		return SessionOutcome{}, err
 	}
 	a.activate(active, candidate, candidate.Start.Wq)
-	return nil
+	return SessionOutcome{Committed: true, View: a.CurrentSession()}, nil
 }
 
 // Sessions lists the workspace sessions.

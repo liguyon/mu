@@ -90,6 +90,22 @@ func TestSessionCommandResume(t *testing.T) {
 	}
 }
 
+func TestSessionCommandResumeFailureKeepsActiveView(t *testing.T) {
+	t.Parallel()
+	d, a := openSessionUI(t)
+	d.typeText("current conversation")
+	d.key(tea.KeyEnter, 0)
+	d.event(agent.Done{Reason: agent.ModelFinished})
+
+	d.openSessionPicker()
+	d.runSessionCommand(d.key(tea.KeyEnter, 0))
+	d.shows("current conversation", "old-model", "wrong session selected: first")
+	d.hides("saved assistant reply", "resumed-model", "first session preview")
+	if got := a.CurrentSession().ID; got != "original" {
+		t.Errorf("current session after failure = %q, want original", got)
+	}
+}
+
 func TestSessionPickerEscapesPersistedText(t *testing.T) {
 	t.Parallel()
 	d, a := openSessionUI(t)
@@ -164,9 +180,9 @@ func openSessionUI(t *testing.T) (*uiDriver, *sessionUIAgent) {
 	return &uiDriver{t: t, model: m, agent: a.fakeAgent, pump: pump}, a
 }
 
-func (a *sessionUIAgent) New() (string, error) {
+func (a *sessionUIAgent) New() (agent.SessionOutcome, error) {
 	a.current = agent.SessionView{ID: "fresh", Model: "new-model", Wq: 32768}
-	return "Session head (core 3)", nil
+	return agent.SessionOutcome{Committed: true, View: a.current, HeadReport: "Session head (core 3)"}, nil
 }
 
 func (a *sessionUIAgent) Sessions() ([]agent.SessionInfo, error) {
@@ -179,9 +195,9 @@ func (a *sessionUIAgent) Sessions() ([]agent.SessionInfo, error) {
 	}, nil
 }
 
-func (a *sessionUIAgent) Resume(id string) error {
+func (a *sessionUIAgent) Resume(id string) (agent.SessionOutcome, error) {
 	if id != "second" {
-		return errors.New("wrong session selected: " + id)
+		return agent.SessionOutcome{}, errors.New("wrong session selected: " + id)
 	}
 	if a.confirm(id, "Resume") {
 		a.current = agent.SessionView{ID: id, Model: "resumed-model", Wq: 24576, Events: []core.Event{
@@ -194,16 +210,18 @@ func (a *sessionUIAgent) Resume(id string) error {
 			&core.Trace{Kind: "warn", Text: "model changed"},
 			&core.Trace{Kind: "resume", Text: "replayed records"},
 		}}
+		return agent.SessionOutcome{Committed: true, View: a.current}, nil
 	}
-	return nil
+	return agent.SessionOutcome{}, nil
 }
 
-func (a *sessionUIAgent) Reload() error {
+func (a *sessionUIAgent) Reload() (agent.SessionOutcome, error) {
 	if a.confirm("reload", "Reload") {
 		a.current.Model, a.current.Wq = "reloaded-model", 32768
 		a.current.Events = append(slices.Clone(a.current.Events), &core.Trace{Kind: "reload", Text: "new snapshot"})
+		return agent.SessionOutcome{Committed: true, View: a.current}, nil
 	}
-	return nil
+	return agent.SessionOutcome{}, nil
 }
 
 func (a *sessionUIAgent) CurrentSession() agent.SessionView { return a.current }

@@ -25,12 +25,10 @@ type Agent interface {
 }
 
 type sessionAgent interface {
-	New() (string, error)
+	New() (agent.SessionOutcome, error)
 	Sessions() ([]agent.SessionInfo, error)
-	Resume(string) error
-	Reload() error
-	CurrentSession() agent.SessionView
-	Close() error
+	Resume(string) (agent.SessionOutcome, error)
+	Reload() (agent.SessionOutcome, error)
 }
 
 type statsAgent interface {
@@ -47,13 +45,10 @@ type sessionPickerResult struct {
 	sessions []agent.SessionInfo
 }
 
-//nolint:govet // Keep the command result fields named for their lifecycle roles.
 type sessionCommandResult struct {
-	headReport string
-	view       agent.SessionView
-	operation  string
-	err        error
-	changed    bool
+	err       error
+	operation string
+	outcome   agent.SessionOutcome
 }
 
 type confirmation struct {
@@ -170,11 +165,10 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case sessionCommandResult:
 		m.operation = ""
 		m.confirmation = nil
-		if msg.err != nil {
-			m.warn(msg.err)
-		} else if msg.changed && msg.view.ID != "" {
-			m.applySession(msg.operation, msg.view, msg.headReport)
+		if msg.outcome.Committed {
+			m.applySession(msg.operation, msg.outcome.View, msg.outcome.HeadReport)
 		}
+		m.warn(msg.err)
 	case statsCommandResult:
 		m.operation = ""
 		if msg.err != nil {
@@ -329,19 +323,14 @@ func (m *model) startSessionOperation(operation, id string) tea.Cmd {
 	m.operation = operation
 	m.input = editor{}
 	return func() tea.Msg {
-		previous := sa.CurrentSession()
 		result := sessionCommandResult{operation: operation}
 		switch operation {
 		case "new":
-			result.headReport, result.err = sa.New()
+			result.outcome, result.err = sa.New()
 		case "resume":
-			result.err = sa.Resume(id)
+			result.outcome, result.err = sa.Resume(id)
 		case "reload":
-			result.err = sa.Reload()
-		}
-		if result.err == nil {
-			result.view = sa.CurrentSession()
-			result.changed = previous.ID != result.view.ID || previous.Model != result.view.Model || previous.Quant != result.view.Quant || previous.Wq != result.view.Wq || previous.PromptCap != result.view.PromptCap || previous.FoldTrigger != result.view.FoldTrigger || len(previous.Events) != len(result.view.Events)
+			result.outcome, result.err = sa.Reload()
 		}
 		return result
 	}
