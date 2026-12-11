@@ -73,6 +73,7 @@ var defaultOptions = map[string]optionSet{
 			"max-depth max-results min-depth owner search-path size threads type",
 	},
 	"find": {validate: allowFind},
+	"sed":  {validate: allowSed},
 	"sort": {
 		shortFlags: "bCdfghiMmnRrsuVz", shortValues: "kSt",
 		longFlags: "check dictionary-order general-numeric-sort help human-numeric-sort ignore-case " +
