@@ -27,14 +27,9 @@ internal/
 
 Keep the UI at the edge of the architecture. It may import `agent` and `core`, and may read `skill` to expand `/name` commands. It must not be imported by `agent`, `ctxmgr`, `tool`, `policy`, or `session`; those packages must not depend on Bubble Tea either. `server` alone handles llama-server's wire format. `cmd/mu` and the UI may use `config`; tools receive skill access through the `Resolver` rather than importing UI code.
 
-## Verification
+## Guidelines
 
+- The project uses go1.27.4. Default to newer stdlib packages like `encoding/json/v2` and latest stable releases for third parties.
 - Run `make fmt` and `make check` before finishing if any Go code was written.
-
-## Stack
-
-- go1.27.4
-
-## Env
-
+- If you're implementing a plan, create a branch from main and commit your implementation there.
 - llama-server serves at `http://192.168.122.1:9931`.
