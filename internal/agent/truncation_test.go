@@ -42,6 +42,7 @@ func TestLengthWithToolCalls(t *testing.T) {
 
 	transcript := collectTurn(t, f, core.ToolCall{})
 	checkStop(t, f, transcript.done, agent.ModelFinished, "model finished")
+	checkTurnAnswer(t, transcript.done, agent.TurnAnswer{Text: "I can split the update."})
 	if len(policy.calls) != 0 || transcript.asks != 0 || len(transcript.repairs) != 0 {
 		t.Errorf("truncated calls reached normal processing: policy=%v, asks=%d, repairs=%v", policy.calls, transcript.asks, transcript.repairs)
 	}
@@ -142,6 +143,7 @@ func TestConsecutiveToolCallTruncations(t *testing.T) {
 	submit(t, f.agent, agent.Input{Text: "Try again"})
 	retry := collectTurn(t, f, core.ToolCall{})
 	checkStop(t, f, retry.done, agent.ModelFinished, "model finished")
+	checkTurnAnswer(t, retry.done, agent.TurnAnswer{Text: "Recovered"})
 	checkTruncatedResult(t, f, retry, third, f.opts.Budget.Reserve)
 	checkTruncatedResult(t, f, retry, fourth, 44)
 	if len(model.streamed) != 6 || !slices.Equal(policy.calls, []core.ToolCall{normal}) {
@@ -168,6 +170,7 @@ func TestLengthWithProse(t *testing.T) {
 			transcript := collectTurn(t, f, core.ToolCall{})
 
 			checkStop(t, f, transcript.done, agent.ModelFinished, "model finished")
+			checkTurnAnswer(t, transcript.done, agent.TurnAnswer{Text: tc.content, Truncated: true})
 			checkCutTrace(t, f, transcript, "41 tokens")
 			if len(model.streamed) != 1 || len(transcript.tools) != 0 || len(results(f.log)) != 0 {
 				t.Errorf("got %d streams, %d tool events, and %d results, want one stream and no tool events or results",

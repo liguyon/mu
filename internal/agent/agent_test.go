@@ -190,11 +190,21 @@ func checkStop(t *testing.T, f fixture, done agent.Done, reason agent.StopReason
 	if done.Reason != reason {
 		t.Errorf("Done reason = %q, want %q", done.Reason, reason)
 	}
+	if (done.Answer != nil) != (reason == agent.ModelFinished) {
+		t.Errorf("Done answer = %+v for stop reason %q", done.Answer, reason)
+	}
 	events := f.log.Events()
 	last := events[len(events)-1]
 	trace, ok := last.(*core.Trace)
 	if !ok || trace.Kind != "stop" || !strings.Contains(trace.Text, detail) {
 		t.Errorf("last log event = %#v, want a stop trace containing %q", last, detail)
+	}
+}
+
+func checkTurnAnswer(t *testing.T, done agent.Done, want agent.TurnAnswer) {
+	t.Helper()
+	if done.Answer == nil || *done.Answer != want {
+		t.Errorf("Done answer = %+v, want %+v", done.Answer, want)
 	}
 }
 

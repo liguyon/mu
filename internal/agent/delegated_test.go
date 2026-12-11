@@ -19,6 +19,28 @@ import (
 
 const delegatedExplanation = "The current workspace policy requires approval for this tool call."
 
+func TestDelegatedTerminalAnswer(t *testing.T) {
+	t.Parallel()
+	const beforeTool = "I'll read the note."
+	const streamed = "The note is ready."
+	const terminal = " The note says before.\n"
+	final := func(_ context.Context, delta func(core.Delta)) (core.Completion, error) {
+		delta(core.Delta{Content: streamed})
+		return core.Completion{Content: terminal}, nil
+	}
+	model := &scriptedModel{steps: []modelStep{reply(beforeTool, readCall("read")), final}}
+	f := newFixture(t, model, 2)
+
+	done, events := delegatedTurn(t, f.agent, "Read the note")
+	checkStop(t, f, done, agent.ModelFinished, "model finished")
+	checkTurnAnswer(t, done, agent.TurnAnswer{Text: terminal})
+	for _, prose := range []string{beforeTool, streamed} {
+		if !slices.Contains(events, agent.Event(agent.TextDelta{Text: prose})) {
+			t.Errorf("missing streamed prose %q in %+v", prose, events)
+		}
+	}
+}
+
 type delegatedPolicy struct {
 	blockedID string
 	calls     []core.ToolCall

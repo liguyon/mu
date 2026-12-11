@@ -12,6 +12,7 @@ import (
 )
 
 type turnStop struct {
+	answer   *TurnAnswer
 	approval *ApprovalRequirement
 	reason   StopReason
 	detail   string
@@ -61,7 +62,7 @@ func (a *Agent) run(ctx context.Context, input Input, delegated bool, previous <
 	a.cancel = nil
 	a.mu.Unlock()
 	// A submission during this handoff waits for Done before it can emit events.
-	a.events <- Done{Reason: stop.reason, Approval: stop.approval}
+	a.events <- Done{Reason: stop.reason, Answer: stop.answer, Approval: stop.approval}
 	close(notified)
 }
 
@@ -237,7 +238,7 @@ func (a *Agent) handleCompletion(ctx context.Context, completion core.Completion
 		return turnStop{reason: UserInterrupt}
 	}
 	if len(calls) == 0 {
-		return turnStop{reason: ModelFinished}
+		return turnStop{reason: ModelFinished, answer: &TurnAnswer{Text: completion.Content}}
 	}
 	return turnStop{}
 }
@@ -260,7 +261,7 @@ func (a *Agent) handleTruncation(ctx context.Context, completion core.Completion
 		if stop := a.recordOutputCut(cut); stop.reason != "" {
 			return stop
 		}
-		return turnStop{reason: ModelFinished}
+		return turnStop{reason: ModelFinished, answer: &TurnAnswer{Text: completion.Content, Truncated: true}}
 	}
 
 	if stop := a.recordTruncatedCalls(completion, cut); stop.reason != "" {

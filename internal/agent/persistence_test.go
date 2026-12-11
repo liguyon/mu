@@ -2,11 +2,49 @@ package agent_test
 
 import (
 	"errors"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/liguyon/mu/internal/agent"
 	"github.com/liguyon/mu/internal/core"
 )
+
+type stopTraceFailure struct {
+	agent.Log
+}
+
+func (log stopTraceFailure) Append(event core.Event) error {
+	if trace, ok := event.(*core.Trace); ok && trace.Kind == "stop" {
+		return errors.New("stop trace storage unavailable")
+	}
+	return log.Log.Append(event)
+}
+
+func TestStopTraceFailureClearsTerminalAnswer(t *testing.T) {
+	t.Parallel()
+	const terminal = "The note is ready."
+	model := &scriptedModel{steps: []modelStep{reply(terminal)}}
+	f := newFixture(t, model, 2)
+	f.agent = agent.New(model, stopTraceFailure{f.log}, f.tools, agent.PromptPolicy{}, f.opts)
+
+	done, events := delegatedTurn(t, f.agent, "Summarize the note")
+	if done.Reason != agent.PersistenceError || done.Answer != nil || done.Approval != nil {
+		t.Errorf("Done = %+v, want persistence error without payloads", done)
+	}
+	if !slices.ContainsFunc(events, func(event agent.Event) bool {
+		trace, ok := event.(agent.Trace)
+		return ok && trace.Kind == "stop" && strings.Contains(trace.Text, "append stop trace: stop trace storage unavailable")
+	}) {
+		t.Errorf("missing stop trace with persistence error in %+v", events)
+	}
+	if !slices.ContainsFunc(f.log.Events(), func(event core.Event) bool {
+		assistant, ok := event.(*core.Assistant)
+		return ok && assistant.Content == terminal
+	}) {
+		t.Error("terminal assistant completion was not persisted")
+	}
+}
 
 type artifactWriteFailure struct {
 	agent.Log

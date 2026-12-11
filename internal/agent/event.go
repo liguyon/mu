@@ -92,6 +92,7 @@ type StopReason string
 
 // Reasons reported when a turn stops.
 const (
+	// ModelFinished marks the end of the turn. The answer may report unfinished work.
 	ModelFinished      StopReason = "model finished"
 	UserInterrupt      StopReason = "user interrupt"
 	IterationCap       StopReason = "iteration cap"
@@ -112,8 +113,17 @@ type ApprovalRequirement struct {
 	Explanation string
 }
 
+// TurnAnswer contains the terminal completion text and whether it hit the output limit.
+type TurnAnswer struct {
+	Text      string
+	Truncated bool
+}
+
 // Done reports the reason the turn ended and signals that input is accepted.
 type Done struct {
+	// Answer is set for ModelFinished, including output-limited completions
+	// without visible text. It is nil for all other stop reasons.
+	Answer   *TurnAnswer
 	Approval *ApprovalRequirement
 	Reason   StopReason
 }
