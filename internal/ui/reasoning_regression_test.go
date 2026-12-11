@@ -49,7 +49,12 @@ func TestReasoningOverrunRemovesEveryRejectedProseBlock(t *testing.T) {
 	tr.add(agent.ToolDone{CallID: "ok", Summary: "kept result"})
 	tr.add(agent.Trace{Kind: "stop", Text: "reasoning overrun"})
 	tr.add(agent.Done{Reason: agent.ReasoningOverrun})
-	text := strings.Join(tr.lines(100, false), "\n")
+	lines := tr.lines(100)
+	rows := make([]string, len(lines))
+	for i, line := range lines {
+		rows[i] = line.text
+	}
+	text := strings.Join(rows, "\n")
 	for _, rejected := range []string{"Rejected first", "Rejected second", "private"} {
 		if strings.Contains(text, rejected) {
 			t.Errorf("overrun transcript retained %q: %s", rejected, text)

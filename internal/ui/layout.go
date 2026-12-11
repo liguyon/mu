@@ -71,22 +71,29 @@ func (m *model) completionRows(g geometry) []string {
 	}
 	start := max(0, menu.selected-count+1)
 	rows := make([]string, count)
-	style := inputStyle(m.width, m.lightBackground)
+	style := m.theme.input.Width(m.width)
+	selectedStyle := m.theme.selected.Width(m.width)
+	const selectedMarker = "› "
 	column := 0
 	for _, entry := range menu.matches {
-		column = max(column, ansi.StringWidth("/"+terminalText(entry.Name))+3)
+		column = max(column, ansi.StringWidth(selectedMarker+"/"+terminalText(entry.Name))+3)
 	}
 	width := g.inputWidth
 	prefix := strings.Repeat(" ", g.inset)
 	for i, entry := range menu.matches[start : start+count] {
-		label := "/" + terminalText(entry.Name)
+		marker := "  "
+		rowStyle := style
+		if start+i == menu.selected {
+			marker, rowStyle = selectedMarker, selectedStyle
+		}
+		label := marker + "/" + terminalText(entry.Name)
 		row := ansi.Truncate(label, width, "")
 		description, _, _ := strings.Cut(terminalText(entry.Description), "\n")
 		if description != "" && column < width {
 			row += strings.Repeat(" ", column-ansi.StringWidth(label))
 			row += ansi.Truncate(description, width-column, "")
 		}
-		rows[i] = style.Reverse(start+i == menu.selected).Render(prefix + row)
+		rows[i] = rowStyle.Render(prefix + row)
 	}
 	return rows
 }
@@ -123,35 +130,26 @@ func (m *model) pickerRows(width, maxRows int) []string {
 		if start+i == m.sessionIndex {
 			marker = "› "
 		}
-		label := session.StartedAt.Format("2006-01-02 15:04") + " · " + session.Model + " · " + tokenCount(session.PeakTokens) + " tok"
-		rows = append(rows, fitLine(marker+label, width), fitLine("  "+session.FirstUserLine, width))
+		label := session.StartedAt.Format("2006-01-02 15:04") + " · " + terminalText(session.Model) + " · " + tokenCount(session.PeakTokens) + " tok"
+		rows = append(rows, fitLine(marker+label, width), fitLine("  "+terminalText(session.FirstUserLine), width))
 	}
 	return rows[:min(len(rows), maxRows)]
 }
 
-func styleInputRows(rows []string, width int, lightBackground bool) {
-	style := inputStyle(width, lightBackground)
+func styleInputRows(rows []string, width int, style lipgloss.Style) {
+	style = style.Width(width)
 	for i, row := range rows {
 		rows[i] = style.Render(ansi.Truncate(row, width, ""))
 	}
-}
-
-func inputStyle(width int, lightBackground bool) lipgloss.Style {
-	bg, fg := lipgloss.ANSIColor(236), lipgloss.ANSIColor(255)
-	if lightBackground {
-		bg, fg = lipgloss.ANSIColor(254), lipgloss.ANSIColor(234)
-	}
-	// The editor and transcript already wrapped the text. Inline mode skips rewrapping.
-	return lipgloss.NewStyle().Background(bg).Foreground(fg).Inline(true).Width(width)
 }
 
 func (m *model) View() tea.View {
 	g := m.geometry()
 	rows := make([]string, 0, m.height)
 	if g.transcriptRows > 0 {
-		lines := m.transcript.lines(m.width, m.lightBackground)
+		lines := m.transcript.lines(m.width)
 		top, bottom := m.transcript.visible(len(lines), g.transcriptRows, m.transcript.previewStart)
-		rows = append(rows, lines[top:bottom]...)
+		rows = append(rows, paintTranscript(lines[top:bottom], m.width, m.theme)...)
 		rows = append(rows, make([]string, g.transcriptRows-len(rows))...)
 	}
 	if g.stateRows > 0 {
@@ -179,8 +177,8 @@ func (m *model) View() tea.View {
 	rows = append(rows, make([]string, g.padding)...)
 	rows = append(rows, input...)
 	rows = append(rows, make([]string, g.padding)...)
-	styleInputRows(rows[panelTop:], m.width, m.lightBackground)
-	rows = append(rows, m.footer.rows(m.width, g.footerRows)...)
+	styleInputRows(rows[panelTop:], m.width, m.theme.input)
+	rows = append(rows, m.footer.rows(m.width, g.footerRows, m.theme)...)
 
 	// Wrapping can leave a grapheme wider than the terminal on its own row.
 	for i, row := range rows {

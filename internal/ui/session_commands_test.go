@@ -90,6 +90,24 @@ func TestSessionCommandResume(t *testing.T) {
 	}
 }
 
+func TestSessionPickerEscapesPersistedText(t *testing.T) {
+	t.Parallel()
+	d, a := openSessionUI(t)
+	a.sessions = []agent.SessionInfo{{
+		ID: "saved", Model: "model\x1b[31m", FirstUserLine: "preview\t\r\x1b[2J\u009b",
+	}}
+	d.typeText("/resume")
+	d.key(tea.KeyEnter, 0)
+	d.runSessionCommand(d.key(tea.KeyEnter, 0))
+	d.shows(`model\x1b[31m`, `preview\t\r\x1b[2J\u009b`)
+	if view := d.model.View().Content; strings.Contains(view, "\x1b[31m") || strings.Contains(view, "\x1b[2J") {
+		t.Errorf("picker emitted a persisted terminal sequence in %q", view)
+	}
+
+	d.model, _ = d.model.Update(tea.WindowSizeMsg{Width: 16, Height: 40})
+	d.shows(`preview\t\r…`)
+}
+
 func TestSessionCommandReload(t *testing.T) {
 	t.Parallel()
 	d, a := openSessionUI(t)
@@ -121,9 +139,10 @@ func TestSessionCommandReload(t *testing.T) {
 
 type sessionUIAgent struct {
 	*fakeAgent
-	done    <-chan struct{}
-	asks    chan sessionUIAsk
-	current agent.SessionView
+	done     <-chan struct{}
+	asks     chan sessionUIAsk
+	sessions []agent.SessionInfo
+	current  agent.SessionView
 }
 
 type sessionUIAsk struct {
@@ -151,6 +170,9 @@ func (a *sessionUIAgent) New() (string, error) {
 }
 
 func (a *sessionUIAgent) Sessions() ([]agent.SessionInfo, error) {
+	if a.sessions != nil {
+		return a.sessions, nil
+	}
 	return []agent.SessionInfo{
 		{ID: "first", StartedAt: time.Date(2026, 12, 10, 14, 30, 0, 0, time.UTC), Model: "first-model", FirstUserLine: "first session preview", PeakTokens: 913},
 		{ID: "second", StartedAt: time.Date(2026, 10, 9, 15, 20, 0, 0, time.UTC), Model: "second-model", FirstUserLine: "second session preview", PeakTokens: 827},

@@ -21,12 +21,13 @@ func TestASCIIMeterKeepsFoldTickInPlace(t *testing.T) {
 		ascii: true,
 	}
 	const width = 94
-	first := ansi.Strip(f.status(width))
+	theme := newTheme(false)
+	first := ansi.Strip(f.status(width, theme))
 	f.metrics.PromptTokens = 22118
 	f.metrics.Timings = core.Timings{
 		PrefillPerSec: 100.5, GenerationPerSec: 8, CachedTokens: 20000, PrefillTokens: 2118,
 	}
-	second := ansi.Strip(f.status(width))
+	second := ansi.Strip(f.status(width, theme))
 	before, _, hasFirstTick := strings.Cut(first, "|")
 	after, _, hasSecondTick := strings.Cut(second, "|")
 	if !hasFirstTick || !hasSecondTick || ansi.StringWidth(before) != ansi.StringWidth(after) {

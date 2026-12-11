@@ -27,7 +27,8 @@ func TestCompletionDescriptionsAlign(t *testing.T) {
 		t.Helper()
 		view := ansi.Strip(d.model.View().Content)
 		for row := range strings.SplitSeq(view, "\n") {
-			name, description, _ := strings.Cut(strings.TrimSpace(row), " ")
+			labelStart := strings.TrimPrefix(strings.TrimLeft(row, " "), "› ")
+			name, description, _ := strings.Cut(labelStart, " ")
 			if name != label {
 				continue
 			}
@@ -38,7 +39,7 @@ func TestCompletionDescriptionsAlign(t *testing.T) {
 				}
 				return
 			}
-			before, _, _ := strings.Cut(strings.TrimLeft(row, " "), description)
+			before, _, _ := strings.Cut(labelStart, description)
 			if description == "" || !strings.Contains(description, wantDescription) || ansi.StringWidth(before) != column {
 				t.Errorf("row %q should contain description %q at offset %d from the name column", row, wantDescription, column)
 			}
@@ -59,7 +60,7 @@ func TestCompletionDescriptionsAlign(t *testing.T) {
 	checkRow(widest, column, "Wide name")
 	d.typeText("a")
 	checkRow("/alpha", ansi.StringWidth("/alpha")+3, "Project guide")
-	d.model, _ = d.model.Update(tea.WindowSizeMsg{Width: 8, Height: 40})
+	d.model, _ = d.model.Update(tea.WindowSizeMsg{Width: 10, Height: 40})
 	checkRow("/alpha", 0, "")
 }
 
@@ -73,7 +74,7 @@ func TestCompletionSelectionSurvivesResize(t *testing.T) {
 	})
 	initial := d.model.View().Cursor.Y
 	d.typeText("/")
-	d.shows("/alpha", "/new")
+	d.shows("› /alpha", "/new")
 	d.hides("/zip")
 	if got := d.model.View().Cursor.Y; got != initial {
 		t.Errorf("cursor row with menu = %d, want %d", got, initial)
@@ -82,7 +83,7 @@ func TestCompletionSelectionSurvivesResize(t *testing.T) {
 		d.key(tea.KeyDown, 0)
 	}
 	d.model, _ = d.model.Update(tea.WindowSizeMsg{Width: 40, Height: 5})
-	d.shows("/zip", "idle", "test-model")
+	d.shows("› /zip", "idle", "test-model")
 	d.hides("/alpha")
 	d.key(tea.KeyEnter, 0)
 	d.shows("› /zip")

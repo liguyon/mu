@@ -12,18 +12,12 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/liguyon/mu/internal/agent"
 )
 
 const statusSeparator = " · "
-
-var (
-	meterFill = lipgloss.NewStyle().Foreground(lipgloss.ANSIColor(6))
-	meterTick = lipgloss.NewStyle().Foreground(lipgloss.ANSIColor(3))
-)
 
 type footer struct {
 	branch  string
@@ -75,11 +69,11 @@ func (f footer) rowCount(width, available int) int {
 	return count
 }
 
-func (f footer) rows(width, count int) []string {
+func (f footer) rows(width, count int, theme theme) []string {
 	if count == 0 {
 		return nil
 	}
-	status := inset(f.status(width-2), width)
+	status := inset(f.status(width-2, theme), width)
 	if count == 1 && status != "" {
 		return []string{status}
 	}
@@ -112,7 +106,7 @@ func footerText(text string) string {
 	return terminalText(strings.ReplaceAll(text, "\n", " "))
 }
 
-func (f footer) status(width int) string {
+func (f footer) status(width int, theme theme) string {
 	speeds, usage, hit := footerMeasurements(f.metrics, f.startup)
 	model := f.modelLabel()
 	var window string
@@ -120,11 +114,11 @@ func (f footer) status(width int) string {
 		window = "Wq " + tokenCount(f.info.Wq)
 	}
 
-	right := statusGroup(model, window)
-	left := measurementGroup(speeds, "", usage, hit)
-	left = f.withMeter(width, left, right, speeds, usage, hit)
+	right := theme.statusGroup(model, window)
+	left := theme.measurementGroup(speeds, "", usage, hit)
+	left = f.withMeter(width, left, right, speeds, usage, hit, theme)
 	if statusWidth(left, right) > width {
-		left = measurementGroup("", "", usage, hit)
+		left = theme.measurementGroup("", "", usage, hit)
 		if left == "" && right == "" {
 			return fitLine(speeds, width)
 		}
@@ -143,7 +137,7 @@ func (f footer) status(width int) string {
 		if window != "" {
 			modelWidth -= ansi.StringWidth(statusSeparator)
 		}
-		right = statusGroup(fitLine(model, max(0, modelWidth)), window)
+		right = theme.statusGroup(fitLine(model, max(0, modelWidth)), window)
 	}
 	if statusWidth(left, right) > width {
 		if right == "" {
@@ -157,23 +151,23 @@ func (f footer) status(width int) string {
 	return left + strings.Repeat(" ", width-ansi.StringWidth(left)-ansi.StringWidth(right)) + right
 }
 
-func (f footer) withMeter(width int, left, right, speeds, usage, hit string) string {
+func (f footer) withMeter(width int, left, right, speeds, usage, hit string, theme theme) string {
 	const meterMax, meterMin, speedColumns = 20, 3, 23
 	if usage == "" || ansi.StringWidth(speeds) > speedColumns {
 		return left
 	}
 	// Reserve space for changing measurements so the tick stays put as they update.
 	fullUsage := contextUsage(max(f.info.Wq, f.metrics.PromptCap), f.metrics.PromptCap)
-	reserved := measurementGroup(strings.Repeat(" ", speedColumns), "", fullUsage, "hit 100%")
+	reserved := theme.measurementGroup(strings.Repeat(" ", speedColumns), "", fullUsage, "hit 100%")
 	room := width - statusWidth(reserved, right) - 1
 	if room < meterMin {
 		return left
 	}
-	meter := f.meter(min(room, meterMax))
-	withMeter := measurementGroup(speeds+strings.Repeat(" ", speedColumns-ansi.StringWidth(speeds)), meter, usage, hit)
+	meter := f.meter(min(room, meterMax), theme)
+	withMeter := theme.measurementGroup(speeds+strings.Repeat(" ", speedColumns-ansi.StringWidth(speeds)), meter, usage, hit)
 	if speeds == "" {
 		// Leave room for the speed columns without drawing their separator.
-		withMeter = strings.Repeat(" ", speedColumns+ansi.StringWidth(statusSeparator)) + measurementGroup("", meter, usage, hit)
+		withMeter = strings.Repeat(" ", speedColumns+ansi.StringWidth(statusSeparator)) + theme.measurementGroup("", meter, usage, hit)
 	}
 	if statusWidth(withMeter, right) > width {
 		return left
@@ -227,7 +221,7 @@ func tokenCount(n int) string {
 	return fmt.Sprintf("%.1fK", float64(n)/1024)
 }
 
-func (f footer) meter(width int) string {
+func (f footer) meter(width int, theme theme) string {
 	fill, empty, tick := "█", "░", "┃"
 	if f.ascii {
 		fill, empty, tick = "#", "-", "|"
@@ -236,14 +230,14 @@ func (f footer) meter(width int) string {
 	filled := int(math.Round(float64(min(f.metrics.PromptCap, max(0, usedContext(f.metrics)))) / capacity * float64(width)))
 	span := func(start, end int) string {
 		count := max(0, min(filled, end)-start)
-		return meterFill.Render(strings.Repeat(fill, count)) +
-			traceStyle.Render(strings.Repeat(empty, end-start-count))
+		return theme.meterFill.Render(strings.Repeat(fill, count)) +
+			theme.muted.Render(strings.Repeat(empty, end-start-count))
 	}
 	if f.metrics.FoldTrigger <= 0 {
 		return span(0, width)
 	}
 	mark := min(width-1, int(float64(f.metrics.FoldTrigger)/capacity*float64(width)))
-	return span(0, mark) + meterTick.Render(tick) + span(mark+1, width)
+	return span(0, mark) + theme.meterTick.Render(tick) + span(mark+1, width)
 }
 
 func asciiMeter() bool {
@@ -262,15 +256,15 @@ func asciiMeter() bool {
 	return false
 }
 
-func statusGroup(left, right string) string {
+func (theme theme) statusGroup(left, right string) string {
 	if left == "" || right == "" {
 		return left + right
 	}
-	return left + traceStyle.Render(statusSeparator) + right
+	return left + theme.muted.Render(statusSeparator) + right
 }
 
-func measurementGroup(speeds, meter, usage, hit string) string {
-	return statusGroup(statusGroup(speeds, strings.TrimSpace(meter+" "+usage)), hit)
+func (theme theme) measurementGroup(speeds, meter, usage, hit string) string {
+	return theme.statusGroup(theme.statusGroup(speeds, strings.TrimSpace(meter+" "+usage)), hit)
 }
 
 func statusWidth(left, right string) int {

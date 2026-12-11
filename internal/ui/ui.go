@@ -63,24 +63,24 @@ type confirmation struct {
 
 //nolint:govet // UI state stays grouped by the transitions that own it.
 type model struct {
-	agent           Agent
-	lookupBranch    func() string
-	readEvent       tea.Cmd
-	approval        *approval
-	confirmation    *confirmation
-	sessions        []agent.SessionInfo
-	sessionIndex    int
-	operation       string
-	activity        string
-	input           editor
-	completion      completion
-	transcript      transcript
-	footer          footer
-	branchRevision  int
-	width, height   int
-	busy, canceled  bool
-	picker          bool
-	lightBackground bool
+	agent          Agent
+	lookupBranch   func() string
+	readEvent      tea.Cmd
+	approval       *approval
+	confirmation   *confirmation
+	sessions       []agent.SessionInfo
+	sessionIndex   int
+	operation      string
+	activity       string
+	input          editor
+	completion     completion
+	transcript     transcript
+	footer         footer
+	branchRevision int
+	width, height  int
+	busy, canceled bool
+	picker         bool
+	theme          theme
 }
 
 // FooterInfo holds workspace, model and budget metadata supplied at startup.
@@ -107,6 +107,7 @@ func newModel(ctx context.Context, a Agent, info FooterInfo) *model {
 	events := a.Events()
 	return &model{
 		agent: a, activity: "idle", width: 80, height: 24,
+		theme:      newTheme(false),
 		transcript: transcript{follow: true, calls: make(map[string]int)},
 		footer: footer{
 			info: info, ascii: asciiMeter(), startup: info.PromptCap > 0,
@@ -151,7 +152,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.width, m.height = width, height
 	case tea.BackgroundColorMsg:
-		m.lightBackground = msg.Color != nil && !msg.IsDark()
+		m.theme = newTheme(msg.Color != nil && !msg.IsDark())
 	case tea.KeyPressMsg:
 		cmd := m.onKey(msg)
 		m.refreshCompletion()

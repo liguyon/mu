@@ -4,9 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"unicode"
 
-	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/liguyon/mu/internal/agent"
@@ -21,13 +19,15 @@ const (
 	reasoningKind = "reasoning"
 )
 
-var traceStyle = lipgloss.NewStyle().Faint(true)
+type transcriptRow struct {
+	text, kind string
+}
 
 type block struct {
 	kind, text, result      string
 	approvalHeader, preview string
 	status                  string
-	lines                   []string
+	lines                   []transcriptRow
 }
 
 type transcript struct {
@@ -37,7 +37,6 @@ type transcript struct {
 	width, top, previewStart         int
 	reasoningTokens, reasoningBudget int
 	follow, showPreview              bool
-	lightBackground                  bool
 	reasoningOpen                    bool
 	turnStart                        int
 }
@@ -223,49 +222,59 @@ func toolSummary(event agent.ToolDone) string {
 	return line
 }
 
-func (t *transcript) lines(width int, lightBackground bool) []string {
-	var lines []string
+func (t *transcript) lines(width int) []transcriptRow {
+	var lines []transcriptRow
 	t.previewStart = 0
 	for i := range t.blocks {
 		if i > 0 {
-			lines = append(lines, "")
+			lines = append(lines, transcriptRow{})
 		}
 		b := &t.blocks[i]
 		if b.approvalHeader != "" {
 			t.previewStart = len(lines)
 		}
-		if width != t.width || b.lines == nil || b.kind == userKind && lightBackground != t.lightBackground {
-			b.lines = b.render(width, lightBackground)
+		if width != t.width || b.lines == nil {
+			b.lines = b.wrap(width)
 		}
 		lines = append(lines, b.lines...)
 	}
 	t.width = width
-	t.lightBackground = lightBackground
 	return lines
 }
 
-func (b block) render(width int, lightBackground bool) []string {
+func (b block) wrap(width int) []transcriptRow {
 	gutter := 0
 	if width >= 3 {
 		gutter = 2
 	}
 	contentWidth := width - gutter
-	marker, rows := b.renderContent(contentWidth)
-	for i := range rows {
-		rows[i] = ansi.Truncate(rows[i], contentWidth, "…")
+	marker, content := b.renderContent(contentWidth)
+	rows := make([]transcriptRow, len(content))
+	for i, line := range content {
+		line = ansi.Truncate(line, contentWidth, "…")
 		if gutter != 0 {
-			rows[i] = "  " + rows[i]
+			prefix := "  "
+			if i == 0 && marker != "" {
+				prefix = marker + " "
+			}
+			line = prefix + line
 		}
+		rows[i] = transcriptRow{text: line, kind: b.kind}
 	}
-	if gutter != 0 && marker != "" {
-		rows[0] = marker + rows[0][1:]
-	}
-	switch b.kind {
-	case userKind:
-		styleInputRows(rows, width, lightBackground)
-	case traceKind, reasoningKind, "stats":
-		for i := range rows {
-			rows[i] = traceStyle.Render(rows[i])
+	return rows
+}
+
+func paintTranscript(lines []transcriptRow, width int, theme theme) []string {
+	input := theme.input.Width(width)
+	rows := make([]string, len(lines))
+	for i, line := range lines {
+		switch line.kind {
+		case userKind:
+			rows[i] = input.Render(line.text)
+		case traceKind, reasoningKind, "stats":
+			rows[i] = theme.muted.Render(line.text)
+		default:
+			rows[i] = line.text
 		}
 	}
 	return rows
@@ -318,25 +327,6 @@ func renderApproval(header, preview, prefix string, width int) []string {
 	return append([]string{fitLine(terminalText(header), width)}, lines...)
 }
 
-func fitLine(text string, width int) string {
-	text, _, _ = strings.Cut(text, "\n")
-	return ansi.Truncate(text, width, "…")
-}
-
-// terminalText keeps terminal controls inert and visible in file and command previews.
-func terminalText(text string) string {
-	var out strings.Builder
-	for _, r := range text {
-		if r == '\n' || !unicode.IsControl(r) {
-			out.WriteRune(r)
-		} else {
-			escaped := strconv.QuoteRune(r)
-			out.WriteString(escaped[1 : len(escaped)-1])
-		}
-	}
-	return out.String()
-}
-
 func (t *transcript) visible(total, rows, previewStart int) (top, bottom int) {
 	lastTop := max(0, total-rows)
 	switch {
@@ -359,7 +349,7 @@ func (m *model) scroll(direction int) {
 		}
 		return
 	}
-	total := len(m.transcript.lines(m.width, m.lightBackground))
+	total := len(m.transcript.lines(m.width))
 	top, _ := m.transcript.visible(total, g.transcriptRows, m.transcript.previewStart)
 	lastTop := max(0, total-g.transcriptRows)
 	if direction > 0 && top >= lastTop {
