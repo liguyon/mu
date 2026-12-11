@@ -12,8 +12,9 @@ import (
 )
 
 type turnStop struct {
-	reason StopReason
-	detail string
+	approval *ApprovalRequirement
+	reason   StopReason
+	detail   string
 }
 
 type turnState struct {
@@ -21,6 +22,7 @@ type turnState struct {
 	timings      turnTimings
 	retriedEmpty bool
 	cutToolCalls bool
+	delegated    bool
 }
 
 func (s turnStop) text() string {
@@ -41,11 +43,11 @@ func modelFailure(ctx context.Context, reason StopReason, err error) turnStop {
 	return failed(reason, err)
 }
 
-func (a *Agent) run(ctx context.Context, input Input, previous <-chan struct{}, notified chan<- struct{}) {
+func (a *Agent) run(ctx context.Context, input Input, delegated bool, previous <-chan struct{}, notified chan<- struct{}) {
 	if previous != nil {
 		<-previous
 	}
-	stop := a.turn(ctx, input)
+	stop := a.turn(ctx, input, delegated)
 	trace := Trace{Kind: "stop", Text: stop.text()}
 	if err := a.log.Append(&core.Trace{Kind: trace.Kind, Text: trace.Text}); err != nil {
 		stop = failed(PersistenceError, fmt.Errorf("append stop trace: %w", err))
@@ -59,15 +61,15 @@ func (a *Agent) run(ctx context.Context, input Input, previous <-chan struct{}, 
 	a.cancel = nil
 	a.mu.Unlock()
 	// A submission during this handoff waits for Done before it can emit events.
-	a.events <- Done{Reason: stop.reason}
+	a.events <- Done{Reason: stop.reason, Approval: stop.approval}
 	close(notified)
 }
 
-func (a *Agent) turn(ctx context.Context, input Input) turnStop {
+func (a *Agent) turn(ctx context.Context, input Input, delegated bool) turnStop {
 	if stop := a.recordInput(ctx, input); stop.reason != "" {
 		return stop
 	}
-	var state turnState
+	state := turnState{delegated: delegated}
 	for range a.options.IterationCap {
 		if stop := a.iterate(ctx, &state); stop.reason != "" {
 			return stop
@@ -228,7 +230,7 @@ func (a *Agent) handleCompletion(ctx context.Context, completion core.Completion
 	if err := a.log.Append(assistant); err != nil {
 		return failed(PersistenceError, fmt.Errorf("append assistant: %w", err))
 	}
-	if stop := a.processCalls(ctx, calls, &state.toolLoop); stop.reason != "" {
+	if stop := a.processCalls(ctx, calls, state); stop.reason != "" {
 		return stop
 	}
 	if ctx.Err() != nil {

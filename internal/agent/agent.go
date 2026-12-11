@@ -158,6 +158,15 @@ func (a *Agent) Events() <-chan Event {
 
 // Submit starts a turn when the agent is idle.
 func (a *Agent) Submit(input Input) error {
+	return a.submit(input, false)
+}
+
+// SubmitDelegated starts a turn that stops when workspace policy requires approval.
+func (a *Agent) SubmitDelegated(input Input) error {
+	return a.submit(input, true)
+}
+
+func (a *Agent) submit(input Input, delegated bool) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.closed || a.cancel != nil || a.lifecycleBusy {
@@ -168,7 +177,7 @@ func (a *Agent) Submit(input Input) error {
 	previous := a.notified
 	notified := make(chan struct{})
 	a.notified = notified
-	go a.run(ctx, input, previous, notified)
+	go a.run(ctx, input, delegated, previous, notified)
 	return nil
 }
 

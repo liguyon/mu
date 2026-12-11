@@ -103,10 +103,20 @@ const (
 	EmptyResponse      StopReason = "empty response"
 	RepeatedTruncation StopReason = "repeated tool-call truncation"
 	ReasoningOverrun   StopReason = "reasoning overrun"
+	ApprovalRequired   StopReason = "approval_required"
 )
 
+// ApprovalRequirement describes the prepared call that stopped a delegated turn.
+type ApprovalRequirement struct {
+	Call        core.ToolCall
+	Explanation string
+}
+
 // Done reports the reason the turn ended and signals that input is accepted.
-type Done struct{ Reason StopReason }
+type Done struct {
+	Approval *ApprovalRequirement
+	Reason   StopReason
+}
 
 func (TextDelta) isEvent()         {}
 func (ReasoningProgress) isEvent() {}

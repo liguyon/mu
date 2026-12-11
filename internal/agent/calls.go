@@ -16,6 +16,8 @@ type preparedCall struct {
 	notes     []string
 }
 
+const approvalExplanation = "The current workspace policy requires approval for this tool call."
+
 type callResult struct {
 	record core.ToolResult
 	event  ToolDone
@@ -78,14 +80,14 @@ func (a *Agent) prepareCalls(raw []core.ToolCall) []preparedCall {
 	return calls
 }
 
-func (a *Agent) processCalls(ctx context.Context, calls []preparedCall, loop *toolLoop) turnStop {
+func (a *Agent) processCalls(ctx context.Context, calls []preparedCall, state *turnState) turnStop {
 	// Only corrections from earlier responses have been visible to the model.
-	correctionSent := loop.corrected
+	correctionSent := state.toolLoop.corrected
 	for i, call := range calls {
 		if stop := a.announceCall(call); stop.reason != "" {
 			return a.finishPending(calls[i:], stop)
 		}
-		result, cut, stop := a.processCall(ctx, call, loop, correctionSent)
+		result, cut, stop := a.processCall(ctx, call, state, correctionSent)
 		if stop.reason != "" {
 			return a.finishPending(calls[i:], stop)
 		}
@@ -102,7 +104,7 @@ func (a *Agent) processCalls(ctx context.Context, calls []preparedCall, loop *to
 	return turnStop{}
 }
 
-func (a *Agent) processCall(ctx context.Context, prepared preparedCall, loop *toolLoop, correctionSent bool) (callResult, string, turnStop) {
+func (a *Agent) processCall(ctx context.Context, prepared preparedCall, state *turnState, correctionSent bool) (callResult, string, turnStop) {
 	if ctx.Err() != nil {
 		return callResult{}, "", turnStop{reason: UserInterrupt}
 	}
@@ -113,16 +115,27 @@ func (a *Agent) processCall(ctx context.Context, prepared preparedCall, loop *to
 			CallID: call.ID, Text: message, Summary: strings.Join(strings.Fields(message), " "), IsError: true,
 		}}, "", turnStop{}
 	}
-	if message := loop.repetition(call); message != "" {
+	if message := state.toolLoop.repetition(call); message != "" {
 		if correctionSent {
 			return callResult{}, "", turnStop{reason: ToolLoop, detail: message}
 		}
-		loop.corrected = true
+		state.toolLoop.corrected = true
 		return callResult{record: core.ToolResult{
 			CallID: call.ID, Text: message, Summary: message, IsError: true,
 		}}, "", turnStop{}
 	}
-	if a.policy.Check(call) == Prompt {
+	verdict := a.policy.Check(call)
+	if verdict == Prompt && state.delegated {
+		if ctx.Err() != nil {
+			return callResult{}, "", turnStop{reason: UserInterrupt}
+		}
+		return callResult{}, "", turnStop{
+			reason:   ApprovalRequired,
+			detail:   approvalExplanation,
+			approval: &ApprovalRequirement{Call: call, Explanation: approvalExplanation},
+		}
+	}
+	if verdict == Prompt {
 		answer, message, stop := a.approve(ctx, call)
 		if stop.reason != "" {
 			return callResult{}, "", stop
@@ -253,10 +266,18 @@ func (a *Agent) finishPending(calls []preparedCall, stop turnStop) turnStop {
 	if stop.reason == UserInterrupt {
 		message = "interrupted before completion; the command may or may not have run"
 	}
+	firstMessage := message
+	if stop.reason == ToolLoop {
+		firstMessage = stop.detail
+	}
+	if stop.reason == ApprovalRequired {
+		firstMessage = "Tool call was not executed: the current workspace policy requires approval for this tool call."
+		message = "Tool call was not executed because an earlier call required approval."
+	}
 	for i, prepared := range calls {
 		resultMessage := message
-		if i == 0 && stop.reason == ToolLoop {
-			resultMessage = stop.detail
+		if i == 0 {
+			resultMessage = firstMessage
 		}
 		if i > 0 {
 			if failure := a.announceCall(prepared); failure.reason != "" && stop.reason != PersistenceError {
