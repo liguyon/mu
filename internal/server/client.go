@@ -215,7 +215,7 @@ func (c *Client) open(ctx context.Context, method, path string, body any) (*http
 
 func closeBody(body io.Closer) {
 	// Closing a read-only response has no result to propagate.
-	_ = body.Close() //nolint:errcheck // The response body is read-only.
+	_ = body.Close()
 }
 
 type counter struct {

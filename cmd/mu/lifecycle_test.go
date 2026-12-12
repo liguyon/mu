@@ -182,7 +182,6 @@ func TestStartResumedRuntimeLookup(t *testing.T) {
 	}
 }
 
-//nolint:cyclop // Exercise validation, replay, submission, and reopening through one fixture.
 func TestStartResumedRuntime(t *testing.T) {
 	f := startLifecycle(t)
 

@@ -264,5 +264,5 @@ func delegatedStopCode(reason agent.StopReason) string {
 }
 
 func delegatedDiagnostic(stderr io.Writer, format string, args ...any) {
-	fmt.Fprintf(stderr, format, args...) //nolint:errcheck // Diagnostics are best effort.
+	fmt.Fprintf(stderr, format, args...)
 }
