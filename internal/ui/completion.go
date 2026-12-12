@@ -12,13 +12,14 @@ import (
 )
 
 type completion struct {
-	pending   *completionLookup
-	prefix    string
-	entries   []skill.Entry
-	matches   []skill.Entry
-	selected  int
-	navigated bool
-	dismissed bool
+	pending     *completionLookup
+	prefix      string
+	entries     []skill.Entry
+	matches     []skill.Entry
+	skillsStart int
+	selected    int
+	navigated   bool
+	dismissed   bool
 }
 
 type completionLookup struct {
@@ -43,8 +44,8 @@ func (m *model) refreshCompletion() tea.Cmd {
 	m.completion = completion{
 		prefix:  draft,
 		entries: m.completion.entries,
-		matches: matchCompletions(draft, m.completion.entries),
 	}
+	m.completion.matches, m.completion.skillsStart = matchCompletions(draft, m.completion.entries)
 	source := m.skills
 	if source == nil {
 		return nil
@@ -61,21 +62,23 @@ func (m *model) refreshCompletion() tea.Cmd {
 	}
 }
 
-func matchCompletions(draft string, entries []skill.Entry) []skill.Entry {
+func matchCompletions(draft string, entries []skill.Entry) ([]skill.Entry, int) {
 	var matches []skill.Entry
+	var skillsStart int
+	seen := make(map[string]bool)
 	for _, group := range [][]skill.Entry{skill.BuiltinEntries(), entries} {
+		skillsStart = len(matches)
 		for _, entry := range group {
-			if entry.Name != "" && strings.HasPrefix(entry.Name, draft[1:]) && !strings.ContainsFunc(entry.Name, unicode.IsSpace) {
+			if entry.Name != "" && strings.HasPrefix(entry.Name, draft[1:]) && !strings.ContainsFunc(entry.Name, unicode.IsSpace) && !seen[entry.Name] {
 				matches = append(matches, entry)
+				seen[entry.Name] = true
 			}
 		}
+		slices.SortFunc(matches[skillsStart:], func(a, b skill.Entry) int {
+			return cmp.Compare(a.Name, b.Name)
+		})
 	}
-	slices.SortStableFunc(matches, func(a, b skill.Entry) int {
-		return cmp.Compare(a.Name, b.Name)
-	})
-	return slices.CompactFunc(matches, func(a, b skill.Entry) bool {
-		return a.Name == b.Name
-	})
+	return matches, skillsStart
 }
 
 func (m *model) finishCompletion(result completionResult) {
@@ -93,7 +96,7 @@ func (m *model) finishCompletion(result completionResult) {
 		selectedName = menu.matches[menu.selected].Name
 	}
 	menu.entries = result.entries
-	menu.matches = matchCompletions(result.lookup.prefix, menu.entries)
+	menu.matches, menu.skillsStart = matchCompletions(result.lookup.prefix, menu.entries)
 	menu.selected = max(0, slices.IndexFunc(menu.matches, func(entry skill.Entry) bool {
 		return entry.Name == selectedName
 	}))
@@ -111,7 +114,7 @@ func (m *model) onCompletionKey(key string) bool {
 	}
 	switch key {
 	case "up", "down", "tab", "enter", "esc":
-		if m.geometry().completionRows == 0 {
+		if m.geometry().completion.empty() {
 			return false
 		}
 	default:

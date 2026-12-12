@@ -9,10 +9,17 @@ import (
 )
 
 type geometry struct {
-	inset, inputWidth, padding            int
-	transcriptRows, stateRows             int
-	completionRows, inputRows, footerRows int
+	inset, inputWidth, padding int
+	transcriptRows, stateRows  int
+	inputRows, footerRows      int
+	completion                 completionViewport
 }
+
+type completionViewport struct {
+	start, end int
+}
+
+func (v completionViewport) empty() bool { return v.start == v.end }
 
 func (m *model) geometry() geometry {
 	// Drop the inset when it would leave no room for content.
@@ -38,8 +45,8 @@ func (m *model) geometry() geometry {
 	g.stateRows = min(available, 1)
 	g.footerRows = m.footer.rowCount(m.width, available-g.stateRows)
 	g.transcriptRows = m.height - g.inputRows - 2*g.padding - g.stateRows - g.footerRows
-	g.completionRows = m.completionHeight(g.transcriptRows)
-	g.transcriptRows -= g.completionRows
+	g.completion = m.completionViewport(g.transcriptRows)
+	g.transcriptRows -= g.completion.end - g.completion.start
 	return g
 }
 
@@ -56,21 +63,35 @@ func (m *model) promptHeight(width, limit int) int {
 	return m.input.measure("› ", width, max(1, m.height/3)).height
 }
 
-func (m *model) completionHeight(available int) int {
-	if m.completion.dismissed || !m.isEditing() {
-		return 0
+func (m *model) completionViewport(available int) completionViewport {
+	menu := &m.completion
+	if available <= 0 || menu.dismissed || !m.isEditing() || len(menu.matches) == 0 {
+		return completionViewport{}
 	}
-	return min(available, 6, len(m.completion.matches))
+	total, selected := len(menu.matches), menu.selected
+	hasSkills := menu.skillsStart < total
+	if hasSkills {
+		total++
+		if selected >= menu.skillsStart {
+			selected++
+		}
+	}
+	count := min(available, 6, total)
+	start := max(0, selected-count+1)
+	end := start + count
+	if hasSkills && end-1 == menu.skillsStart {
+		end--
+	}
+	return completionViewport{start: start, end: end}
 }
 
 func (m *model) completionRows(g geometry) []string {
 	menu := &m.completion
-	count := g.completionRows
-	if count == 0 {
+	viewport := g.completion
+	if viewport.empty() {
 		return nil
 	}
-	start := max(0, menu.selected-count+1)
-	rows := make([]string, count)
+	rows := make([]string, 0, viewport.end-viewport.start)
 	style := m.theme.input.Width(m.width)
 	selectedStyle := m.theme.selected.Width(m.width)
 	const selectedMarker = "› "
@@ -80,10 +101,20 @@ func (m *model) completionRows(g geometry) []string {
 	}
 	width := g.inputWidth
 	prefix := strings.Repeat(" ", g.inset)
-	for i, entry := range menu.matches[start : start+count] {
+	for i := viewport.start; i < viewport.end; i++ {
+		index := i
+		if menu.skillsStart < len(menu.matches) && i >= menu.skillsStart {
+			if i == menu.skillsStart {
+				heading := prefix + ansi.Truncate("Skills", width, "")
+				rows = append(rows, m.theme.muted.Width(m.width).Render(heading))
+				continue
+			}
+			index--
+		}
+		entry := menu.matches[index]
 		marker := "  "
 		rowStyle := style
-		if start+i == menu.selected {
+		if index == menu.selected {
 			marker, rowStyle = selectedMarker, selectedStyle
 		}
 		label := marker + "/" + terminalText(entry.Name)
@@ -93,7 +124,7 @@ func (m *model) completionRows(g geometry) []string {
 			row += strings.Repeat(" ", column-ansi.StringWidth(label))
 			row += ansi.Truncate(description, width-column, "")
 		}
-		rows[i] = rowStyle.Render(prefix + row)
+		rows = append(rows, rowStyle.Render(prefix+row))
 	}
 	return rows
 }
