@@ -16,7 +16,9 @@ import (
 	"github.com/liguyon/mu/internal/skill"
 )
 
-const codingPrompt = "You are a coding agent working in the user's workspace. Inspect the relevant files, follow workspace instructions, and use the available tools to make and verify requested changes. Report the outcome briefly."
+const codingPrompt = "Use plain text for every reply unless the user requests Markdown. " +
+	"Use short paragraphs with no backticks, bullets, headings, or emphasis. " +
+	"For changes, state the outcome and actual check results."
 
 type sessionHead struct {
 	skills     *skill.Registry

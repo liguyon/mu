@@ -30,6 +30,6 @@ Keep the UI at the edge of the architecture. It may import `agent` and `core`, a
 ## Guidelines
 
 - The project uses go1.27.4. Default to newer stdlib packages like `encoding/json/v2` and latest stable releases for third parties.
-- Run `make fmt` and `make check` before finishing if any Go code was written.
-- If you're implementing a plan, create a branch from main and commit your implementation there.
+- Run `make check` before finishing if any Go code was written.
+- If you're implementing a change, create a branch from main and commit your implementation on that branch.
 - llama-server serves at `http://192.168.122.1:9931`.

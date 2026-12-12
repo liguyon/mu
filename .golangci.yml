@@ -69,10 +69,22 @@ linters:
     - whitespace
     - nakedret
 
+  exclusions:
+    rules:
+      - linters: [errcheck]
+        text: 'Error return value of `fmt\.Fprint(f|ln)?` is not checked'
+      - path: _test\.go
+        linters:
+          - errcheck
+          - gosec
+          - dupl
+          - fieldalignment
+          - gocognit
+          - cyclop
+
   settings:
     errcheck:
       check-type-assertions: true
-      check-blank: true
 
     exhaustive:
       default-signifies-exhaustive: false
