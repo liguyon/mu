@@ -44,10 +44,16 @@ func (m *model) onInputKey(key tea.KeyPressMsg) tea.Cmd {
 		return nil
 	case "enter":
 		return m.submit()
+	case "ctrl+left":
+		m.input.moveWordLeft()
+	case "ctrl+right":
+		m.input.moveWordRight()
+	case "ctrl+w":
+		m.input.deleteWord()
 	default:
 		m.input.onKey(key)
-		return nil
 	}
+	return nil
 }
 
 func (m *model) submit() tea.Cmd {

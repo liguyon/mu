@@ -3,6 +3,7 @@ package ui
 import (
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
@@ -52,6 +53,67 @@ func (e *editor) onKey(key tea.KeyPressMsg) {
 		if key.Text != "" && key.Mod&(tea.ModCtrl|tea.ModAlt) == 0 {
 			e.insert(key.Text)
 		}
+	}
+}
+
+// wordSpans yields half-open rune offsets for runs of non-whitespace graphemes.
+func (e *editor) wordSpans(yield func(start, end int) bool) {
+	clusters := graphemes.FromString(string(e.text))
+	start, offset := -1, 0
+	for clusters.Next() {
+		cluster := clusters.Value()
+		first, _ := utf8.DecodeRuneInString(cluster)
+		if unicode.IsSpace(first) {
+			if start >= 0 && !yield(start, offset) {
+				return
+			}
+			start = -1
+		} else if start < 0 {
+			start = offset
+		}
+		offset += utf8.RuneCountInString(cluster)
+	}
+	if start >= 0 {
+		yield(start, offset)
+	}
+}
+
+func (e *editor) moveWordLeft() {
+	destination := 0
+	for start := range e.wordSpans {
+		if start >= e.cursor {
+			break
+		}
+		destination = start
+	}
+	e.cursor = destination
+}
+
+func (e *editor) moveWordRight() {
+	for start := range e.wordSpans {
+		if start > e.cursor {
+			e.cursor = start
+			return
+		}
+	}
+	e.cursor = len(e.text)
+}
+
+func (e *editor) deleteWord() {
+	start, end := e.cursor, e.cursor
+	for wordStart, wordEnd := range e.wordSpans {
+		if wordStart > e.cursor {
+			break
+		}
+		start = wordStart
+		if e.cursor < wordEnd {
+			end = wordEnd
+			break
+		}
+	}
+	if start < end {
+		e.text = slices.Delete(e.text, start, end)
+		e.placeAfter(start)
 	}
 }
 
