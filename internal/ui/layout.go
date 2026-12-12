@@ -164,13 +164,7 @@ func (m *model) View() tea.View {
 		rows = append(rows, make([]string, g.transcriptRows-len(rows))...)
 	}
 	if g.stateRows > 0 {
-		activity := m.activity
-		if m.activeApproval() != nil {
-			activity = "awaiting approval"
-		} else if _, ok := m.interaction.(*skillInvocation); ok {
-			activity = "loading skill"
-		}
-		rows = append(rows, fitLine(terminalText(activity), m.width))
+		rows = append(rows, fitLine(terminalText(m.activityLine()), m.width))
 	}
 	rows = append(rows, m.completionRows(g)...)
 	inputTop := len(rows) + g.padding

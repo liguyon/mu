@@ -1,0 +1,48 @@
+package ui
+
+import (
+	"fmt"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+)
+
+type activityClock struct{ start time.Time }
+
+type activityTick struct{ clock *activityClock }
+
+func (m *model) nextActivityTick() tea.Cmd {
+	ctx, clock := m.ctx, m.activityClock
+	return func() tea.Msg {
+		timer := time.NewTimer(time.Second - time.Since(clock.start)%time.Second)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+			return activityTick{clock: clock}
+		case <-ctx.Done():
+			return nil
+		}
+	}
+}
+
+func (m *model) activityLabel() string {
+	if m.activeApproval() != nil {
+		return "awaiting approval"
+	}
+	if _, ok := m.interaction.(*skillInvocation); ok {
+		return "loading skill"
+	}
+	return m.activity
+}
+
+func (m *model) activityLine() string {
+	label := m.activityLabel()
+	if m.activityClock == nil {
+		return label
+	}
+	seconds := int64(time.Since(m.activityClock.start) / time.Second)
+	if seconds < 60 {
+		return fmt.Sprintf("%s · %ds", label, seconds)
+	}
+	return fmt.Sprintf("%s · %dm%02ds", label, seconds/60, seconds%60)
+}

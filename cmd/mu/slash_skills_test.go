@@ -214,6 +214,11 @@ func (f *slashSkillFixture) applyCommand(result <-chan tea.Msg) {
 	f.t.Helper()
 	select {
 	case msg := <-result:
+		if batch, ok := msg.(tea.BatchMsg); ok {
+			// The fixture drives the submission effect directly. The timer only repaints.
+			f.applyCommand(runSlashCommand(batch[0]))
+			return
+		}
 		f.m, _ = f.m.Update(msg)
 	case <-time.After(5 * time.Second):
 		f.t.Fatal("terminal command did not complete")

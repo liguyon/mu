@@ -1,0 +1,76 @@
+package ui
+
+import (
+	"slices"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/liguyon/mu/internal/agent"
+)
+
+func checkActivityLine(t *testing.T, m *model, want string) {
+	t.Helper()
+	if view := m.View().Content; !slices.Contains(strings.Split(view, "\n"), want) {
+		t.Fatalf("expected activity line %q in %q", want, view)
+	}
+}
+
+func TestTurnActivityTimer(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		m := newModel(t.Context(), historyAgent{}, FooterInfo{}, nil)
+		checkActivityLine(t, m, "idle")
+		firstTick := historySubmit(m, "test")
+		checkActivityLine(t, m, "generating · 0s")
+		_, nextTick := m.Update(firstTick())
+		checkActivityLine(t, m, "generating · 1s")
+		if nextTick == nil {
+			t.Fatal("an active tick did not schedule another repaint")
+		}
+
+		time.Sleep(58 * time.Second)
+		m.Update(agent.State{Activity: "running read"})
+		checkActivityLine(t, m, "running read · 59s")
+		time.Sleep(time.Second)
+		m.Update(agent.Ask{Kind: agent.Approval})
+		checkActivityLine(t, m, "awaiting approval · 1m00s")
+		time.Sleep(65 * time.Second)
+		historyKey(m, 'c', tea.ModCtrl)
+		checkActivityLine(t, m, "running read · 2m05s")
+
+		m.Update(agent.State{Activity: "idle"})
+		checkActivityLine(t, m, "idle")
+		stale := nextTick()
+		if _, cmd := m.Update(stale); cmd != nil {
+			t.Fatal("an idle tick scheduled another repaint")
+		}
+		m.Update(agent.Done{})
+		historySubmit(m, "next")
+		checkActivityLine(t, m, "generating · 0s")
+		if _, cmd := m.Update(stale); cmd != nil {
+			t.Fatal("a tick from the previous turn scheduled another repaint")
+		}
+	})
+}
+
+func TestSkillActivityTimer(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		m := newModel(t.Context(), historyAgent{}, FooterInfo{}, historySkills{})
+		lookup, ok := historySubmit(m, "/guide test")().(tea.BatchMsg)
+		if !ok || len(lookup) != 2 {
+			t.Fatal("expected skill lookup and activity tick commands")
+		}
+		checkActivityLine(t, m, "loading skill · 0s")
+		m.Update(lookup[1]())
+		checkActivityLine(t, m, "loading skill · 1s")
+		m.Update(lookup[0]())
+		checkActivityLine(t, m, "generating · 1s")
+		m.Update(agent.Done{})
+		checkActivityLine(t, m, "idle")
+	})
+}

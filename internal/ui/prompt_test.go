@@ -132,8 +132,16 @@ func TestFailedSkillLoadKeepsInvocationForRetry(t *testing.T) {
 		},
 	})
 	const invocation = "/guide sample  text"
+	loadSkill := func() tea.Cmd {
+		t.Helper()
+		batch, ok := runCommand(t, d.key(tea.KeyEnter, 0)).(tea.BatchMsg)
+		if !ok || len(batch) != 2 {
+			t.Fatal("expected skill lookup and activity tick commands")
+		}
+		return batch[0]
+	}
 	d.model, _ = d.model.Update(tea.PasteMsg{Content: invocation})
-	cmd := d.key(tea.KeyEnter, 0)
+	cmd := loadSkill()
 	result := make(chan tea.Msg, 1)
 	go func() { result <- cmd() }()
 	awaitSignal(t, started, "skill body lookup")
@@ -144,7 +152,7 @@ func TestFailedSkillLoadKeepsInvocationForRetry(t *testing.T) {
 	release <- struct{}{}
 	d.finishSessionCommand(result)
 	d.shows("guide unavailable", invocation)
-	d.model, _ = d.model.Update(runCommand(t, d.key(tea.KeyEnter, 0)))
+	d.model, _ = d.model.Update(runCommand(t, loadSkill()))
 	want := agent.Input{Text: "Read sample  text.", Invocation: invocation}
 	if len(d.agent.inputs) != 1 || d.agent.inputs[0] != want {
 		t.Fatalf("submitted inputs = %+v, want %+v", d.agent.inputs, want)

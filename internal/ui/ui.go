@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -27,6 +28,7 @@ type model struct {
 	ctx            context.Context //nolint:containedctx // Bubble Tea commands share the program lifetime.
 	interaction    interaction
 	activity       string
+	activityClock  *activityClock
 	skills         SkillSource
 	input          editor
 	completion     completion
@@ -93,28 +95,45 @@ func (m *model) Init() tea.Cmd {
 	return tea.Batch(m.readEvent, m.refreshBranch(), tea.RequestBackgroundColor, m.history.load())
 }
 
-//nolint:cyclop // Bubble Tea message variants each have a separate transition.
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if tick, ok := msg.(activityTick); ok {
+		if m.activityClock != nil && tick.clock == m.activityClock {
+			return m, m.nextActivityTick()
+		}
+		return m, nil
+	}
+	cmd := m.update(msg)
+	if m.activityLabel() == "idle" {
+		m.activityClock = nil
+	} else if m.activityClock == nil {
+		m.activityClock = &activityClock{start: time.Now()}
+		cmd = tea.Batch(cmd, m.nextActivityTick())
+	}
+	return m, cmd
+}
+
+//nolint:cyclop // Bubble Tea message variants each have a separate transition.
+func (m *model) update(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
 	case eventStreamClosed:
-		return m, tea.Quit
+		return tea.Quit
 	case agent.Event:
 		m.onEvent(msg)
 		if _, ok := msg.(agent.Done); ok {
-			return m, tea.Batch(m.readEvent, m.refreshBranch())
+			return tea.Batch(m.readEvent, m.refreshBranch())
 		}
-		return m, m.readEvent
+		return m.readEvent
 	case completionResult:
 		m.finishCompletion(msg)
 	case skillBodyResult:
-		return m, m.finishSkillInvocation(msg)
+		return m.finishSkillInvocation(msg)
 	case historyLoadResult:
 		m.history.finishLoad(msg.entries)
 		m.transcript.warn(msg.err)
-		return m, m.history.startSave()
+		return m.history.startSave()
 	case historySaveResult:
 		m.transcript.warn(msg.err)
-		return m, m.history.finishSave(msg.err)
+		return m.history.finishSave(msg.err)
 	case branchResult:
 		if msg.revision == m.branchRevision {
 			m.footer.branch = msg.name
@@ -130,9 +149,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.BackgroundColorMsg:
 		m.theme = newTheme(msg.Color != nil && !msg.IsDark())
 	case tea.KeyPressMsg:
-		return m, m.onKey(msg)
+		return m.onKey(msg)
 	case tea.PasteMsg:
-		return m, m.routeInput(msg)
+		return m.routeInput(msg)
 	case sessionPickerResult:
 		m.finishSessionPicker(msg)
 	case sessionCommandResult:
@@ -140,7 +159,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case statsCommandResult:
 		m.finishStats(msg)
 	}
-	return m, nil
+	return nil
 }
 
 func (m *model) onEvent(event agent.Event) {

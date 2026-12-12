@@ -69,6 +69,15 @@ func historySubmit(m *model, text string) tea.Cmd {
 	return historyKey(m, tea.KeyEnter, 0)
 }
 
+func historySubmissionResult(m *model, text string) tea.Msg {
+	msg := historySubmit(m, text)()
+	if batch, ok := msg.(tea.BatchMsg); ok {
+		// Run the submission effect and leave the activity tick to its own tests.
+		return batch[0]()
+	}
+	return msg
+}
+
 func checkHistoryDraft(t *testing.T, m *model, text string, cursor int) {
 	t.Helper()
 	if string(m.input.text) != text || m.input.cursor != cursor {
@@ -152,11 +161,11 @@ func TestPromptHistoryRecordsAcceptedEditorText(t *testing.T) {
 	historySubmit(m, "reject")
 	checkHistoryDraft(t, m, "reject", 6)
 	historyKey(m, 'c', tea.ModCtrl)
-	m.Update(historySubmit(m, "/missing arg")())
+	m.Update(historySubmissionResult(m, "/missing arg"))
 	historyKey(m, 'c', tea.ModCtrl)
 
 	const invocation = "/guide\t  a\n界  "
-	m.Update(historySubmit(m, invocation)())
+	m.Update(historySubmissionResult(m, invocation))
 	m.Update(agent.Done{Reason: agent.UserInterrupt})
 	historySubmit(m, "  plain  ")
 	m.Update(agent.Done{Reason: agent.ModelFinished})
@@ -212,7 +221,8 @@ func TestPromptHistoryLoadsAroundLiveEditor(t *testing.T) {
 		t.Fatal("startup did not return a command batch")
 	}
 	load := startup[len(startup)-1]
-	if cmd := historySubmit(m, "early"); cmd != nil {
+	historySubmit(m, "early")
+	if m.history.save != nil {
 		t.Fatal("started saving before the startup load finished")
 	}
 	m.Update(agent.Done{})
@@ -323,7 +333,7 @@ func TestPromptHistoryRetriesFailedBatch(t *testing.T) {
 	if err := os.WriteFile(m.history.dir, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, retry := m.Update(historySubmit(m, "first")())
+	_, retry := m.Update(historySubmissionResult(m, "first"))
 	if retry != nil || !strings.Contains(m.View().Content, "warn: save prompt history") {
 		t.Fatal("expected a warning and no immediate retry")
 	}
@@ -331,7 +341,7 @@ func TestPromptHistoryRetriesFailedBatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.Update(agent.Done{})
-	m.Update(historySubmit(m, "second")())
+	m.Update(historySubmissionResult(m, "second"))
 	checkHistoryFile(t, m.history.dir, []string{"first", "second"})
 }
 
