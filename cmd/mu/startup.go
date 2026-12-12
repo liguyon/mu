@@ -144,7 +144,7 @@ func startResumedRuntime(ctx context.Context, workspace, id string) (*startupRun
 	if err != nil {
 		return nil, err
 	}
-	userDir, err := userHeadDir()
+	userDir, err := config.UserDir()
 	if err != nil {
 		return nil, err
 	}

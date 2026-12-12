@@ -39,7 +39,7 @@ func TestStartupWiresLiveSkillReads(t *testing.T) {
 		writeResponse(t, w, "text/event-stream", "data: "+event+"\n\ndata: [DONE]\n\n")
 	})
 	setStartupConfig(t, server.URL)
-	user := filepath.Join(os.Getenv("HOME"), ".config", "harness", "skills")
+	user := filepath.Join(os.Getenv("HOME"), ".config", "mu", "skills")
 	guide := putStartupSkill(t, user, "guide", "Initial user skill")
 	userOther := putStartupSkill(t, user, "other", "Shadowed user skill")
 	projectOther := putStartupSkill(t, filepath.Join(workspace, ".mu", "skills"), "other", "Project skill")

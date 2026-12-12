@@ -232,7 +232,7 @@ func TestStartupRejectsUnreadableHeadInstructions(t *testing.T) {
 
 func headUserDir(t *testing.T) string {
 	t.Helper()
-	path := filepath.Join(os.Getenv("HOME"), ".config", "harness")
+	path := filepath.Join(os.Getenv("HOME"), ".config", "mu")
 	if err := os.MkdirAll(path, 0o700); err != nil {
 		t.Fatal(err)
 	}

@@ -135,7 +135,7 @@ func startSlashSkills(t *testing.T, userGuide bool) *slashSkillFixture {
 	t.Cleanup(server.Close)
 	setStartupConfig(t, server.URL)
 	if userGuide {
-		root := filepath.Join(os.Getenv("HOME"), ".config", "harness", "skills")
+		root := filepath.Join(os.Getenv("HOME"), ".config", "mu", "skills")
 		putStartupSkill(t, root, "guide", "---\ndescription: User description\n---\nUser guide $ARGUMENTS.\n")
 	}
 	a, info, skills, err := startWithDiagnostics(t.Context(), f.workspace, io.Discard)

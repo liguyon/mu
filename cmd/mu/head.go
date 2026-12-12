@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/liguyon/mu/internal/config"
 	"github.com/liguyon/mu/internal/core"
 	"github.com/liguyon/mu/internal/server"
 	"github.com/liguyon/mu/internal/skill"
@@ -54,16 +55,8 @@ func formatHeadMetrics(coreTokens, schemas, userContent, total, limit int) strin
 		coreTokens, schemas, userContent, total, limit, limit-coreTokens-schemas)
 }
 
-func userHeadDir() (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", fmt.Errorf("locate user head files: %w", err)
-	}
-	return filepath.Join(home, ".config", "harness"), nil
-}
-
 func buildHead(ctx context.Context, client *server.Client, workspace string, req core.Request, diagnostics io.Writer) (sessionHead, error) {
-	userDir, err := userHeadDir()
+	userDir, err := config.UserDir()
 	if err != nil {
 		return sessionHead{}, err
 	}
