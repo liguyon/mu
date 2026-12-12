@@ -30,6 +30,7 @@ type model struct {
 	skills         SkillSource
 	input          editor
 	completion     completion
+	history        promptHistory
 	transcript     transcript
 	footer         footer
 	branchRevision int
@@ -58,6 +59,7 @@ func newModel(ctx context.Context, a Agent, info FooterInfo, skills SkillSource)
 		agent: a, skills: skills, events: a.Events(), ctx: ctx, interaction: editing{}, activity: "idle", width: initialWidth, height: 24,
 		theme:      newTheme(false),
 		transcript: transcript{follow: true, width: initialWidth},
+		history:    newPromptHistory(info.Workspace),
 		footer: footer{
 			info: info, ascii: asciiMeter(), startup: info.PromptCap > 0,
 			metrics: agent.Metrics{PromptCap: info.PromptCap, FoldTrigger: info.FoldTrigger},
@@ -88,7 +90,7 @@ func (m *model) readEvent() tea.Msg {
 type eventStreamClosed struct{}
 
 func (m *model) Init() tea.Cmd {
-	return tea.Batch(m.readEvent, m.refreshBranch(), tea.RequestBackgroundColor)
+	return tea.Batch(m.readEvent, m.refreshBranch(), tea.RequestBackgroundColor, m.history.load())
 }
 
 //nolint:cyclop // Bubble Tea message variants each have a separate transition.
@@ -105,7 +107,14 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case completionResult:
 		m.finishCompletion(msg)
 	case skillBodyResult:
-		m.finishSkillInvocation(msg)
+		return m, m.finishSkillInvocation(msg)
+	case historyLoadResult:
+		m.history.finishLoad(msg.entries)
+		m.transcript.warn(msg.err)
+		return m, m.history.startSave()
+	case historySaveResult:
+		m.transcript.warn(msg.err)
+		return m, m.history.finishSave(msg.err)
 	case branchResult:
 		if msg.revision == m.branchRevision {
 			m.footer.branch = msg.name
@@ -200,5 +209,5 @@ func run(a Agent, info FooterInfo, skills SkillSource, options ...tea.ProgramOpt
 	if closer, ok := a.(interface{ Close() error }); ok {
 		closeErr = closer.Close()
 	}
-	return errors.Join(err, closeErr)
+	return errors.Join(err, closeErr, m.history.flush())
 }

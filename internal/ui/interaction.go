@@ -37,8 +37,7 @@ func (m *model) startOperation(acceptsConfirmation bool, run func(context.Contex
 	ctx, cancel := context.WithCancel(m.ctx)
 	op := &runningOperation{cancel: cancel, acceptsConfirmation: acceptsConfirmation}
 	m.interaction = op
-	m.input = editor{}
-	m.completion = completion{}
+	m.clearPrompt()
 	return func() tea.Msg { return run(ctx, op) }
 }
 
@@ -54,8 +53,7 @@ func (m *model) finishOperation(owner *runningOperation) bool {
 func (m *model) interruptInteraction() {
 	switch state := m.interaction.(type) {
 	case editing:
-		m.input = editor{}
-		m.completion = completion{}
+		m.clearPrompt()
 	case *skillInvocation:
 		m.interaction = editing{}
 	case *sessionPicker:

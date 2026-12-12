@@ -50,6 +50,10 @@ func (m *model) onInputKey(key tea.KeyPressMsg) tea.Cmd {
 		m.input.moveWordRight()
 	case "ctrl+w":
 		m.input.deleteWord()
+	case "ctrl+p":
+		m.recallPrompt(1)
+	case "ctrl+n":
+		m.recallPrompt(-1)
 	default:
 		m.input.onKey(key)
 	}
@@ -78,8 +82,7 @@ func (m *model) submit() tea.Cmd {
 	if name, args, ok := splitSkillInvocation(input); ok {
 		return m.loadSkill(&skillInvocation{input: input, name: name, args: args})
 	}
-	m.submitTurn(agent.Input{Text: input})
-	return nil
+	return m.submitTurn(agent.Input{Text: input})
 }
 
 func (m *model) loadSkill(invocation *skillInvocation) tea.Cmd {
@@ -102,22 +105,22 @@ func (m *model) loadSkill(invocation *skillInvocation) tea.Cmd {
 	}
 }
 
-func (m *model) finishSkillInvocation(result skillBodyResult) {
+func (m *model) finishSkillInvocation(result skillBodyResult) tea.Cmd {
 	if result.owner == nil || m.interaction != result.owner {
-		return
+		return nil
 	}
 	m.interaction = editing{}
 	if result.err != nil {
 		m.transcript.warn(result.err)
-		return
+		return nil
 	}
-	m.submitTurn(agent.Input{Text: result.text, Invocation: result.owner.input})
+	return m.submitTurn(agent.Input{Text: result.text, Invocation: result.owner.input})
 }
 
-func (m *model) submitTurn(agentInput agent.Input) {
+func (m *model) submitTurn(agentInput agent.Input) tea.Cmd {
 	if err := m.agent.Submit(agentInput); err != nil {
 		m.transcript.warn(err)
-		return
+		return nil
 	}
 	m.interaction = &runningTurn{}
 	display := agentInput.Text
@@ -126,8 +129,22 @@ func (m *model) submitTurn(agentInput agent.Input) {
 	}
 	m.transcript.startTurn(display, agentInput.Invocation != "")
 	m.activity = "generating"
-	m.completion = completion{}
+	m.clearPrompt()
+	return m.history.accept(display)
+}
+
+func (m *model) clearPrompt() {
 	m.input = editor{}
+	m.completion = completion{}
+	m.history.position = 0
+}
+
+func (m *model) recallPrompt(direction int) {
+	if text, ok := m.history.recall(direction); ok {
+		runes := []rune(text)
+		m.input = editor{text: runes, cursor: len(runes)}
+		m.completion = completion{}
+	}
 }
 
 func splitSkillInvocation(input string) (name, args string, ok bool) {

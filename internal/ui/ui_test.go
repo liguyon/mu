@@ -294,19 +294,27 @@ func (d *uiDriver) event(event agent.Event) {
 		d.t.Fatalf("UI did not schedule an event read for %T", event)
 	}
 	d.agent.events <- event
-	msg := runCommand(d.t, d.pump)
+	pump := d.pump
+	d.pump = nil
+	d.applyCommand(pump)
+}
+
+func (d *uiDriver) applyCommand(command tea.Cmd) {
+	d.t.Helper()
+	msg := runCommand(d.t, command)
 	if batch, ok := msg.(tea.BatchMsg); ok {
-		d.pump = nil
 		for _, cmd := range batch {
-			var next tea.Cmd
-			d.model, next = d.model.Update(runCommand(d.t, cmd))
-			if next != nil {
-				d.pump = next
-			}
+			d.applyCommand(cmd)
 		}
 		return
 	}
-	d.model, d.pump = d.model.Update(msg)
+	var next tea.Cmd
+	d.model, next = d.model.Update(msg)
+	if _, ok := msg.(agent.Event); ok {
+		d.pump = next
+	} else if next != nil {
+		d.applyCommand(next)
+	}
 }
 
 func (d *uiDriver) approval(name, arguments string) <-chan agent.Answer {
