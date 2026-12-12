@@ -45,7 +45,7 @@ type Resolver interface {
 }
 
 type skillResolver interface {
-	SkillBody(name string) (directory, body string, err error)
+	ReadSkill(name, resource string) (directory, body string, err error)
 }
 
 // Runner exposes the tools for one workspace.
@@ -67,8 +67,8 @@ func (*Runner) Schemas() []core.ToolSchema {
 	path := property{jsonString, "Workspace-relative path or absolute path inside the workspace."}
 	directory := property{jsonString, "Workspace directory to search. Defaults to the workspace root."}
 	return []core.ToolSchema{
-		schema(readTool, "Read numbered lines from a file, artifact, or skill body.", []string{pathArg}, map[string]property{
-			pathArg:      {jsonString, path.Description + " Also accepts artifact aliases such as @a1 and skill bodies via skill:<name>."},
+		schema(readTool, "Read numbered lines from a file, artifact, or skill.", []string{pathArg}, map[string]property{
+			pathArg:      {jsonString, path.Description + " Also accepts @a1 for an artifact, skill:<name> for a skill body, or skill:<name>/<path> for a declared skill resource."},
 			startLineArg: {jsonInteger, "First source line to return, one-based. Defaults to the start."},
 			endLineArg:   {jsonInteger, "Last source line to return, inclusive. Defaults to the end."},
 		}),

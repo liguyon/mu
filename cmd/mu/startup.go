@@ -49,14 +49,19 @@ func (r *startupResolver) ArtifactPath(id string) string {
 	}
 	return r.log.ArtifactPath(id)
 }
+
 func (r *startupResolver) SkillBody(name string) (string, string, error) {
+	return r.ReadSkill(name, "")
+}
+
+func (r *startupResolver) ReadSkill(name, resource string) (string, string, error) {
 	r.mu.RLock()
 	registry := r.registry
 	r.mu.RUnlock()
 	if registry == nil {
 		return "", "", errors.New("skill registry is unavailable")
 	}
-	return registry.SkillBody(name)
+	return registry.ReadSkill(name, resource)
 }
 
 func (r *startupResolver) SkillEntries() ([]skill.Entry, error) {

@@ -16,6 +16,7 @@ the session picker and /quit exits.
 A fresh session reads AGENTS.md from ~/.config/mu/ and the workspace
 root when present. Skills are discovered under .mu/skills/ in the
 workspace and ~/.config/mu/skills/.
+Use /<name> in the UI or ask the model to read skill:<name>.
 
 For automation, use mu run. See mu run --help.
 `

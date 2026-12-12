@@ -59,6 +59,7 @@ Project paths below are relative to the workspace root.
 mu includes both `AGENTS.md` files when present, with user instructions
 first. A project skill takes precedence over a user skill with the same
 name. Invoke skills in the terminal UI with `/<name>`.
+See the [skill authoring guide](docs/skills.md).
 
 Run `bin/mu generate-config` from this checkout to write
 `config.example.toml` and `allow.example.toml` to the current directory.

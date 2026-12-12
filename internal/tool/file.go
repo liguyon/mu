@@ -75,9 +75,12 @@ func (r *Runner) runSkillAlias(toolName, alias string, args arguments) core.Tool
 	if toolName != readTool {
 		return argumentFailure(label, readOnlySkillAlias(alias))
 	}
-	name := strings.TrimPrefix(alias, skillPrefix)
+	name, resource, hasResource := strings.Cut(strings.TrimPrefix(alias, skillPrefix), "/")
 	if name == "." || !filepath.IsLocal(name) || strings.ContainsAny(name, "/\\\x00") {
-		return failure(label + " failed because the skill name is invalid. Use skill:<name> with a single directory name.")
+		return failure(label + " failed because the skill name is invalid. Use skill:<name> or skill:<name>/<path>.")
+	}
+	if hasResource && resource == "" {
+		return argumentFailure(label, errors.New("skill resource path is empty. Use skill:<name>/<path>"))
 	}
 	resolver, ok := r.resolver.(skillResolver)
 	if !ok {
@@ -87,11 +90,14 @@ func (r *Runner) runSkillAlias(toolName, alias string, args arguments) core.Tool
 	if err != nil {
 		return argumentFailure(label, err)
 	}
-	directory, body, err := resolver.SkillBody(name)
+	directory, body, err := resolver.ReadSkill(name, resource)
 	if err != nil {
 		return failure(fmt.Sprintf("%s failed because %v. Check the skill name and its SKILL.md.", label, err))
 	}
-	header := fmt.Sprintf("Skill directory: %q\n", directory)
+	var header string
+	if !hasResource {
+		header = fmt.Sprintf("Skill directory: %q\n", directory)
+	}
 	return renderRead(label, "", header, body, start, end)
 }
 
@@ -313,13 +319,12 @@ func renderRead(label, relative, header, content string, start, end int64) core.
 	}
 	if start > int64(line) {
 		source := "the file"
-		if relative == "" {
+		if header != "" {
 			source = "the skill body"
 		}
 		return failure(fmt.Sprintf("%s failed because %s has %s. Choose a start_line within %s, or omit it.", label, source, lineCount(line), source))
 	}
-	// A skill read is retrieved from the stored result if clipped. Its
-	// directory header and body numbering are part of that result.
+	// Clipped skill reads are retrieved from the stored result.
 	if relative == "" {
 		return core.ToolOutput{Kind: core.ToolOutputOther, Raw: output.String(), Summary: lineCount(count)}
 	}

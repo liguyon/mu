@@ -15,10 +15,11 @@ import (
 )
 
 func TestStartupWiresLiveSkillReads(t *testing.T) {
-	const call = `{"choices":[{"index":0,"finish_reason":"tool_calls","delta":{"tool_calls":[{"index":0,"id":"read-skill","type":"function","function":{"name":"read","arguments":"{\"path\":\"skill:guide\"}"}}]}}]}`
+	const readSkill = `{"choices":[{"index":0,"finish_reason":"tool_calls","delta":{"tool_calls":[{"index":0,"id":"read-skill","type":"function","function":{"name":"read","arguments":"{\"path\":\"skill:guide\"}"}}]}}]}`
+	const readResource = `{"choices":[{"index":0,"finish_reason":"tool_calls","delta":{"tool_calls":[{"index":0,"id":"read-resource","type":"function","function":{"name":"read","arguments":"{\"path\":\"skill:guide/template.md\",\"start_line\":2}"}}]}}]}`
 	const done = `{"choices":[{"index":0,"finish_reason":"stop","delta":{"content":"Done."}}]}`
 	workspace := t.TempDir()
-	followup := make(chan turnMessage, 1)
+	followup := make(chan turnMessage, 2)
 	server := serveSkillStartup(t, func(w http.ResponseWriter, r *http.Request) {
 		req, ok := readTurnRequest(w, r)
 		if !ok {
@@ -27,11 +28,15 @@ func TestStartupWiresLiveSkillReads(t *testing.T) {
 		if respondToStartupProbe(t, w, req.Messages) {
 			return
 		}
-		event := call
-		if len(req.Messages) > 2 {
-			event = done
+		event := readSkill
+		last := req.Messages[len(req.Messages)-1]
+		if last.Role == core.RoleTool {
+			event = readResource
+			if last.ToolCallID == "read-resource" {
+				event = done
+			}
 			select {
-			case followup <- req.Messages[len(req.Messages)-1]:
+			case followup <- last:
 			default:
 				t.Error("duplicate follow-up skill result")
 			}
@@ -53,7 +58,8 @@ func TestStartupWiresLiveSkillReads(t *testing.T) {
 			t.Errorf("startup warnings = %q, want collision mentioning %s", warnings.String(), path)
 		}
 	}
-	putFile(t, guide, "---\ndescription: Updated description\n---\nUpdated user skill\n")
+	putFile(t, guide, "---\ndescription: Updated description\nresources: [template.md]\n---\nRead skill:guide/template.md\n")
+	putFile(t, filepath.Join(filepath.Dir(guide), "template.md"), "Title\nIssue template\n")
 	if err := a.Submit(agent.Input{Text: "Read the guide skill"}); err != nil {
 		t.Fatal(err)
 	}
@@ -61,6 +67,14 @@ func TestStartupWiresLiveSkillReads(t *testing.T) {
 		t.Errorf("streamed prose = %q, want Done.", got)
 	}
 	checkStartupSkillRead(t, followup, filepath.Dir(guide))
+	select {
+	case last := <-followup:
+		if last.Role != core.RoleTool || last.ToolCallID != "read-resource" || last.Content != "2: Issue template\n" {
+			t.Errorf("follow-up resource result = %+v, want the second line of the user template", last)
+		}
+	default:
+		t.Error("model did not receive a resource result")
+	}
 }
 
 func checkStartupSkillRead(t *testing.T, followup <-chan turnMessage, directory string) {
@@ -69,7 +83,7 @@ func checkStartupSkillRead(t *testing.T, followup <-chan turnMessage, directory 
 	case last := <-followup:
 		header, body, _ := strings.Cut(last.Content, "\n")
 		if last.Role != core.RoleTool || last.ToolCallID != "read-skill" ||
-			!strings.Contains(header, directory) || body != "1: Updated user skill\n" {
+			!strings.Contains(header, directory) || body != "1: Read skill:guide/template.md\n" {
 			t.Errorf("follow-up skill result = %+v, want the directory and live body", last)
 		}
 	default:

@@ -67,6 +67,8 @@ func TestSkillFrontmatter(t *testing.T) {
 		{name: "multiline description", frontmatter: "description: |\n  first\n  second", invalid: true},
 		{name: "wrong description type", frontmatter: "description: [first, second]", invalid: true},
 		{name: "wrong index type", frontmatter: `index: "false"`, invalid: true},
+		{name: "wrong resources type", frontmatter: "resources: template.md", invalid: true},
+		{name: "resource outside the skill", frontmatter: "resources: [../template.md]", invalid: true},
 		{name: "bad syntax", frontmatter: "description: [unfinished", invalid: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -128,6 +130,52 @@ func TestSkillBodyStaysWithinItsRoot(t *testing.T) {
 		if _, body, err := registry.SkillBody(name); err == nil || body != "" {
 			t.Errorf("SkillBody(%q) = (%q, %v), want an error and no body", name, body, err)
 		}
+	}
+}
+
+func TestSkillResourcesStayWithinTheWinningSkill(t *testing.T) {
+	t.Parallel()
+	workspace, user := t.TempDir(), t.TempDir()
+	const manifest = "---\nresources: [templates/ticket.md, linked.md, missing.md, templates, large.md, binary.md]\n---\nGuide"
+	userBody := writeSkill(t, user, "guide", manifest)
+	directory := filepath.Dir(userBody)
+	templateDir := filepath.Join(directory, "templates")
+	if err := os.Mkdir(templateDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{
+		"templates/ticket.md": "Issue template",
+		"private.md":          "Undeclared file",
+		"large.md":            strings.Repeat("x", 256*1024+1),
+		"binary.md":           "binary\x00content",
+	}
+	for path, content := range files {
+		if err := os.WriteFile(filepath.Join(directory, path), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeSkill(t, user, "sibling", "Private sibling content")
+	if err := os.Symlink("../sibling/SKILL.md", filepath.Join(directory, "linked.md")); err != nil {
+		t.Fatal(err)
+	}
+	registry := skill.New(workspace, user)
+	const resource = "templates/ticket.md"
+	if gotDir, got, err := registry.ReadSkill("guide", resource); err != nil || got != files[resource] || gotDir != directory {
+		t.Fatalf("ReadSkill = (%q, %q, %v), want the user template", gotDir, got, err)
+	}
+	for _, path := range []string{
+		"linked.md", "missing.md", "private.md", "templates", "large.md", "binary.md",
+		"/templates/ticket.md", "./templates/ticket.md", "templates/../private.md", "../sibling/SKILL.md",
+	} {
+		if _, got, err := registry.ReadSkill("guide", path); err == nil || got != "" {
+			t.Errorf("ReadSkill(%q) returned content or no error", path)
+		}
+	}
+
+	project := filepath.Join(workspace, ".mu", "skills")
+	writeSkill(t, project, "guide", manifest)
+	if _, got, err := registry.ReadSkill("guide", resource); err == nil || got != "" {
+		t.Error("resource missing from project skill fell back to the user skill")
 	}
 }
 

@@ -14,9 +14,12 @@ type skillResolver struct {
 	directory string
 }
 
-func (r skillResolver) SkillBody(name string) (string, string, error) {
+func (r skillResolver) ReadSkill(name, resource string) (string, string, error) {
 	if name != "guide" {
 		return "", "", fmt.Errorf("unknown skill %q", name)
+	}
+	if resource != "" {
+		return "", "", fmt.Errorf("unknown resource %q", resource)
 	}
 	return r.directory, "alpha\nbeta\ngamma\n", nil
 }

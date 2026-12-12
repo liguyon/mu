@@ -47,6 +47,7 @@ const skillFile = "SKILL.md"
 type definition struct {
 	description string
 	body        string
+	resources   []string
 	index       bool
 }
 
@@ -156,32 +157,109 @@ func scanRoot(directory string) ([]discovered, error) {
 
 // SkillBody loads the current body and directory for a skill name.
 func (r *Registry) SkillBody(name string) (directory, body string, err error) {
+	return r.ReadSkill(name, "")
+}
+
+// ReadSkill reads the winning skill's body or a declared resource within it.
+func (r *Registry) ReadSkill(name, resource string) (directory, body string, err error) {
 	if !validName(name) {
 		return "", "", fmt.Errorf("invalid skill name %q: use a single directory name", name)
 	}
 	if reserved(name) {
 		return "", "", fmt.Errorf("%q is reserved for a built-in command", name)
 	}
+	if resource != "" {
+		path, err := resourcePath(resource)
+		if err != nil {
+			return "", "", err
+		}
+		resource = path
+	}
 	for _, directory := range r.roots {
-		found, err := lookup(directory, name)
-		if errors.Is(err, os.ErrNotExist) {
+		found, text, err := lookup(directory, name, resource)
+		// Once a skill wins, a missing resource must not fall through.
+		if found.path == "" && errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		if err != nil {
 			return "", "", err
 		}
-		return filepath.Dir(found.path), found.body, nil
+		return filepath.Dir(found.path), text, nil
 	}
 	return "", "", fmt.Errorf("skill %q does not exist: check for %s in %s", name, filepath.Join(name, skillFile), strings.Join(r.roots, " or "))
 }
 
-func lookup(directory, name string) (discovered, error) {
+func lookup(directory, name, resource string) (discovered, string, error) {
 	root, err := os.OpenRoot(directory)
 	if err != nil {
-		return discovered{}, err
+		return discovered{}, "", err
 	}
 	defer root.Close() //nolint:errcheck // Root.Close always returns nil.
-	return load(root, name)
+	if resource == "" {
+		found, loadErr := load(root, name)
+		return found, found.body, loadErr
+	}
+
+	// Read the manifest and resource through the same skill directory handle.
+	dir, err := root.OpenRoot(name)
+	if err != nil {
+		if info, statErr := root.Stat(name); statErr == nil && !info.IsDir() {
+			return discovered{}, "", os.ErrNotExist
+		}
+		return discovered{}, "", err
+	}
+	defer dir.Close() //nolint:errcheck // Root.Close always returns nil.
+	found, err := load(dir, ".")
+	if err != nil {
+		return discovered{}, "", err
+	}
+	if !slices.Contains(found.resources, resource) {
+		return found, "", fmt.Errorf("resource %q is not declared by skill %q", resource, name)
+	}
+	content, err := readResource(dir, resource)
+	return found, content, err
+}
+
+func resourcePath(resource string) (string, error) {
+	path, err := filepath.Localize(resource)
+	if err != nil || resource == "." || strings.ContainsAny(resource, "\\\x00\r\n") {
+		return "", fmt.Errorf("invalid skill resource path %q: use a slash-separated relative file path", resource)
+	}
+	return path, nil
+}
+
+func readResource(root *os.Root, path string) (string, error) {
+	const maxBytes = 256 * 1024
+	info, err := root.Stat(path)
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("resource %q must be a regular file", path)
+	}
+	file, err := root.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer file.Close() //nolint:errcheck // Read-only file.
+	info, err = file.Stat()
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("resource %q must be a regular file", path)
+	}
+	content, err := io.ReadAll(io.LimitReader(file, maxBytes+1))
+	if err != nil {
+		return "", err
+	}
+	if len(content) > maxBytes {
+		return "", fmt.Errorf("resource %q exceeds %d bytes", path, maxBytes)
+	}
+	if !utf8.Valid(content) || slices.Contains(content, 0) {
+		return "", fmt.Errorf("resource %q must be UTF-8 text", path)
+	}
+	return string(content), nil
 }
 
 func validName(name string) bool {
@@ -309,6 +387,25 @@ func setMetadata(result *definition, key string, value *yaml.Node) error {
 		if err := value.Decode(&result.index); err != nil {
 			return fmt.Errorf("invalid frontmatter index: %w", err)
 		}
+	case "resources":
+		return setResources(result, value)
+	}
+	return nil
+}
+
+func setResources(result *definition, value *yaml.Node) error {
+	if value.Kind != yaml.SequenceNode {
+		return errors.New("frontmatter resources must be a list of relative file paths")
+	}
+	for _, entry := range value.Content {
+		if entry.Kind != yaml.ScalarNode || entry.ShortTag() != "!!str" {
+			return errors.New("frontmatter resource paths must be strings")
+		}
+		path, err := resourcePath(entry.Value)
+		if err != nil {
+			return err
+		}
+		result.resources = append(result.resources, path)
 	}
 	return nil
 }
