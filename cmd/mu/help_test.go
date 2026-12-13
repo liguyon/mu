@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestCommandHelp(t *testing.T) {
 	tests := []struct {
@@ -19,6 +22,7 @@ func TestCommandHelp(t *testing.T) {
 		{name: "task", args: []string{"run", "inspect the parser"}},
 		{name: "literal help task", args: []string{"run", "--", "--help"}},
 		{name: "resumed literal help task", args: []string{"run", "--resume", "ID", "--", "--help"}},
+		{name: "literal help task with tools", args: []string{"run", "--tools", "none", "--", "--help"}},
 		{name: "extra argument", args: []string{"run", "--help", "extra"}},
 	}
 
@@ -28,5 +32,28 @@ func TestCommandHelp(t *testing.T) {
 				t.Errorf("commandHelp(%q) = %q, want %q", tt.args, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestToolSelectionHelp(t *testing.T) {
+	for _, help := range []struct{ name, text, placement string }{
+		{"root", rootHelp, "directly after mu"},
+		{"run", runHelp, "before -- and before TASK"},
+	} {
+		t.Run(help.name, func(t *testing.T) {
+			for _, phrase := range []string{
+				"--tools LIST", "comma-separated", "case-sensitive", "read, edit, write, bash, grep, and glob",
+				"all or none on its own", "all six tools by default", help.placement,
+			} {
+				if !strings.Contains(help.text, phrase) {
+					t.Errorf("help is missing %q", phrase)
+				}
+			}
+		})
+	}
+	for _, phrase := range []string{"--resume ID | --tools LIST", "mutually exclusive", "Use -- before a task"} {
+		if !strings.Contains(runHelp, phrase) {
+			t.Errorf("run help is missing %q", phrase)
+		}
 	}
 }

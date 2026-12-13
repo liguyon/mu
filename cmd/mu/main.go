@@ -15,6 +15,7 @@ import (
 	"github.com/liguyon/mu/internal/config"
 	"github.com/liguyon/mu/internal/core"
 	"github.com/liguyon/mu/internal/ctxmgr"
+	"github.com/liguyon/mu/internal/tool"
 	"github.com/liguyon/mu/internal/ui"
 )
 
@@ -42,7 +43,7 @@ func main() {
 		return
 	}
 
-	if err := run(); err != nil {
+	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -56,12 +57,8 @@ func runDelegatedCommand(args []string) int {
 	return runDelegated(ctx, args, os.Stdin, os.Stdout, os.Stderr)
 }
 
-func run() error {
-	workspace, err := os.Getwd()
-	if err != nil {
-		return fmt.Errorf("locate workspace: %w", err)
-	}
-	a, footer, skills, err := start(context.Background(), workspace)
+func run(args []string) error {
+	a, footer, skills, err := startInteractive(context.Background(), args, os.Stderr)
 	if err != nil {
 		return err
 	}
@@ -69,6 +66,46 @@ func run() error {
 	signal.Ignore(syscall.SIGPIPE)
 	view, estimate := a.FinalSession()
 	return reportSessionExit(os.Stderr, view, estimate, uiErr)
+}
+
+func startInteractive(ctx context.Context, args []string, diagnostics io.Writer) (*agent.Agent, ui.FooterInfo, ui.SkillSource, error) {
+	selection, err := interactiveSelection(args)
+	if err != nil {
+		return nil, ui.FooterInfo{}, nil, err
+	}
+	workspace, err := os.Getwd()
+	if err != nil {
+		return nil, ui.FooterInfo{}, nil, fmt.Errorf("locate workspace: %w", err)
+	}
+	return startWithSelection(ctx, workspace, diagnostics, selection)
+}
+
+func interactiveSelection(args []string) (tool.Selection, error) {
+	if len(args) == 0 {
+		return tool.AllSelection(), nil
+	}
+	if args[0] != "--tools" {
+		return tool.Selection{}, fmt.Errorf("unexpected argument %q", args[0])
+	}
+	selection, err := parseToolsOption(args)
+	if err != nil {
+		return tool.Selection{}, err
+	}
+	if len(args) > 2 {
+		return tool.Selection{}, fmt.Errorf("unexpected argument %q after --tools LIST", args[2])
+	}
+	return selection, nil
+}
+
+func parseToolsOption(args []string) (tool.Selection, error) {
+	if len(args) < 2 {
+		return tool.Selection{}, errors.New("--tools requires a tool list")
+	}
+	selection, err := tool.ParseSelection(args[1])
+	if err != nil {
+		return tool.Selection{}, fmt.Errorf("--tools: %w", err)
+	}
+	return selection, nil
 }
 
 func reportSessionExit(stderr io.Writer, view agent.SessionView, estimate *agent.PrefillEstimate, uiErr error) error {
@@ -115,7 +152,11 @@ func start(ctx context.Context, workspace string) (*agent.Agent, ui.FooterInfo, 
 }
 
 func startWithDiagnostics(ctx context.Context, workspace string, diagnostics io.Writer) (*agent.Agent, ui.FooterInfo, ui.SkillSource, error) {
-	rt, err := startRuntime(ctx, workspace, diagnostics)
+	return startWithSelection(ctx, workspace, diagnostics, tool.AllSelection())
+}
+
+func startWithSelection(ctx context.Context, workspace string, diagnostics io.Writer, selection tool.Selection) (*agent.Agent, ui.FooterInfo, ui.SkillSource, error) {
+	rt, err := startRuntimeWithSelection(ctx, workspace, diagnostics, selection)
 	if err != nil {
 		return nil, ui.FooterInfo{}, nil, err
 	}

@@ -30,6 +30,8 @@ func TestDelegatedInput(t *testing.T) {
 		{name: "stdin to EOF", stdin: "one\ntwo\n\n", task: "one\ntwo\n\n"},
 		{name: "option terminator", args: []string{"--resume", "opaque id", "--", "-task"}, id: "opaque id", task: "-task"},
 		{name: "resume from stdin", args: []string{"--resume", "opaque id"}, stdin: "/literal\n", id: "opaque id", task: "/literal\n"},
+		{name: "selected tools with stdin", args: []string{"--tools", "all"}, stdin: "  task\n\n", task: "  task\n\n"},
+		{name: "literal help task", args: []string{"--tools", "none", "--", "--help"}, task: "--help"},
 		{name: "unknown option", args: []string{"--unknown"}, reason: "invalid_input"},
 		{name: "extra positional", args: []string{"one", "two"}, reason: "invalid_input"},
 		{name: "misplaced resume", args: []string{"task", "--resume", "id"}, reason: "invalid_input"},
@@ -53,9 +55,89 @@ func TestDelegatedInput(t *testing.T) {
 				}
 				return
 			}
-			id, task, reason, err := delegatedInput(t.Context(), tc.args, stdin)
-			if err != nil || reason != "" || id != tc.id || task != tc.task {
-				t.Fatalf("input = (%q, %q, %q, %v), want (%q, %q)", id, task, reason, err, tc.id, tc.task)
+			options, args, err := parseDelegatedOptions(tc.args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			task, reason, err := delegatedInput(t.Context(), args, stdin)
+			if err != nil || reason != "" || options.resumeID != tc.id || task != tc.task {
+				t.Fatalf("input = (%q, %q, %q, %v), want (%q, %q)", options.resumeID, task, reason, err, tc.id, tc.task)
+			}
+		})
+	}
+}
+
+type unreadStdin struct{ t *testing.T }
+
+func (r unreadStdin) Read([]byte) (int, error) {
+	r.t.Error("invalid options triggered a stdin read")
+	return 0, io.EOF
+}
+
+func TestDelegatedRejectsInvalidToolOptions(t *testing.T) {
+	workspace := t.TempDir()
+	t.Chdir(workspace)
+	rejectStartupRequests(t)
+	tests := append(invalidToolOptions(),
+		[]string{"--resume", "id", "--tools", "none"},
+		[]string{"--tools", "none", "--resume", "id"},
+		[]string{"task", "--tools", "none"},
+	)
+	for _, args := range tests {
+		var stdout, stderr bytes.Buffer
+		status := runDelegated(t.Context(), args, unreadStdin{t}, &stdout, &stderr)
+		checkDelegatedResult(t, status, stdout.Bytes(), delegatedFailure("", "invalid_input"))
+		if stderr.Len() == 0 {
+			t.Errorf("%q produced no diagnostic", args)
+		}
+	}
+	checkNoStartupSession(t, workspace)
+}
+
+func TestDelegatedToolSelection(t *testing.T) {
+	const task = "--help"
+	const answer = "Done."
+	server := serveDelegatedTurns(t, func(w http.ResponseWriter, _ *http.Request, req turnRequest) {
+		if len(req.Messages) != 2 || req.Messages[1].Content != task {
+			t.Errorf("request messages = %v, want literal task %q", req.Messages, task)
+		}
+		writeDelegatedChunk(t, w, `{"choices":[{"index":0,"finish_reason":"stop","delta":{"content":"Done."}}]}`)
+	})
+	setStartupConfig(t, server.URL)
+	var fingerprint string
+	for _, tc := range []struct {
+		name, list string
+		want       []string
+	}{
+		{name: "default", want: []string{"read", "edit", "write", "bash", "grep", "glob"}},
+		{name: "none", list: "none"},
+		{name: "reordered", list: "glob,read,grep", want: []string{"read", "grep", "glob"}},
+		{name: "equivalent", list: "grep,glob,read", want: []string{"read", "grep", "glob"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			workspace := t.TempDir()
+			t.Chdir(workspace)
+			args := []string{"--", task}
+			if tc.list != "" {
+				args = append([]string{"--tools", tc.list}, args...)
+			}
+			var stdout, stderr bytes.Buffer
+			status := runDelegated(t.Context(), args, unreadStdin{t}, &stdout, &stderr)
+			if status != 0 {
+				t.Fatalf("delegated run failed: %s%s", stdout.String(), stderr.String())
+			}
+			id := delegatedID(t, stdout.Bytes())
+			checkDelegatedResult(t, status, stdout.Bytes(), delegatedResult{
+				Outcome: "finished", SessionID: id, Answer: new(answer), Truncated: new(false),
+			})
+			hash := checkRecordedTools(t, readStartupEvents(t, workspace), tc.want)
+			switch tc.name {
+			case "reordered":
+				fingerprint = hash
+			case "equivalent":
+				if hash == "" || hash != fingerprint {
+					t.Errorf("equivalent list hash = %q, want %q", hash, fingerprint)
+				}
 			}
 		})
 	}
@@ -91,6 +173,9 @@ func TestDelegatedFreshAndResume(t *testing.T) {
 	putStartupSkill(t, filepath.Join(workspace, ".mu", "skills"), "stats", "---\ndescription: Reserved guide\n---\n")
 	requests := make(chan []turnMessage, 6)
 	server := serveDelegatedTurns(t, func(w http.ResponseWriter, _ *http.Request, req turnRequest) {
+		if len(req.Tools) != 1 || req.Tools[0].Function.Name != "read" {
+			t.Errorf("delegated request tools = %v, want read", req.Tools)
+		}
 		requests <- req.Messages
 		switch len(req.Messages) {
 		case 2:
@@ -107,7 +192,7 @@ func TestDelegatedFreshAndResume(t *testing.T) {
 	setStartupConfig(t, server.URL)
 	var id string
 	for _, resume := range []bool{false, true} {
-		args := []string{first}
+		args := []string{"--tools", "read", first}
 		want := delegatedResult{Outcome: "finished", Answer: new(final), Truncated: new(false)}
 		if resume {
 			args = []string{"--resume", id}
@@ -137,6 +222,7 @@ func TestDelegatedFreshAndResume(t *testing.T) {
 	}
 	checkDelegatedReplay(t, requests, first, final, second)
 	log := checkDelegatedLock(t, workspace, id)
+	checkRecordedTools(t, log.Events(), []string{"read"})
 	var users []string
 	for _, event := range log.Events() {
 		if user, ok := event.(*core.User); ok {

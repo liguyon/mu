@@ -3,8 +3,9 @@ package main
 const rootHelp = `mu - local coding agent
 
 Usage
-  mu                                Open the interactive terminal UI
-  mu run [--resume ID] [--] [TASK]  Delegate one task and exit
+  mu [--tools LIST]                 Open the interactive terminal UI
+  mu run [--resume ID | --tools LIST] [--] [TASK]
+                                    Delegate one task and exit
   mu generate-config                Create config.example.toml and allow.example.toml
   mu help [run | generate-config]   Show help
   mu -h, --help                     Show this help
@@ -18,13 +19,18 @@ root when present. Skills are discovered under .mu/skills/ in the
 workspace and ~/.config/mu/skills/.
 Use /<name> in the UI or ask the model to read skill:<name>.
 
+Pass --tools LIST directly after mu to select tools for the interactive
+session. LIST is one comma-separated argument with case-sensitive names
+read, edit, write, bash, grep, and glob. Use all or none on its own.
+Fresh sessions enable all six tools by default.
+
 For automation, use mu run. See mu run --help.
 `
 
 const runHelp = `mu run - delegate one turn to the local coding agent
 
 Usage
-  mu run [--resume ID] [--] [TASK]
+  mu run [--resume ID | --tools LIST] [--] [TASK]
   mu run -h, --help
 
 Launch from the intended workspace directory. Pass TASK as one argument,
@@ -32,6 +38,11 @@ or omit it to read the entire task from stdin through EOF. The task must
 contain non-whitespace text. Input is passed through verbatim, including
 leading slashes and trailing newlines. Use -- before a task that starts
 with a hyphen. Slash commands belong to the interactive UI.
+
+Place --tools LIST or --resume ID before -- and before TASK. The two
+options are mutually exclusive. LIST is one comma-separated argument
+with case-sensitive names read, edit, write, bash, grep, and glob.
+Use all or none on its own. Fresh sessions enable all six tools by default.
 
 Give the delegated agent a concrete goal, the relevant paths or symptoms,
 any limits on changes, and what you want back. See mu --help for server

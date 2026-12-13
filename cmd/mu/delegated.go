@@ -12,6 +12,7 @@ import (
 	"github.com/liguyon/mu/internal/agent"
 	"github.com/liguyon/mu/internal/core"
 	"github.com/liguyon/mu/internal/session"
+	"github.com/liguyon/mu/internal/tool"
 )
 
 type delegatedResult struct {
@@ -52,7 +53,12 @@ func runDelegated(ctx context.Context, args []string, stdin io.Reader, stdout, s
 }
 
 func delegate(ctx context.Context, args []string, stdin io.Reader, stderr io.Writer) (result delegatedResult) {
-	id, task, reason, err := delegatedInput(ctx, args, stdin)
+	options, args, err := parseDelegatedOptions(args)
+	if err != nil {
+		delegatedDiagnostic(stderr, "%v\n", err)
+		return delegatedFailure("", "invalid_input")
+	}
+	task, reason, err := delegatedInput(ctx, args, stdin)
 	if err == nil {
 		err = ctx.Err()
 		reason = "cancelled"
@@ -68,8 +74,9 @@ func delegate(ctx context.Context, args []string, stdin io.Reader, stderr io.Wri
 		return delegatedFailure("", "workspace_error")
 	}
 	var rt *startupRuntime
+	id := options.resumeID
 	if id == "" {
-		rt, err = startRuntime(ctx, workspace, stderr)
+		rt, err = startRuntimeWithSelection(ctx, workspace, stderr, options.selection)
 	} else {
 		rt, err = startResumedRuntime(ctx, workspace, id)
 	}
@@ -114,37 +121,73 @@ func delegatedStartupCode(err error) string {
 	}
 }
 
-func delegatedInput(ctx context.Context, args []string, stdin io.Reader) (id, task, reason string, err error) {
-	if len(args) > 0 && args[0] == "--resume" {
-		if len(args) < 2 || strings.TrimSpace(args[1]) == "" || args[1] == "--" {
-			return "", "", "invalid_input", errors.New("--resume requires a session ID")
-		}
-		id, args = args[1], args[2:]
-	}
-	if len(args) > 0 {
-		switch {
-		case args[0] == "--":
-			args = args[1:]
-		case strings.HasPrefix(args[0], "-"):
-			return "", "", "invalid_input", fmt.Errorf("unknown option %q", args[0])
-		}
+type delegatedOptions struct {
+	resumeID  string
+	selection tool.Selection
+}
+
+func parseDelegatedOptions(args []string) (delegatedOptions, []string, error) {
+	options := delegatedOptions{selection: tool.AllSelection()}
+	if len(args) == 0 {
+		return options, nil, nil
 	}
 
+	option := args[0]
+	switch option {
+	case "--resume":
+		if len(args) < 2 || strings.TrimSpace(args[1]) == "" || args[1] == "--" || args[1] == "--tools" {
+			return delegatedOptions{}, nil, errors.New("--resume requires a session ID")
+		}
+		options.resumeID = args[1]
+		args = args[2:]
+	case "--tools":
+		selection, err := parseToolsOption(args)
+		if err != nil {
+			return delegatedOptions{}, nil, err
+		}
+		options.selection = selection
+		args = args[2:]
+	}
+
+	taskArgs, err := delegatedTaskArgs(args, option)
+	return options, taskArgs, err
+}
+
+func delegatedTaskArgs(args []string, option string) ([]string, error) {
+	if len(args) == 0 {
+		return nil, nil
+	}
+	switch args[0] {
+	case "--":
+		return args[1:], nil
+	case "--tools", "--resume":
+		if args[0] == option {
+			return nil, fmt.Errorf("%s may only be specified once", option)
+		}
+		return nil, errors.New("--resume and --tools are mutually exclusive")
+	}
+	if strings.HasPrefix(args[0], "-") {
+		return nil, fmt.Errorf("unknown option %q", args[0])
+	}
+	return args, nil
+}
+
+func delegatedInput(ctx context.Context, args []string, stdin io.Reader) (task, reason string, err error) {
 	switch len(args) {
 	case 0:
 		task, reason, err = readDelegatedTask(ctx, stdin)
 		if err != nil {
-			return "", "", reason, err
+			return "", reason, err
 		}
 	case 1:
 		task = args[0]
 	default:
-		return "", "", "invalid_input", errors.New("expected at most one task argument")
+		return "", "invalid_input", errors.New("expected at most one task argument")
 	}
 	if strings.TrimSpace(task) == "" {
-		return "", "", "invalid_input", errors.New("task must contain non-whitespace text")
+		return "", "invalid_input", errors.New("task must contain non-whitespace text")
 	}
-	return id, task, "", nil
+	return task, "", nil
 }
 
 func readDelegatedTask(ctx context.Context, stdin io.Reader) (string, string, error) {

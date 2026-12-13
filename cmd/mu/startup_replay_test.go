@@ -3,9 +3,13 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"testing"
@@ -15,6 +19,87 @@ import (
 	"github.com/liguyon/mu/internal/ctxmgr"
 	"github.com/liguyon/mu/internal/tool"
 )
+
+func invalidToolOptions() [][]string {
+	return [][]string{
+		{"--tools"}, {"--tools", ""}, {"--tools", "unknown"}, {"--tools", "Read"},
+		{"--tools", "read,read"}, {"--tools", "read,,glob"}, {"--tools", "all,read"},
+		{"--tools", "none,read"}, {"--tools", "none", "--tools", "read"},
+	}
+}
+
+func TestInteractiveRejectsInvalidToolOptions(t *testing.T) {
+	workspace := t.TempDir()
+	t.Chdir(workspace)
+	rejectStartupRequests(t)
+	tests := append(invalidToolOptions(), []string{"--unknown"}, []string{"task"}, []string{"--tools", "none", "task"})
+	for _, args := range tests {
+		a, _, _, err := startInteractive(t.Context(), args, io.Discard)
+		if err == nil || a != nil {
+			t.Errorf("startInteractive(%q) = %v, %v, want an input error", args, a, err)
+		}
+	}
+	checkNoStartupSession(t, workspace)
+}
+
+func rejectStartupRequests(t *testing.T) {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("invalid options triggered a server request to %s", r.URL.Path)
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	t.Cleanup(server.Close)
+	setStartupConfig(t, server.URL)
+}
+
+func checkNoStartupSession(t *testing.T, workspace string) {
+	t.Helper()
+	if _, err := os.Stat(filepath.Join(workspace, ".mu", "sessions")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("expected no session directory, stat returned %v", err)
+	}
+}
+
+func checkRecordedTools(t *testing.T, events []core.Event, want []string) string {
+	t.Helper()
+	record, ok := events[0].(*core.SessionStart)
+	if !ok || record.ToolSchemas == nil {
+		t.Fatalf("expected a session start with a tool schema array, got %+v", events[0])
+	}
+	names := make([]string, len(record.ToolSchemas))
+	for i, schema := range record.ToolSchemas {
+		names[i] = schema.Name
+	}
+	checkToolNames(t, names, want)
+	return record.ToolSchemaHash
+}
+
+func TestInteractiveToolSelection(t *testing.T) {
+	server, _ := serveStartupRequests(t, "", 32768, http.StatusOK, probeFinish)
+	setStartupRequestConfig(t, server.URL, "", 32768, nil)
+	for _, tc := range []struct {
+		name       string
+		args, want []string
+	}{
+		{name: "default", want: []string{"read", "edit", "write", "bash", "grep", "glob"}},
+		{name: "none", args: []string{"--tools", "none"}},
+		{name: "subset", args: []string{"--tools", "glob,read,grep"}, want: []string{"read", "grep", "glob"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			workspace := t.TempDir()
+			t.Chdir(workspace)
+			a, _, _, err := startInteractive(t.Context(), tc.args, io.Discard)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := a.Close(); err != nil {
+					t.Error(err)
+				}
+			})
+			checkRecordedTools(t, readStartupEvents(t, workspace), tc.want)
+		})
+	}
+}
 
 func TestStartupRecordsAReplayableToolHead(t *testing.T) {
 	workspace := t.TempDir()
