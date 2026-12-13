@@ -22,7 +22,7 @@ func builtins() []catalogEntry {
 	path := property{jsonString, "Workspace-relative path or absolute path inside the workspace."}
 	directory := property{jsonString, "Workspace directory to search. Defaults to the workspace root."}
 	return []catalogEntry{
-		{schema: schema(readTool, "Read numbered lines from a file, artifact, or skill.", []string{pathArg}, map[string]property{
+		{schema: schema(readTool, "Read numbered lines from a file, artifact, or skill. Large unbounded workspace reads may show an outline. Set start_line and end_line to read source in ranges.", []string{pathArg}, map[string]property{
 			pathArg:      {jsonString, path.Description + " Also accepts @a1 for an artifact, skill:<name> for a skill body, or skill:<name>/<path> for a declared skill resource."},
 			startLineArg: {jsonInteger, "First source line to return, one-based. Defaults to the start."},
 			endLineArg:   {jsonInteger, "Last source line to return, inclusive. Defaults to the end."},

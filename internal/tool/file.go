@@ -62,7 +62,7 @@ func (r *Runner) runFile(name, requestedPath string, args arguments) core.ToolOu
 		if strings.HasPrefix(retrieval, skillPrefix) {
 			retrieval = "." + string(filepath.Separator) + retrieval
 		}
-		return readFile(root, label, retrieval, resolved, args)
+		return readFile(root, label, retrieval, resolved, args, !isArtifact(requestedPath))
 	case editTool:
 		return editFile(root, label, resolved, info.Mode(), args)
 	default:
@@ -274,7 +274,7 @@ func fileFailure(label string, err error) core.ToolOutput {
 	return failure(fmt.Sprintf("%s failed because %s. %s.", label, reason, next))
 }
 
-func readFile(root *os.Root, label, relative, resolved string, args arguments) core.ToolOutput {
+func readFile(root *os.Root, label, relative, resolved string, args arguments, workspace bool) core.ToolOutput {
 	start, end, err := readBounds(args)
 	if err != nil {
 		return argumentFailure(label, err)
@@ -283,7 +283,11 @@ func readFile(root *os.Root, label, relative, resolved string, args arguments) c
 	if err != nil {
 		return fileFailure(label, err)
 	}
-	return renderRead(label, relative, "", string(content), start, end)
+	output := renderRead(label, relative, "", string(content), start, end)
+	if workspace && start == 0 && end == 0 {
+		output.Outline = func() []string { return readOutline(resolved, content) }
+	}
+	return output
 }
 
 func readBounds(args arguments) (int64, int64, error) {

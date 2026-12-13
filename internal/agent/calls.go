@@ -209,7 +209,7 @@ func (a *Agent) prepareOutput(ctx context.Context, id string, output core.ToolOu
 			return callResult{}, "", failed(PersistenceError, fmt.Errorf("append overwrite warning for %q: %w", id, err))
 		}
 	}
-	source := ctxmgr.ResultSource{FilePath: output.FilePath, FirstLine: output.FirstLine, ExitCode: output.ExitCode}
+	source := ctxmgr.ResultSource{FilePath: output.FilePath, FirstLine: output.FirstLine, ExitCode: output.ExitCode, Outline: output.Outline}
 	switch output.Kind {
 	case core.ToolOutputFileRead:
 		source.Kind = ctxmgr.FileRead
@@ -227,6 +227,9 @@ func (a *Agent) prepareOutput(ctx context.Context, id string, output core.ToolOu
 		size += " · cut"
 	}
 	outcome := summarizeOutcome(output)
+	if preview.Outlined {
+		outcome += " · outline"
+	}
 	summary := outcome + " · " + size
 	if output.IsError {
 		summary = size + " · " + outcome

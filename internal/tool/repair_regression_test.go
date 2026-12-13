@@ -41,7 +41,10 @@ func TestRepairAbsolutePathWithSymlinkParent(t *testing.T) {
 	input := call(t, readTool, map[string]any{pathArg: root + string(filepath.Separator) + relative})
 	repaired := checkRepair(t, runner, input, map[string]any{pathArg: relative}, true)
 	want := runner.Run(t.Context(), input)
-	if got := runner.Run(t.Context(), repaired); got != want || got.Raw != "1: resolved target\n" {
+	got := runner.Run(t.Context(), repaired)
+	checkSuccess(t, got, core.ToolOutputFileRead, want.Summary)
+	if got.Raw != want.Raw || got.Raw != "1: resolved target\n" ||
+		got.FilePath != want.FilePath || got.FirstLine != want.FirstLine {
 		t.Errorf("repaired read = %+v, direct read = %+v", got, want)
 	}
 }

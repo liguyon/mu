@@ -1,6 +1,7 @@
 package agent_test
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -94,6 +95,55 @@ func TestTurnIngestion(t *testing.T) {
 	checkToolPreviewMessages(t, model.streamed[1].Messages, results(f.log))
 }
 
+func TestTurnReadOutline(t *testing.T) {
+	t.Parallel()
+	const path = "sample.go"
+	const body = "return 42"
+	const paddingLines = 300
+	const lastLine = paddingLines + 5
+	readGo := func(id, bounds string) core.ToolCall {
+		return core.ToolCall{ID: id, Name: "read", Arguments: fmt.Sprintf(`{"path":%q%s}`, path, bounds)}
+	}
+	model := &scriptedModel{steps: []modelStep{
+		reply("", readGo("outline", "")),
+		reply("", readGo("range", `,"start_line":3,"end_line":3`)),
+		reply("", readGo("entire", fmt.Sprintf(`,"start_line":1,"end_line":%d`, lastLine)), readCall("small")),
+		reply("Done"),
+	}}
+	f := newFixture(t, model, 5)
+	content := "package sample\nfunc answer() int {\n" + body + "\n}\n" +
+		strings.Repeat("// "+strings.Repeat("x", 80)+"\n", paddingLines) + "func last() {}\n"
+	putFile(t, f.root, path, content)
+	submit(t, f.agent, agent.Input{Text: "Inspect the file"})
+	checkStop(t, f, awaitEvent[agent.Done](t, f.agent), agent.ModelFinished, "model finished")
+
+	got := results(f.log)
+	if len(got) != 4 {
+		t.Fatalf("got %d read results, want 4", len(got))
+	}
+	for _, result := range got {
+		if result.IsError || result.ArtifactID != "" || len(result.Text) > f.opts.Budget.PerResultCap {
+			t.Errorf("read %q did not return a successful result within the cap", result.CallID)
+		}
+	}
+	outline := got[0]
+	checkSummaryParts(t, outline.Text, fmt.Sprintf("%d source lines", lastLine), "start_line", "end_line",
+		"2-4   func answer() int", fmt.Sprintf("%d-%d   func last()", lastLine, lastLine))
+	if strings.Contains(outline.Text, body) || !strings.Contains(outline.Truncation, "Go outline") {
+		t.Errorf("expected a declaration outline, got %q", outline.Text)
+	}
+	if got[1].Text != "3: "+body+"\n" || got[1].Truncation != "" {
+		t.Errorf("bounded read = %#v", got[1])
+	}
+	if !strings.Contains(got[2].Text, body) || !strings.Contains(got[2].Truncation, "source lines") {
+		t.Errorf("explicit full-file read should return clipped source, got %#v", got[2])
+	}
+	if got[3].Text != "1: before\n" || got[3].Truncation != "" {
+		t.Errorf("small read = %#v", got[3])
+	}
+	checkToolPreviewMessages(t, model.streamed[1].Messages, got[:1])
+}
+
 func checkInputPreview(t *testing.T, f fixture, model *scriptedModel, input string, notice agent.Trace) {
 	t.Helper()
 	events := f.log.Events()
@@ -129,6 +179,7 @@ func checkToolPreviews(t *testing.T, f fixture, content string) {
 		t.Errorf("file read preview should refer to source lines without an artifact, got %#v", file)
 	}
 	checkPreview(t, file.Text, file.Truncation, "note.txt", f.opts.Budget.PerResultCap)
+	checkSummaryParts(t, file.Truncation, "start_line", "end_line")
 	if command.CallID != "command" || command.ArtifactID == "" || !strings.Contains(command.Truncation, "exit code 0") {
 		t.Fatalf("command preview should refer to an artifact and its exit code, got %#v", command)
 	}

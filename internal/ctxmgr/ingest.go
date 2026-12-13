@@ -34,6 +34,7 @@ type ArtifactRef struct {
 
 // ResultSource describes how to retrieve the original tool output.
 type ResultSource struct {
+	Outline   func() []string // Optional declaration rows for an unbounded workspace read.
 	Artifact  ArtifactRef
 	FilePath  string
 	Kind      Kind
@@ -69,6 +70,7 @@ type Preview struct {
 	Retrieval      string // Path and omitted line range included in Marker.
 	OriginalTokens int
 	RetainedTokens int // Token count of Text, including the marker if present.
+	Outlined       bool
 }
 
 // PreviewFragment caps previously tokenized text, using tokenize to check the
@@ -82,6 +84,13 @@ func PreviewFragment(raw string, pieces []core.Piece, source ResultSource, capTo
 	}
 	if source.Kind != FileRead && (source.Artifact.ID == "" || source.Artifact.Path == "") {
 		return Preview{}, errors.New("oversized text requires an artifact ID and path")
+	}
+	if source.Kind == FileRead && source.Outline != nil {
+		preview, err := previewOutline(source, strings.Count(raw, "\n"), capTokens, tokenize)
+		if err != nil || preview.Outlined {
+			preview.OriginalTokens = len(pieces)
+			return preview, err
+		}
 	}
 	offsets, err := pieceOffsets(raw, pieces)
 	if err != nil {
@@ -99,6 +108,29 @@ func PreviewFragment(raw string, pieces []core.Piece, source ResultSource, capTo
 	}
 	preview.OriginalTokens = len(pieces)
 	return preview, nil
+}
+
+func previewOutline(source ResultSource, lines, capTokens int, tokenize func(string) ([]core.Piece, error)) (Preview, error) {
+	rows := source.Outline()
+	if len(rows) == 0 {
+		return Preview{}, nil
+	}
+	marker := fmt.Sprintf("[Go outline · %d source lines · use read with start_line and end_line for source. Read large ranges in chunks.]\n", lines)
+	retrieval := fmt.Sprintf("%s source lines 1-%d", source.FilePath, lines)
+	for n := len(rows); n > 0; n /= 2 {
+		text := marker + strings.Join(rows[:n], "\n") + "\n"
+		if n < len(rows) {
+			text += "[More declarations omitted.]\n"
+		}
+		pieces, err := tokenize(text)
+		if err != nil {
+			return Preview{}, err
+		}
+		if len(pieces) <= capTokens {
+			return Preview{Text: text, Marker: marker, Retrieval: retrieval, RetainedTokens: len(pieces), Outlined: true}, nil
+		}
+	}
+	return Preview{}, nil
 }
 
 // pieceOffsets maps token boundaries back into the original bytes. Tokenizers
@@ -138,6 +170,10 @@ func (p previewLayout) fit(capTokens int, tokenize func(string) ([]core.Piece, e
 	pieces, err := tokenize(fallback.Text)
 	if err != nil {
 		return Preview{}, err
+	}
+	if len(pieces) > capTokens && p.source.Outline != nil {
+		p.source.Outline = nil
+		return p.fit(capTokens, tokenize)
 	}
 	fallback.RetainedTokens = len(pieces)
 	if fallback.RetainedTokens > capTokens {
@@ -244,7 +280,11 @@ func (p previewLayout) preview(cut previewCut) Preview {
 		firstShown := min(headLine, 1)
 		total := len(p.lineEnds) - 1
 		retrieval = fmt.Sprintf("%s source lines %d-%d", p.source.FilePath, firstLine+firstOmitted-1, firstLine+total-1)
-		marker = fmt.Sprintf("%s[lines %d-%d of %d · %s · %s]\n", prefix, firstShown, headLine, total, omitted, retrieval)
+		hint := ""
+		if p.source.Outline != nil {
+			hint = " · use read with start_line and end_line"
+		}
+		marker = fmt.Sprintf("%s[lines %d-%d of %d · %s · %s%s]\n", prefix, firstShown, headLine, total, omitted, retrieval, hint)
 	} else {
 		retrieval = fmt.Sprintf("@%s lines %d-%d · %s", p.source.Artifact.ID, firstOmitted, tailLine, p.source.Artifact.Path)
 		if p.source.Kind == Command {

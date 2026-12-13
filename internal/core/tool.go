@@ -12,6 +12,8 @@ const (
 
 // ToolOutput contains the raw result and metadata for ingestion and display.
 type ToolOutput struct {
+	// Outline returns declaration rows from the same source snapshot for an unbounded workspace read.
+	Outline       func() []string
 	Raw           string
 	Kind          ToolOutputKind
 	Summary       string

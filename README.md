@@ -43,6 +43,11 @@ line. See `mu run --help` for the output and approval behavior.
 In the terminal UI, use `/new` to start fresh or `/resume` to open an
 existing session.
 
+Unbounded Go file reads that exceed the per-result token cap return a
+declaration outline with source line ranges. Set `start_line` and `end_line`
+to read source. Large explicit ranges return a source preview with the
+omitted line range, which you can retrieve in smaller reads.
+
 ## Configuration
 
 Runtime settings and tool approvals are user-level only. Instructions
