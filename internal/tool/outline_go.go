@@ -2,6 +2,10 @@ package tool
 
 import (
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -13,6 +17,8 @@ import (
 const outlineGoParseTimeoutMicros = 500_000
 
 var outlineGoLanguage = goGrammar.Language()
+
+type goSourceSpan struct{ start, end int }
 
 // outlineGo extracts package-scope Go declarations. The syntax tree is only
 // used to identify declarations and their signatures; source text supplies the
@@ -29,10 +35,80 @@ func outlineGo(content []byte) ([]string, bool) {
 	defer tree.Release()
 
 	root := tree.RootNode()
-	if root == nil || root.HasErrorOrMissing() || !outlineGoHasPackage(root) {
+	if root == nil || !outlineGoHasPackage(root) {
+		return nil, false
+	}
+	if root.HasErrorOrMissing() && !outlineGoAcceptNewExprErrors(root, content) {
 		return nil, false
 	}
 	return outlineGoRows(root, content), true
+}
+
+func outlineGoAcceptNewExprErrors(root *treesitter.Node, content []byte) bool {
+	// The bundled Go grammar treats new's operand as a type, so Go 1.26's
+	// new(expr) can produce error or missing nodes even in valid source.
+	// Accept recovery only within those calls and with declaration spans intact.
+	files := token.NewFileSet()
+	file, err := parser.ParseFile(files, "", content, parser.SkipObjectResolution)
+	if err != nil {
+		return false
+	}
+	sourceFile := files.File(file.Pos())
+	offset := sourceFile.Offset
+	var calls []goSourceSpan
+	ast.Inspect(file, func(node ast.Node) bool {
+		call, ok := node.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		name, ok := call.Fun.(*ast.Ident)
+		if !ok || name.Name != "new" || len(call.Args) != 1 || call.Ellipsis.IsValid() {
+			return true
+		}
+		calls = append(calls, goSourceSpan{offset(call.Lparen) + 1, offset(call.End())})
+		return false
+	})
+	return len(calls) > 0 && outlineGoErrorsWithin(root, calls) &&
+		outlineGoMatchesDeclarations(root, file, sourceFile)
+}
+
+func outlineGoErrorsWithin(node *treesitter.Node, calls []goSourceSpan) bool {
+	if !node.HasErrorOrMissing() {
+		return true
+	}
+	if node.IsError() || node.IsMissing() {
+		start, end := int(node.StartByte()), int(node.EndByte())
+		i := sort.Search(len(calls), func(i int) bool { return calls[i].end >= start })
+		if i == len(calls) || start < calls[i].start || end > calls[i].end {
+			return false
+		}
+	}
+	for i := 0; i < node.ChildCount(); i++ {
+		if !outlineGoErrorsWithin(node.Child(i), calls) {
+			return false
+		}
+	}
+	return true
+}
+
+func outlineGoMatchesDeclarations(root *treesitter.Node, file *ast.File, sourceFile *token.File) bool {
+	offset := sourceFile.Offset
+	expected := []goSourceSpan{{offset(file.Package), offset(file.Name.End())}}
+	for _, decl := range file.Decls {
+		expected = append(expected, goSourceSpan{offset(decl.Pos()), offset(decl.End())})
+	}
+	for i := 0; i < root.NamedChildCount(); i++ {
+		node := root.NamedChild(i)
+		switch node.Type(outlineGoLanguage) {
+		case "package_clause", "import_declaration", "type_declaration", "const_declaration",
+			"var_declaration", "function_declaration", "method_declaration":
+			if len(expected) == 0 || expected[0] != (goSourceSpan{int(node.StartByte()), int(node.EndByte())}) {
+				return false
+			}
+			expected = expected[1:]
+		}
+	}
+	return len(expected) == 0
 }
 
 func parseOutlineGo(content []byte) (*treesitter.Tree, bool) {
