@@ -16,25 +16,20 @@ import (
 
 // Repair returns a call with mechanically corrected arguments and notes about the changes.
 func (r *Runner) Repair(call core.ToolCall) (core.ToolCall, []string, error) {
-	schemas := r.Schemas()
-	for _, schema := range schemas {
-		if schema.Name == call.Name {
-			return r.repairKnown(call, schema)
-		}
+	entry, err := r.lookup(call.Name)
+	if err != nil {
+		return call, nil, err
 	}
-	names := make([]string, 0, len(schemas))
-	for _, schema := range schemas {
-		names = append(names, schema.Name)
-	}
-	return call, nil, fmt.Errorf("unknown tool %q. Use one of %s", call.Name, strings.Join(names, ", "))
+	return r.repairKnown(call, entry.schema)
 }
 
-func (r *Runner) repairKnown(call core.ToolCall, schema core.ToolSchema) (core.ToolCall, []string, error) {
+func (r *Runner) repairKnown(call core.ToolCall, schema catalogSchema) (core.ToolCall, []string, error) {
 	repaired, notes, err := r.repairArguments(call.Arguments, schema)
 	if err != nil {
-		expected, marshalErr := json.Marshal(schema.Parameters, json.Deterministic(true))
+		parameters := schema.parameters()
+		expected, marshalErr := json.Marshal(parameters, json.Deterministic(true))
 		if marshalErr != nil {
-			return call, nil, fmt.Errorf("%s failed because %w. Provide a JSON object matching the registered parameter schema %v", call.Name, err, schema.Parameters)
+			return call, nil, fmt.Errorf("%s failed because %w. Provide a JSON object matching the registered parameter schema %v", call.Name, err, parameters)
 		}
 		return call, nil, fmt.Errorf("%s failed because %w. Provide a JSON object matching the parameter schema %s", call.Name, err, expected)
 	}
@@ -42,23 +37,18 @@ func (r *Runner) repairKnown(call core.ToolCall, schema core.ToolSchema) (core.T
 	return call, notes, nil
 }
 
-func (r *Runner) repairArguments(raw string, schema core.ToolSchema) (string, []string, error) {
+func (r *Runner) repairArguments(raw string, schema catalogSchema) (string, []string, error) {
 	args, notes, err := repairJSON(raw)
 	if err != nil {
 		return "", nil, err
 	}
-	required, hasRequired := schema.Parameters["required"].([]string)
-	properties, hasProperties := schema.Parameters["properties"].(map[string]property)
-	if !hasRequired || !hasProperties {
-		return "", nil, errors.New("the registered parameter schema is invalid")
-	}
-	for _, name := range required {
+	for _, name := range schema.required {
 		if _, ok := args[name]; !ok {
 			return "", nil, fmt.Errorf("%q is required", name)
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(args)) {
-		prop, allowed := properties[name]
+		prop, allowed := schema.properties[name]
 		if !allowed {
 			delete(args, name)
 			notes = append(notes, fmt.Sprintf("Removed unknown field %q", name))
@@ -73,7 +63,7 @@ func (r *Runner) repairArguments(raw string, schema core.ToolSchema) (string, []
 			notes = append(notes, note)
 		}
 	}
-	pathNote, err := r.repairPath(schema.Name, args)
+	pathNote, err := r.repairPath(schema.name, args)
 	if err != nil {
 		return "", nil, err
 	}

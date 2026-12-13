@@ -53,58 +53,19 @@ type Runner struct {
 	rootErr   error
 	resolver  Resolver
 	root      string
+	selection Selection
 	mutations sync.Mutex
 }
 
 // New constructs a tool runner. A nil resolver disables artifact aliases.
 func New(root string, resolver Resolver) *Runner {
+	return NewSelected(root, resolver, Selection{entries: catalog})
+}
+
+// NewSelected constructs a runner with the selected tools.
+func NewSelected(root string, resolver Resolver, selection Selection) *Runner {
 	absolute, err := filepath.Abs(root)
-	return &Runner{root: absolute, rootErr: err, resolver: resolver}
-}
-
-// Schemas reports the available tools and their argument schemas.
-func (*Runner) Schemas() []core.ToolSchema {
-	path := property{jsonString, "Workspace-relative path or absolute path inside the workspace."}
-	directory := property{jsonString, "Workspace directory to search. Defaults to the workspace root."}
-	return []core.ToolSchema{
-		schema(readTool, "Read numbered lines from a file, artifact, or skill.", []string{pathArg}, map[string]property{
-			pathArg:      {jsonString, path.Description + " Also accepts @a1 for an artifact, skill:<name> for a skill body, or skill:<name>/<path> for a declared skill resource."},
-			startLineArg: {jsonInteger, "First source line to return, one-based. Defaults to the start."},
-			endLineArg:   {jsonInteger, "Last source line to return, inclusive. Defaults to the end."},
-		}),
-		schema(editTool, "Replace an exact match or a unique whole-line match with equivalent whitespace.", []string{pathArg, oldStringArg, newStringArg}, map[string]property{
-			pathArg:      path,
-			oldStringArg: {jsonString, "Nonempty text that matches once. Exact matches take priority."},
-			newStringArg: {jsonString, "Replacement text. Use an empty string to delete the match."},
-		}),
-		schema(writeTool, "Create or completely replace a file under an existing directory.", []string{pathArg, contentArg}, map[string]property{
-			pathArg:    path,
-			contentArg: {jsonString, "Full file contents. An empty string creates an empty file."},
-		}),
-		schema(bashTool, "Run a Bash command in the workspace.", []string{commandArg}, map[string]property{
-			commandArg: {jsonString, "Command to execute with Bash."},
-			timeoutArg: {jsonInteger, "Positive timeout in milliseconds. Defaults to 30000."},
-		}),
-		schema(grepTool, "Find lines matching a regular expression in workspace files, up to 100 matches.", []string{patternArg}, map[string]property{
-			patternArg: {jsonString, "Nonempty Go regular expression, matched against each source line."},
-			pathArg:    directory,
-		}),
-		schema(globTool, "List workspace files. Omit pattern to list files at any depth.", []string{}, map[string]property{
-			patternArg: {jsonString, "Go filepath.Match pattern relative to the selected directory. * and ** both stay within one path segment."},
-			pathArg:    directory,
-		}),
-	}
-}
-
-type property struct {
-	Type        string `json:"type"`
-	Description string `json:"description"`
-}
-
-func schema(name, description string, required []string, properties map[string]property) core.ToolSchema {
-	return core.ToolSchema{Name: name, Description: description, Parameters: map[string]any{
-		"type": "object", "properties": properties, "required": required,
-	}}
+	return &Runner{root: absolute, rootErr: err, resolver: resolver, selection: selection}
 }
 
 // Describe returns a one-line transcript label without executing the call.
@@ -146,32 +107,33 @@ func (r *Runner) Describe(call core.ToolCall) string {
 
 // Run executes one tool call and returns its raw result and transcript summary.
 func (r *Runner) Run(ctx context.Context, call core.ToolCall) core.ToolOutput {
-	switch call.Name {
-	case readTool, editTool, writeTool, bashTool, grepTool, globTool:
-	default:
-		return failure(fmt.Sprintf("Unknown tool %q. Use read, edit, write, bash, grep, or glob.", call.Name))
+	entry, lookupErr := r.lookup(call.Name)
+	if lookupErr != nil {
+		return failure(lookupErr.Error())
 	}
 	args, err := parseArguments(call.Arguments)
 	if err != nil {
 		return failure(call.Name + " failed because the arguments contain invalid JSON or are not an object. Provide a JSON object.")
 	}
-	if call.Name == bashTool {
-		return r.bash(ctx, args)
-	}
-	if call.Name == grepTool || call.Name == globTool {
-		return r.runSearch(ctx, call.Name, args)
-	}
+	return entry.handler(r, ctx, call.Name, args)
+}
+
+func (r *Runner) runBash(ctx context.Context, _ string, args arguments) core.ToolOutput {
+	return r.bash(ctx, args)
+}
+
+func (r *Runner) runPath(_ context.Context, name string, args arguments) core.ToolOutput {
 	path, err := args.text(pathArg)
 	if err != nil {
-		return argumentFailure(call.Name, err)
+		return argumentFailure(name, err)
 	}
 	if path == "" {
-		return failure(call.Name + " failed because path is empty. Provide a workspace path.")
+		return failure(name + " failed because path is empty. Provide a workspace path.")
 	}
 	if strings.HasPrefix(path, skillPrefix) {
-		return r.runSkillAlias(call.Name, path, args)
+		return r.runSkillAlias(name, path, args)
 	}
-	return r.runFile(call.Name, path, args)
+	return r.runFile(name, path, args)
 }
 
 type arguments map[string]jsontext.Value

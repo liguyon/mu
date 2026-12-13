@@ -8,6 +8,7 @@ import (
 
 	"github.com/liguyon/mu/internal/agent"
 	"github.com/liguyon/mu/internal/core"
+	"github.com/liguyon/mu/internal/tool"
 )
 
 type recordingPolicy struct {
@@ -164,5 +165,40 @@ func checkFragments(t *testing.T, text string, fragments ...string) {
 		if !strings.Contains(text, fragment) {
 			t.Errorf("%q is missing %q", text, fragment)
 		}
+	}
+}
+
+func TestDisabledCallRejectedBeforePolicy(t *testing.T) {
+	t.Parallel()
+	read := readCall("enabled-read")
+	write := core.ToolCall{ID: "disabled-write", Name: "write", Arguments: `{"path":"note.txt","content":"changed"}`}
+	model := &scriptedModel{steps: []modelStep{reply("", read, write), reply("Done")}}
+	f := newFixture(t, model, 3)
+	selection, err := tool.ParseSelection("read")
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := &recordingPolicy{}
+	f.agent = agent.New(model, f.log, tool.NewSelected(f.root, f.log, selection), policy, f.opts)
+	submit(t, f.agent, agent.Input{Text: "Inspect the note"})
+
+	transcript := collectTurn(t, f, core.ToolCall{})
+	checkStop(t, f, transcript.done, agent.ModelFinished, "model finished")
+	if transcript.asks != 0 || !slices.Equal(policy.calls, []core.ToolCall{read}) {
+		t.Errorf("approval requests = %d, policy calls = %#v, want only the read checked and no prompts", transcript.asks, policy.calls)
+	}
+	got := results(f.log)
+	if len(got) != 2 {
+		t.Fatalf("got %d results, want two", len(got))
+	}
+	if got[0].CallID != read.ID || got[0].IsError || got[0].Text != "1: before\n" {
+		t.Errorf("read result = %+v, want original note contents", got[0])
+	}
+	if got[1].CallID != write.ID || !got[1].IsError || got[1].ArtifactID != "" {
+		t.Errorf("write result = %+v, want paired error without execution artifact", got[1])
+	}
+	checkFragments(t, got[1].Text, "disabled tool", "write", "Use one of read")
+	if content := readFile(t, filepath.Join(f.root, "note.txt")); content != "before\n" {
+		t.Errorf("note.txt = %q, want original contents", content)
 	}
 }
