@@ -45,6 +45,7 @@ type FooterInfo struct {
 	Workspace   string
 	Model       string
 	Quant       string
+	ToolNames   []string
 	Wq          int
 	PromptCap   int
 	FoldTrigger int
@@ -57,7 +58,7 @@ func New(a Agent, info FooterInfo, skills SkillSource) tea.Model {
 
 func newModel(ctx context.Context, a Agent, info FooterInfo, skills SkillSource) *model {
 	const initialWidth = 80
-	return &model{
+	m := &model{
 		agent: a, skills: skills, events: a.Events(), ctx: ctx, interaction: editing{}, activity: "idle", width: initialWidth, height: 24,
 		theme:      newTheme(false),
 		transcript: transcript{follow: true, width: initialWidth},
@@ -70,6 +71,8 @@ func newModel(ctx context.Context, a Agent, info FooterInfo, skills SkillSource)
 			return workspaceBranch(ctx, info.Workspace)
 		},
 	}
+	m.transcript.reportTools(info.ToolNames)
+	return m
 }
 
 func (m *model) readEvent() tea.Msg {

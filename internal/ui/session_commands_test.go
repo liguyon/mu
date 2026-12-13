@@ -12,6 +12,8 @@ import (
 
 	"github.com/liguyon/mu/internal/agent"
 	"github.com/liguyon/mu/internal/core"
+	"github.com/liguyon/mu/internal/skill"
+	"github.com/liguyon/mu/internal/tool"
 	"github.com/liguyon/mu/internal/ui"
 )
 
@@ -44,6 +46,82 @@ func TestSessionCommandNew(t *testing.T) {
 	}
 }
 
+func TestSessionCommandToolSelection(t *testing.T) {
+	t.Parallel()
+	d, a := openSessionUI(t)
+	d.shows("Tools: edit")
+	for _, tc := range []struct{ command, report string }{
+		{"/new --tools glob,read,grep", "Tools: read, grep, glob"},
+		{"/new", "Tools: read, grep, glob"},
+		{"/new\t--tools all", "Tools: read, edit, write, bash, grep, glob"},
+		{"/new --tools none", "Tools: none"},
+		{"/new", "Tools: none"},
+	} {
+		d.model, _ = d.model.Update(tea.PasteMsg{Content: tc.command})
+		if tc.command == "/new" {
+			d.key(tea.KeyEnter, 0) // Accept the built-in completion.
+		}
+		cmd := d.key(tea.KeyEnter, 0)
+		if cmd == nil {
+			t.Fatalf("%q did not schedule an operation: %q", tc.command, d.model.View().Content)
+		}
+		d.runSessionCommand(cmd)
+		d.shows(tc.report)
+		if got := strings.Count(d.model.View().Content, "Tools:"); got != 1 {
+			t.Errorf("%s left %d tool reports, want 1", tc.command, got)
+		}
+	}
+	if a.newCalls != 5 || len(a.inputs) != 0 {
+		t.Errorf("new calls = %d, inputs = %v", a.newCalls, a.inputs)
+	}
+}
+
+func TestSessionCommandRejectsInvalidToolSelection(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ args, warning string }{
+		{"--tools", "usage:"},
+		{"--tools --tools", "unknown tool"},
+		{"--tools none --tools read", "usage:"},
+		{"--tools read extra", "usage:"},
+		{"--other read", "usage:"},
+		{"--tools=read", "usage:"},
+		{"--tools unknown", "unknown tool"},
+		{"--tools Read", "unknown tool"},
+		{"--tools read,read", "duplicate"},
+		{"--tools read,,glob", "empty tool"},
+		{"--tools all,read", `"all" must be used alone`},
+		{"--tools read,none", `"none" must be used alone`},
+	} {
+		t.Run(tc.args, func(t *testing.T) {
+			t.Parallel()
+			d, a := openSessionUI(t)
+			draft := "/new " + tc.args
+			if _, cmd := d.model.Update(tea.PasteMsg{Content: draft}); cmd != nil {
+				t.Fatal("pasting the command scheduled skill lookup")
+			}
+			if cmd := d.key(tea.KeyEnter, 0); cmd != nil {
+				t.Fatal("invalid command scheduled an operation")
+			}
+			d.shows("warn: "+tc.warning, draft, "Tools: edit")
+			d.key(tea.KeyBackspace, 0)
+			d.hides(draft)
+			if a.newCalls != 0 || len(a.inputs) != 0 || a.current.ID != "original" {
+				t.Errorf("invalid command changed the session or submitted input")
+			}
+		})
+	}
+}
+
+func TestCommittedSessionWithCleanupError(t *testing.T) {
+	t.Parallel()
+	d, a := openSessionUI(t)
+	a.cleanupErr = errors.New("closing previous session failed")
+	d.typeText("/new --tools grep")
+	d.runSessionCommand(d.key(tea.KeyEnter, 0))
+	d.shows("Tools: grep", "warn: closing previous session failed", "Session head (core 3)")
+	d.hides("Tools: edit")
+}
+
 func TestSessionCommandResume(t *testing.T) {
 	t.Parallel()
 	d, a := openSessionUI(t)
@@ -68,7 +146,7 @@ func TestSessionCommandResume(t *testing.T) {
 		t.Fatal("Escape in session confirmation returned a command or interrupted")
 	}
 	d.finishSessionCommand(result)
-	d.shows("current conversation", "old-model")
+	d.shows("current conversation", "old-model", "Tools: edit")
 	d.hides("saved assistant reply", "Re-prefill cost")
 	if got := a.CurrentSession().ID; got != "original" {
 		t.Errorf("current session after declining = %q, want original", got)
@@ -80,7 +158,7 @@ func TestSessionCommandResume(t *testing.T) {
 	d.typeText("y")
 	d.finishSessionCommand(result)
 	d.shows("saved user message", "saved assistant reply", "warn: model changed",
-		"resume:", "resumed-model", "Wq 24.0K")
+		"resume:", "resumed-model", "Wq 24.0K", "Tools: glob, read")
 	d.hides("current conversation", "old-model", "private raw output", "/resume")
 	d.toolPair("✗ read  note.txt", "interrupted before completion")
 	if got := a.CurrentSession().ID; got != "second" {
@@ -100,7 +178,7 @@ func TestSessionCommandResumeFailureKeepsActiveView(t *testing.T) {
 
 	d.openSessionPicker()
 	d.runSessionCommand(d.key(tea.KeyEnter, 0))
-	d.shows("current conversation", "old-model", "wrong session selected: first")
+	d.shows("current conversation", "old-model", "wrong session selected: first", "Tools: edit")
 	d.hides("saved assistant reply", "resumed-model", "first session preview")
 	if got := a.CurrentSession().ID; got != "original" {
 		t.Errorf("current session after failure = %q, want original", got)
@@ -139,7 +217,7 @@ func TestSessionCommandReload(t *testing.T) {
 	d.shows("Re-prefill cost: 37 tok", "old-model")
 	d.typeText("n")
 	d.finishSessionCommand(result)
-	d.shows("keep this conversation", "old-model")
+	d.shows("keep this conversation", "old-model", "Tools: edit")
 	d.hides("reload: new snapshot", "Re-prefill cost")
 
 	d.typeText("/reload")
@@ -147,7 +225,7 @@ func TestSessionCommandReload(t *testing.T) {
 	result = d.beginSessionConfirmation(a, d.key(tea.KeyEnter, 0), "reload")
 	d.typeText("y")
 	d.finishSessionCommand(result)
-	d.shows("keep this conversation", "reload: new snapshot", "reloaded-model", "Wq 32.0K")
+	d.shows("keep this conversation", "reload: new snapshot", "reloaded-model", "Wq 32.0K", "Tools: none")
 	d.hides("old-model", "/reload")
 	if len(a.inputs) != 1 {
 		t.Errorf("submitted inputs = %+v, want only the conversation", a.inputs)
@@ -156,10 +234,12 @@ func TestSessionCommandReload(t *testing.T) {
 
 type sessionUIAgent struct {
 	*fakeAgent
-	done     <-chan struct{}
-	asks     chan sessionUIAsk
-	sessions []agent.SessionInfo
-	current  agent.SessionView
+	done       <-chan struct{}
+	asks       chan sessionUIAsk
+	sessions   []agent.SessionInfo
+	cleanupErr error
+	current    agent.SessionView
+	newCalls   int
 }
 
 type sessionUIAsk struct {
@@ -172,18 +252,34 @@ func openSessionUI(t *testing.T) (*uiDriver, *sessionUIAgent) {
 	a := &sessionUIAgent{
 		done:      t.Context().Done(),
 		fakeAgent: &fakeAgent{events: make(chan agent.Event, 1)},
-		current:   agent.SessionView{ID: "original", Model: "old-model", Wq: 16384},
+		current:   agent.SessionView{ID: "original", Model: "old-model", Wq: 16384, ToolNames: []string{"edit"}},
 		asks:      make(chan sessionUIAsk, 1),
 	}
-	m := ui.New(a, ui.FooterInfo{Model: "old-model", Wq: 16384}, nil)
+	m := ui.New(a, ui.FooterInfo{Model: "old-model", Wq: 16384, ToolNames: a.current.ToolNames}, testSkills{
+		entries: func() ([]skill.Entry, error) { return []skill.Entry{{Name: "new"}}, nil },
+		body: func(string) (string, string, error) {
+			t.Error("session command reached skill lookup")
+			return "", "", errors.New("unexpected skill lookup")
+		},
+	})
 	pump := m.Init()
 	m, _ = m.Update(tea.WindowSizeMsg{Width: 100, Height: 40})
 	return &uiDriver{t: t, model: m, agent: a.fakeAgent, pump: pump}, a
 }
 
 func (a *sessionUIAgent) New(context.Context) (agent.SessionOutcome, error) {
-	a.current = agent.SessionView{ID: "fresh", Model: "new-model", Wq: 32768}
-	return agent.SessionOutcome{Committed: true, View: a.current, HeadReport: "Session head (core 3)"}, nil
+	a.newCalls++
+	a.current = agent.SessionView{ID: "fresh", Model: "new-model", Wq: 32768, ToolNames: a.current.ToolNames}
+	return agent.SessionOutcome{Committed: true, View: a.current, HeadReport: "Session head (core 3)"}, a.cleanupErr
+}
+
+func (a *sessionUIAgent) NewWithSelection(ctx context.Context, selection agent.ToolSelection) (agent.SessionOutcome, error) {
+	schemas := tool.NewSelected("", nil, selection).Schemas()
+	a.current.ToolNames = make([]string, len(schemas))
+	for i, schema := range schemas {
+		a.current.ToolNames[i] = schema.Name
+	}
+	return a.New(ctx)
 }
 
 func (a *sessionUIAgent) Sessions(context.Context) ([]agent.SessionInfo, error) {
@@ -201,7 +297,7 @@ func (a *sessionUIAgent) Resume(ctx context.Context, id string) (agent.SessionOu
 		return agent.SessionOutcome{}, errors.New("wrong session selected: " + id)
 	}
 	if a.confirm(ctx, id, "Resume") {
-		a.current = agent.SessionView{ID: id, Model: "resumed-model", Wq: 24576, Events: []core.Event{
+		a.current = agent.SessionView{ID: id, Model: "resumed-model", Wq: 24576, ToolNames: []string{"glob", "read"}, Events: []core.Event{
 			&core.SessionStart{Model: "saved-model", W: 32768, Wq: 24576, Ceiling: 24576},
 			&core.User{Text: "saved user message"},
 			&core.Assistant{Content: "saved assistant reply", ToolCalls: []core.ToolCall{
@@ -219,6 +315,7 @@ func (a *sessionUIAgent) Resume(ctx context.Context, id string) (agent.SessionOu
 func (a *sessionUIAgent) Reload(ctx context.Context) (agent.SessionOutcome, error) {
 	if a.confirm(ctx, "reload", "Reload") {
 		a.current.Model, a.current.Wq = "reloaded-model", 32768
+		a.current.ToolNames = nil
 		a.current.Events = append(slices.Clone(a.current.Events), &core.Trace{Kind: "reload", Text: "new snapshot"})
 		return agent.SessionOutcome{Committed: true, View: a.current}, nil
 	}

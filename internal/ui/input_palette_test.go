@@ -41,7 +41,8 @@ func TestInputPaletteRefreshesCachedRows(t *testing.T) {
 		}
 		rows := strings.Split(view.Content, "\n")
 		for i, want := range []string{"› 12345", "  界", "", "  last", " ›"} {
-			row := rows[i]
+			const startupRows = 2 // Tool report and its separator.
+			row := rows[startupRows+i]
 			if i == 4 {
 				row = rows[view.Cursor.Y]
 			}

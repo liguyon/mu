@@ -68,17 +68,18 @@ func (m *model) submit() tea.Cmd {
 		return nil
 	case "/quit":
 		return tea.Quit
-	case "/new":
-		return m.startSessionOperation(newSession, "")
 	case "/resume":
 		return m.startSessionPicker()
 	case "/reload":
-		return m.startSessionOperation(reloadSession, "")
+		return m.startSessionOperation(reloadSession, "", nil)
 	}
 	if trimmed == "/stats" || strings.HasPrefix(trimmed, "/stats ") || strings.HasPrefix(trimmed, "/stats\t") {
 		return m.startStats(strings.TrimSpace(strings.TrimPrefix(trimmed, "/stats")))
 	}
 
+	if name, args, _ := splitSkillInvocation(trimmed); name == "new" {
+		return m.startNewSession(args)
+	}
 	if name, args, ok := splitSkillInvocation(input); ok {
 		return m.loadSkill(&skillInvocation{input: input, name: name, args: args})
 	}

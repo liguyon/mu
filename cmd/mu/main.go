@@ -162,6 +162,7 @@ func startWithSelection(ctx context.Context, workspace string, diagnostics io.Wr
 	}
 	return rt.agent, ui.FooterInfo{
 		Workspace: rt.workspace, Model: rt.model, Quant: rt.quant, Wq: rt.window,
+		ToolNames: rt.agent.CurrentSession().ToolNames,
 		PromptCap: ctxmgr.NewBudget(rt.window).PromptCap, FoldTrigger: config.FoldTrigger(rt.window),
 	}, rt.resolver, nil
 }

@@ -74,7 +74,7 @@ func checkRecordedTools(t *testing.T, events []core.Event, want []string) string
 }
 
 func TestInteractiveToolSelection(t *testing.T) {
-	server, _ := serveStartupRequests(t, "", 32768, http.StatusOK, probeFinish)
+	server, requests := serveStartupRequests(t, "", 32768, http.StatusOK, probeFinish)
 	setStartupRequestConfig(t, server.URL, "", 32768, nil)
 	for _, tc := range []struct {
 		name       string
@@ -87,7 +87,7 @@ func TestInteractiveToolSelection(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			workspace := t.TempDir()
 			t.Chdir(workspace)
-			a, _, _, err := startInteractive(t.Context(), tc.args, io.Discard)
+			a, footer, _, err := startInteractive(t.Context(), tc.args, io.Discard)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -97,6 +97,18 @@ func TestInteractiveToolSelection(t *testing.T) {
 				}
 			})
 			checkRecordedTools(t, readStartupEvents(t, workspace), tc.want)
+			checkToolNames(t, footer.ToolNames, tc.want)
+			checkToolNames(t, footer.ToolNames, a.CurrentSession().ToolNames)
+			if tc.name == "none" {
+				inherited, err := a.New(t.Context())
+				if err != nil || !inherited.Committed {
+					t.Fatalf("inherited session: %+v, %v", inherited, err)
+				}
+				checkToolNames(t, inherited.View.ToolNames, nil)
+			}
+			for len(requests) > 0 {
+				<-requests
+			}
 		})
 	}
 }

@@ -148,12 +148,24 @@ func (a *Agent) New(parent context.Context) (SessionOutcome, error) {
 	return a.newSession(parent, nil)
 }
 
+// ToolSelection is a validated set of tools for a fresh session.
+type ToolSelection = tool.Selection
+
+// ValidateToolSelection parses a tool list without changing the active session.
+func ValidateToolSelection(list string) (ToolSelection, error) {
+	const maxListBytes = 256
+	if len(list) > maxListBytes {
+		return ToolSelection{}, errors.New("tool selection is too long")
+	}
+	return tool.ParseSelection(list)
+}
+
 // NewWithSelection creates a fresh session with the supplied validated tools.
-func (a *Agent) NewWithSelection(parent context.Context, selection tool.Selection) (SessionOutcome, error) {
+func (a *Agent) NewWithSelection(parent context.Context, selection ToolSelection) (SessionOutcome, error) {
 	return a.newSession(parent, &selection)
 }
 
-func (a *Agent) newSession(parent context.Context, selection *tool.Selection) (SessionOutcome, error) {
+func (a *Agent) newSession(parent context.Context, selection *ToolSelection) (SessionOutcome, error) {
 	ctx, finish, err := a.beginLifecycle(parent)
 	if err != nil {
 		return SessionOutcome{}, err

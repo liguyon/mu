@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"errors"
+	"iter"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -13,6 +14,7 @@ import (
 
 type sessionAgent interface {
 	New(context.Context) (agent.SessionOutcome, error)
+	NewWithSelection(context.Context, agent.ToolSelection) (agent.SessionOutcome, error)
 	Sessions(context.Context) ([]agent.SessionInfo, error)
 	Resume(context.Context, string) (agent.SessionOutcome, error)
 	Reload(context.Context) (agent.SessionOutcome, error)
@@ -107,7 +109,7 @@ func (m *model) onPickerKey(p *sessionPicker, key tea.KeyPressMsg) tea.Cmd {
 		p.index = min(len(p.sessions)-1, p.index+1)
 	case "enter":
 		m.interaction = editing{}
-		return m.startSessionOperation(resumeSession, p.sessions[p.index].ID)
+		return m.startSessionOperation(resumeSession, p.sessions[p.index].ID, nil)
 	}
 	return nil
 }
@@ -132,7 +134,28 @@ func (p *sessionPicker) rows(width, maxRows int) []string {
 	return rows[:min(len(rows), maxRows)]
 }
 
-func (m *model) startSessionOperation(action sessionAction, id string) tea.Cmd {
+func (m *model) startNewSession(args string) tea.Cmd {
+	if args == "" {
+		return m.startSessionOperation(newSession, "", nil)
+	}
+	next, stop := iter.Pull(strings.FieldsSeq(args))
+	defer stop()
+	flag, _ := next()
+	list, hasList := next()
+	_, extra := next()
+	if flag != "--tools" || !hasList || extra {
+		m.transcript.warn(errors.New("usage: /new [--tools LIST]"))
+		return nil
+	}
+	selection, err := agent.ValidateToolSelection(list)
+	if err != nil {
+		m.transcript.warn(err)
+		return nil
+	}
+	return m.startSessionOperation(newSession, "", &selection)
+}
+
+func (m *model) startSessionOperation(action sessionAction, id string, selection *agent.ToolSelection) tea.Cmd {
 	sa, ok := m.agent.(sessionAgent)
 	if !ok {
 		m.transcript.warn(errors.New("session commands are unavailable"))
@@ -142,7 +165,11 @@ func (m *model) startSessionOperation(action sessionAction, id string) tea.Cmd {
 		result := sessionCommandResult{owner: op, action: action}
 		switch action {
 		case newSession:
-			result.outcome, result.err = sa.New(ctx)
+			if selection == nil {
+				result.outcome, result.err = sa.New(ctx)
+			} else {
+				result.outcome, result.err = sa.NewWithSelection(ctx, *selection)
+			}
 		case resumeSession:
 			result.outcome, result.err = sa.Resume(ctx, id)
 		case reloadSession:
@@ -196,6 +223,7 @@ func (m *model) applySession(action sessionAction, view agent.SessionView, headR
 	} else {
 		m.transcript.replaceSession(view.Events, headReport)
 	}
+	m.transcript.reportTools(view.ToolNames)
 	m.footer.info.Model, m.footer.info.Quant, m.footer.info.Wq = view.Model, view.Quant, view.Wq
 	if view.PromptCap > 0 {
 		m.footer.info.PromptCap = view.PromptCap
@@ -205,4 +233,12 @@ func (m *model) applySession(action sessionAction, view agent.SessionView, headR
 	}
 	m.footer.metrics = agent.Metrics{PromptCap: m.footer.info.PromptCap, FoldTrigger: m.footer.info.FoldTrigger}
 	m.footer.startup = true
+}
+
+func (t *transcript) reportTools(names []string) {
+	list := "none"
+	if len(names) > 0 {
+		list = strings.Join(names, ", ")
+	}
+	t.prepare(t.appendBlock(traceKind, "Tools: "+list))
 }
