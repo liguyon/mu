@@ -55,6 +55,19 @@ func formatHeadMetrics(coreTokens, schemas, userContent, total, limit int) strin
 		coreTokens, schemas, userContent, total, limit, limit-coreTokens-schemas)
 }
 
+// normalizeSchemas gives startup and replay the same JSON value types.
+func normalizeSchemas(schemas []core.ToolSchema) ([]core.ToolSchema, error) {
+	data, err := json.Marshal(schemas)
+	if err != nil {
+		return nil, fmt.Errorf("encode tool schemas: %w", err)
+	}
+	var normalized []core.ToolSchema
+	if err := json.Unmarshal(data, &normalized); err != nil {
+		return nil, fmt.Errorf("normalize tool schemas: %w", err)
+	}
+	return normalized, nil
+}
+
 func buildHead(ctx context.Context, client *server.Client, workspace string, req core.Request, diagnostics io.Writer) (sessionHead, error) {
 	userDir, err := config.UserDir()
 	if err != nil {

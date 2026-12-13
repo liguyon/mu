@@ -59,7 +59,7 @@ type Runner struct {
 
 // New constructs a tool runner. A nil resolver disables artifact aliases.
 func New(root string, resolver Resolver) *Runner {
-	return NewSelected(root, resolver, Selection{entries: catalog})
+	return NewSelected(root, resolver, AllSelection())
 }
 
 // NewSelected constructs a runner with the selected tools.

@@ -6,10 +6,12 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -20,6 +22,7 @@ import (
 
 	"github.com/liguyon/mu/internal/agent"
 	"github.com/liguyon/mu/internal/core"
+	"github.com/liguyon/mu/internal/ctxmgr"
 	"github.com/liguyon/mu/internal/session"
 	"github.com/liguyon/mu/internal/ui"
 )
@@ -262,7 +265,7 @@ func createLifecycleHistory(t *testing.T, workspace string) *session.Session {
 		start,
 		&core.User{Text: "old request"},
 		&core.Assistant{ToolCalls: []core.ToolCall{
-			{ID: "finished", Name: "read", Arguments: "{}"}, {ID: "missing", Name: "bash", Arguments: "{}"},
+			{ID: "finished", Name: "glob", Arguments: "{}"}, {ID: "missing", Name: "bash", Arguments: "{}"},
 		}},
 		&core.ToolResult{CallID: "finished", Text: "recorded result"},
 		&core.Fold{Masks: []core.Mask{{EventIndex: 3, Text: "first fold"}}},
@@ -651,6 +654,10 @@ func TestSessionUICleanupFailureAfterCommit(t *testing.T) {
 			}
 
 			checkCommittedSessionUI(t, &driver, previous, target, want)
+			req := driver.checkRequest("continue in active session")
+			if operation == "resume" && (len(req.Tools) != 1 || req.Tools[0].Function.Name != "read") {
+				t.Fatalf("turn after cleanup failure used the wrong tools: %v", req.Tools)
+			}
 		})
 	}
 }
@@ -691,5 +698,315 @@ func checkCommittedSessionUI(t *testing.T, driver *slashSkillFixture, previous, 
 	if !strings.Contains(lifecycleLog(t, target), "continue in active session") ||
 		strings.Contains(lifecycleLog(t, previous), "continue in active session") {
 		t.Error("following turn was logged to the wrong session")
+	}
+}
+
+func TestLifecycleResumeSelection(t *testing.T) {
+	server, requests := serveStartupRequests(t, "", 32768, http.StatusOK, probeFinish)
+	setStartupRequestConfig(t, server.URL, "", 32768, nil)
+	workspace := t.TempDir()
+	runtime, err := startRuntimeWithSelection(t.Context(), workspace, io.Discard, parseTestSelection(t, "read"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { checkRuntimeClose(t, runtime) })
+	a := runtime.agent
+	drainLifecycleRequests(requests)
+
+	recorded := []core.ToolSchema{
+		{Name: "glob", Description: "frozen glob", Parameters: map[string]any{"type": "object", "title": "Recorded glob"}},
+		{Name: "read", Description: "frozen read", Parameters: map[string]any{"type": "object", "title": "Recorded read"}},
+	}
+	id := createToolSnapshot(t, workspace, []core.ToolSchema{{Name: "bash"}}, recorded)
+	ask, result := beginLifecycleConfirmation(t, a, func() (agent.SessionOutcome, error) { return a.Resume(t.Context(), id) })
+	checkLifecycleSchemas(t, requests, recorded)
+	endLifecycleConfirmation(t, a, ask, result, true)
+	submitLifecycleTurn(t, a)
+	checkLifecycleSchemas(t, requests, recorded)
+	checkRuntimeClose(t, runtime)
+
+	delegated, err := startResumedRuntime(t.Context(), workspace, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { checkRuntimeClose(t, delegated) })
+	a = delegated.agent
+	submitLifecycleTurn(t, a)
+	checkLifecycleSchemas(t, requests, recorded)
+
+	checkReloadAppendFailure(t, delegated, id)
+	drainLifecycleRequests(requests)
+	submitLifecycleTurn(t, a)
+	checkLifecycleSchemas(t, requests, recorded)
+
+	before := len(a.CurrentSession().Events)
+	ask, result = beginLifecycleConfirmation(t, a, func() (agent.SessionOutcome, error) { return a.Reload(t.Context()) })
+	if len(a.CurrentSession().Events) != before {
+		t.Fatal("reload appended before confirmation")
+	}
+	drainLifecycleRequests(requests)
+	endLifecycleConfirmation(t, a, ask, result, true)
+	view := a.CurrentSession()
+	checkToolNames(t, view.ToolNames, []string{"read", "glob"})
+	trace, ok := view.Events[before].(*core.Trace)
+	if !ok || trace.Head == nil {
+		t.Fatal("reload did not append a head snapshot")
+	}
+	head := trace.Head
+	if head.ToolSchemaHash == "" || head.ToolSchemas[1].Description == recorded[0].Description {
+		t.Fatalf("reload did not persist current definitions and fingerprint: %+v", head)
+	}
+
+	unavailable := createToolSnapshot(t, workspace, []core.ToolSchema{{Name: "retired-tool"}}, nil)
+	outcome, err := a.Resume(t.Context(), unavailable)
+	checkLifecycleFailure(t, outcome, err, "retired-tool")
+	_, err = startResumedRuntime(t.Context(), workspace, unavailable)
+	checkLifecycleError(t, err, "retired-tool")
+	if a.CurrentSession().ID != id || len(requests) != 0 {
+		t.Fatal("unavailable tool changed the active session or reached prefill")
+	}
+	badLog := filepath.Join(workspace, ".mu", "sessions", unavailable)
+	if strings.Count(lifecycleLog(t, badLog), "\n") != 1 {
+		t.Fatal("unavailable target was modified")
+	}
+
+	legacy := createToolSnapshot(t, workspace, nil, nil)
+	ask, result = beginLifecycleConfirmation(t, a, func() (agent.SessionOutcome, error) { return a.Resume(t.Context(), legacy) })
+	endLifecycleConfirmation(t, a, ask, result, true)
+	all := []string{"read", "edit", "write", "bash", "grep", "glob"}
+	checkToolNames(t, a.CurrentSession().ToolNames, all)
+	submitLifecycleTurn(t, a)
+	for len(requests) > 0 {
+		request := <-requests
+		if request.path != "/tokenize" {
+			checkToolNames(t, wireToolNames(t, request.request.headRequest), all)
+		}
+	}
+}
+
+func checkReloadAppendFailure(t *testing.T, runtime *startupRuntime, id string) {
+	t.Helper()
+	a := runtime.agent
+	before := a.CurrentSession()
+	log, registry := runtime.resolver.log, runtime.resolver.registry
+	ask, result := beginLifecycleConfirmation(t, a, func() (agent.SessionOutcome, error) { return a.Reload(t.Context()) })
+	path := filepath.Join(runtime.workspace, ".mu", "sessions", id, "events.jsonl")
+	if err := os.Rename(path, path+".saved"); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := os.Rename(path+".saved", path); err != nil {
+			t.Error(err)
+		}
+	}()
+	ask.Reply <- agent.Answer{Allow: true}
+	select {
+	case failed := <-result:
+		checkLifecycleFailure(t, failed.outcome, failed.err, "events.jsonl")
+	case <-time.After(5 * time.Second):
+		t.Fatal("reload did not return after append failure")
+	}
+	view := a.CurrentSession()
+	if view.ID != before.ID || len(view.Events) != len(before.Events) ||
+		runtime.resolver.log != log || runtime.resolver.registry != registry {
+		t.Fatal("failed reload append changed active session or resolver")
+	}
+	checkToolNames(t, view.ToolNames, before.ToolNames)
+}
+
+func TestLifecycleZeroTools(t *testing.T) {
+	server, requests := serveStartupRequests(t, "", 32768, http.StatusOK, probeFinish)
+	setStartupRequestConfig(t, server.URL, "", 32768, nil)
+	workspace := t.TempDir()
+	runtime, err := startRuntime(t.Context(), workspace, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { checkRuntimeClose(t, runtime) })
+	a := runtime.agent
+	drainLifecycleRequests(requests)
+
+	fresh, err := a.NewWithSelection(t.Context(), parseTestSelection(t, "none"))
+	if err != nil || !fresh.Committed {
+		t.Fatalf("new without tools: %+v, %v", fresh, err)
+	}
+	id := fresh.View.ID
+	dir := filepath.Join(workspace, ".mu", "sessions", id)
+	if !strings.Contains(lifecycleLog(t, dir), `"tool_schemas":[]`) {
+		t.Fatal("empty selection missing from stored head")
+	}
+	submitLifecycleTurn(t, a)
+	checkLifecycleSchemas(t, requests, []core.ToolSchema{})
+	if _, err := a.NewWithSelection(t.Context(), parseTestSelection(t, "glob")); err != nil {
+		t.Fatal(err)
+	}
+	drainLifecycleRequests(requests)
+
+	for _, action := range []func() (agent.SessionOutcome, error){
+		func() (agent.SessionOutcome, error) { return a.Resume(t.Context(), id) },
+		func() (agent.SessionOutcome, error) { return a.Reload(t.Context()) },
+	} {
+		ask, result := beginLifecycleConfirmation(t, a, action)
+		checkLifecycleSchemas(t, requests, []core.ToolSchema{})
+		endLifecycleConfirmation(t, a, ask, result, true)
+		view := a.CurrentSession()
+		if schemas := ctxmgr.Compile(view.Events).Tools; schemas == nil || len(schemas) != 0 {
+			t.Fatalf("compiled selection = %#v", schemas)
+		}
+		submitLifecycleTurn(t, a)
+		checkLifecycleSchemas(t, requests, []core.ToolSchema{})
+	}
+	checkRuntimeClose(t, runtime)
+	if _, estimate := a.FinalSession(); estimate == nil {
+		t.Fatal("final prefill estimate is unavailable")
+	}
+	checkLifecycleSchemas(t, requests, []core.ToolSchema{})
+}
+
+func createToolSnapshot(t *testing.T, workspace string, initial, latest []core.ToolSchema) string {
+	t.Helper()
+	log, err := session.Create(workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeLifecycleLog(t, log)
+	start := &core.SessionStart{W: 32768, Ceiling: 16384, Wq: 16384}
+	start.Head, start.ToolSchemas = "original head", initial
+	if err := log.Append(start); err != nil {
+		t.Fatal(err)
+	}
+	if latest != nil {
+		head := &core.HeadSnapshot{Head: "latest head", ToolSchemas: latest}
+		if err := log.Append(&core.Trace{Kind: "reload", Head: head}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return filepath.Base(log.Directory())
+}
+
+func drainLifecycleRequests(requests <-chan observedStartupRequest) {
+	for len(requests) > 0 {
+		<-requests
+	}
+}
+
+func checkLifecycleSchemas(t *testing.T, requests <-chan observedStartupRequest, want []core.ToolSchema) {
+	t.Helper()
+	var observed int
+	for len(requests) > 0 {
+		req := <-requests
+		if req.path == "/tokenize" {
+			continue
+		}
+		observed++
+		if req.request.Tools == nil || len(req.request.Tools) != len(want) {
+			t.Fatalf("%s tools = %v, want %v", req.path, req.request.Tools, want)
+		}
+		for i, raw := range req.request.Tools {
+			var wire struct {
+				Function struct {
+					Parameters  map[string]any `json:"parameters"`
+					Name        string         `json:"name"`
+					Description string         `json:"description"`
+				} `json:"function"`
+			}
+			if err := json.Unmarshal(raw, &wire); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(core.ToolSchema(wire.Function), want[i]) {
+				t.Fatalf("%s tool %d = %+v, want %+v", req.path, i, wire.Function, want[i])
+			}
+		}
+	}
+	if observed == 0 {
+		t.Fatal("no model requests observed")
+	}
+}
+
+func TestLifecycleSelectionEnforcement(t *testing.T) {
+	server := serveApprovalCalls(t, map[string]core.ToolCall{
+		"saved":   {Name: "bash", Arguments: `{"command":"touch selection-marker"}`},
+		"unsaved": {Name: "bash", Arguments: `{"command":"touch other-marker"}`},
+		"write":   {Name: "write", Arguments: `{"path":"sample.txt","content":"new"}`},
+	})
+	setStartupConfig(t, server.URL)
+	putFile(t, filepath.Join(os.Getenv("HOME"), ".config", "mu", "allow.toml"), "bash_allowlist = ['touch selection-marker']\n")
+	workspace := t.TempDir()
+	runtime, err := startRuntime(t.Context(), workspace, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { checkRuntimeClose(t, runtime) })
+	id := createToolSnapshot(t, workspace, []core.ToolSchema{{Name: "write", Description: "frozen write"}}, nil)
+	a := runtime.agent
+	ask, result := beginLifecycleConfirmation(t, a, func() (agent.SessionOutcome, error) { return a.Resume(t.Context(), id) })
+	endLifecycleConfirmation(t, a, ask, result, true)
+
+	for _, action := range []string{"saved", "unsaved"} {
+		prompted, result := runApprovalDecision(t, a, action, func(agent.Ask) agent.Answer {
+			return agent.Answer{}
+		})
+		if prompted || !result.IsError || !strings.Contains(result.Summary, `disabled tool "bash"`) {
+			t.Errorf("%s reached policy or execution: prompted=%t, result=%+v", action, prompted, result)
+		}
+	}
+	if _, statErr := os.Stat(filepath.Join(workspace, "selection-marker")); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("disabled call created a file or stat failed: %v", statErr)
+	}
+
+	checkRuntimeClose(t, runtime)
+	delegated, err := startResumedRuntime(t.Context(), workspace, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { checkRuntimeClose(t, delegated) })
+	prompted, failed := runApprovalDecision(t, delegated.agent, "write", func(agent.Ask) agent.Answer {
+		return agent.Answer{Allow: true}
+	})
+	if !prompted || failed.IsError {
+		t.Fatalf("enabled recorded tool did not reach policy and execute: %t, %+v", prompted, failed)
+	}
+}
+
+type failingLifecycleStore struct{ agent.SessionStore }
+
+func (failingLifecycleStore) Create() (agent.SessionHandle, error) {
+	return failingLifecycleLog{}, nil
+}
+
+type failingLifecycleLog struct{ agent.SessionHandle }
+
+func (failingLifecycleLog) Append(core.Event) error { return errors.New("snapshot append failed") }
+func (failingLifecycleLog) Close() error            { return nil }
+
+func TestLifecycleSelectionFailedAppend(t *testing.T) {
+	server, requests := serveStartupRequests(t, "", 32768, http.StatusOK, probeFinish)
+	setStartupRequestConfig(t, server.URL, "", 32768, nil)
+	workspace := t.TempDir()
+	runtime, err := startRuntimeWithSelection(t.Context(), workspace, io.Discard, parseTestSelection(t, "read"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { checkRuntimeClose(t, runtime) })
+	a := runtime.agent
+	before := a.CurrentSession()
+	log := runtime.resolver.log
+	registry := runtime.resolver.registry
+	lifecycle := workspaceLifecycle(workspace, runtime.resolver, captureSkillBodies(registry), activateResolver(runtime.resolver, registry))
+	lifecycle.Store = failingLifecycleStore{lifecycle.Store}
+	a.ConfigureLifecycle(lifecycle, &workspaceLog{Session: log, id: before.ID}, before.Model, before.Quant, before.Wq)
+
+	outcome, err := a.NewWithSelection(t.Context(), parseTestSelection(t, "none"))
+	checkLifecycleFailure(t, outcome, err, "snapshot append failed")
+	if a.CurrentSession().ID != before.ID || runtime.resolver.log != log || runtime.resolver.registry != registry {
+		t.Fatal("failed append changed active session or resolver")
+	}
+	drainLifecycleRequests(requests)
+	submitLifecycleTurn(t, a)
+	for len(requests) > 0 {
+		request := <-requests
+		if request.path != "/tokenize" {
+			checkToolNames(t, wireToolNames(t, request.request.headRequest), []string{"read"})
+		}
 	}
 }

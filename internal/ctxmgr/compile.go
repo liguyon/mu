@@ -154,6 +154,7 @@ func updateSnapshot(settings *core.RequestSettings, schemas []core.ToolSchema, s
 	if snapshot.RequestSettings != nil {
 		settings = cloneSettings(snapshot.RequestSettings)
 	}
+	// Legacy snapshots omit schemas and inherit the last recorded definitions.
 	if snapshot.ToolSchemas != nil {
 		schemas = cloneSchemas(snapshot.ToolSchemas)
 	}

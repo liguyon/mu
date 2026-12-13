@@ -13,7 +13,8 @@ type Event interface {
 }
 
 // HeadSnapshot stores the complete system message, request settings, and tool
-// schemas with their fingerprint.
+// schemas with their fingerprint. A nil ToolSchemas leaves the prior selection
+// unspecified, while an empty slice explicitly disables every tool.
 //
 //nolint:govet // Group persisted request metadata together for a stable log shape.
 type HeadSnapshot struct {

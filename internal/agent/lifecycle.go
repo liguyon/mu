@@ -9,6 +9,7 @@ import (
 	"github.com/liguyon/mu/internal/config"
 	"github.com/liguyon/mu/internal/core"
 	"github.com/liguyon/mu/internal/ctxmgr"
+	"github.com/liguyon/mu/internal/tool"
 )
 
 // SessionInfo is the metadata presented in the session picker.
@@ -27,6 +28,7 @@ type SessionView struct {
 	Quant           string
 	HeadDiagnostics *core.HeadDiagnostics
 	Events          []core.Event
+	ToolNames       []string
 	HeadCap         int
 	Wq              int
 	PromptCap       int
@@ -67,6 +69,8 @@ type LifecycleBuild struct {
 	Options     Options
 	Start       *core.SessionStart
 	Model       Model
+	Runner      Tools
+	Schemas     []core.ToolSchema
 	SkillBodies func() ([]SkillBody, error)
 	Activate    func(SessionHandle)
 }
@@ -78,8 +82,9 @@ type LifecycleProbe func(context.Context) (Model, string, string, int, error)
 // changes. Build always uses the same validation path as initial startup.
 type Lifecycle struct {
 	Store       SessionStore
-	Build       func(context.Context) (LifecycleBuild, error)
-	Rebuild     func(context.Context, core.HeadSnapshot) (LifecycleBuild, error)
+	Build       func(context.Context, tool.Selection) (LifecycleBuild, error)
+	Rebuild     func(context.Context, core.HeadSnapshot, tool.Selection) (LifecycleBuild, error)
+	Bind        func(tool.Selection) (Tools, []core.ToolSchema, error)
 	Probe       LifecycleProbe
 	SkillBodies func() ([]SkillBody, error)
 	Activate    func(SessionHandle)
@@ -90,6 +95,9 @@ func (a *Agent) ConfigureLifecycle(l Lifecycle, current SessionHandle, modelName
 	a.mu.Lock()
 	a.lifecycle = l
 	a.statsSkillBodies = l.SkillBodies
+	if schemas := ctxmgr.Compile(current.Events()).Tools; schemas != nil {
+		a.schemas = schemas
+	}
 	a.activeID, a.activeModel, a.activeQuant, a.activeWq = current.ID(), modelName, quant, wq
 	a.mu.Unlock()
 }
@@ -137,6 +145,15 @@ func (a *Agent) snapshotState() (SessionHandle, string) {
 
 // New creates and activates a fresh session while idle and reports the committed view and head budget.
 func (a *Agent) New(parent context.Context) (SessionOutcome, error) {
+	return a.newSession(parent, nil)
+}
+
+// NewWithSelection creates a fresh session with the supplied validated tools.
+func (a *Agent) NewWithSelection(parent context.Context, selection tool.Selection) (SessionOutcome, error) {
+	return a.newSession(parent, &selection)
+}
+
+func (a *Agent) newSession(parent context.Context, selection *tool.Selection) (SessionOutcome, error) {
 	ctx, finish, err := a.beginLifecycle(parent)
 	if err != nil {
 		return SessionOutcome{}, err
@@ -146,7 +163,16 @@ func (a *Agent) New(parent context.Context) (SessionOutcome, error) {
 	if l.Build == nil || l.Store == nil {
 		return SessionOutcome{}, errors.New("session lifecycle is unavailable")
 	}
-	candidate, err := l.Build(ctx)
+	selected := tool.AllSelection()
+	if selection != nil {
+		selected = *selection
+	} else if active, _ := a.snapshotState(); active != nil {
+		selected, err = selectionForSchemas(ctxmgr.Compile(active.Events()).Tools)
+		if err != nil {
+			return SessionOutcome{}, err
+		}
+	}
+	candidate, err := l.Build(ctx, selected.CatalogOrder())
 	if err != nil {
 		return SessionOutcome{}, err
 	}
@@ -175,8 +201,8 @@ func (a *Agent) Resume(parent context.Context, id string) (SessionOutcome, error
 }
 
 // StartResumed activates an existing session using the supplied ID as authorization.
-func StartResumed(ctx context.Context, id string, lifecycle Lifecycle, tools Tools, policy Policy, options Options) (*Agent, error) {
-	a := newAgent(tools, policy, options)
+func StartResumed(ctx context.Context, id string, lifecycle Lifecycle, policy Policy, options Options) (*Agent, error) {
+	a := newAgent(nil, policy, options)
 	a.lifecycle = lifecycle
 	a.statsSkillBodies = lifecycle.SkillBodies
 	if _, err := a.resume(ctx, id, false); err != nil {
@@ -193,7 +219,7 @@ func (a *Agent) resume(parent context.Context, id string, confirm bool) (_ Sessi
 	}
 	defer finish()
 	l := a.lifecycleConfig()
-	if l.Store == nil || l.Probe == nil {
+	if l.Store == nil || l.Probe == nil || l.Bind == nil {
 		return SessionOutcome{}, errors.New("session lifecycle is unavailable")
 	}
 	active, activeID := a.snapshotState()
@@ -207,6 +233,27 @@ func (a *Agent) resume(parent context.Context, id string, confirm bool) (_ Sessi
 			result = errors.Join(result, target.Close())
 		}
 	}()
+	events := target.Events()
+	start, ok := firstStart(events)
+	if !ok {
+		return SessionOutcome{}, errors.New("session has no start record")
+	}
+	wq := recordedWq(events, start)
+	compiled, results := prepareResume(events)
+	selection, err := selectionForSchemas(compiled.Tools)
+	if err != nil {
+		return SessionOutcome{}, err
+	}
+	runner, schemas, err := l.Bind(selection)
+	if err != nil {
+		return SessionOutcome{}, err
+	}
+	if compiled.Tools == nil {
+		compiled.Tools = schemas
+	}
+	if compiled.MaxTokens <= 0 {
+		compiled.MaxTokens = config.R(wq)
+	}
 	model, modelName, quant, serverWindow, err := l.Probe(ctx)
 	if err != nil {
 		return SessionOutcome{}, err
@@ -214,16 +261,9 @@ func (a *Agent) resume(parent context.Context, id string, confirm bool) (_ Sessi
 	if ctx.Err() != nil {
 		return SessionOutcome{}, ctx.Err()
 	}
-	events := target.Events()
-	start, ok := firstStart(events)
-	if !ok {
-		return SessionOutcome{}, errors.New("session has no start record")
-	}
-	wq := recordedWq(events, start)
 	if serverWindow < wq {
 		return SessionOutcome{}, fmt.Errorf("server window %d is below recorded working window %d", serverWindow, wq)
 	}
-	compiled, results := a.prepareResume(events, wq)
 	estimate, err := a.estimate(ctx, model, nil, compiled)
 	if err != nil {
 		return SessionOutcome{}, err
@@ -254,7 +294,7 @@ func (a *Agent) resume(parent context.Context, id string, confirm bool) (_ Sessi
 	a.mu.Lock()
 	iterationCap, toolCallCap := a.options.IterationCap, a.options.ToolCallCap
 	a.mu.Unlock()
-	build := LifecycleBuild{Options: Options{Params: compiled.Params, Budget: ctxmgr.NewBudget(wq), MaxTokens: compiled.MaxTokens, IterationCap: iterationCap, ToolCallCap: toolCallCap}, Model: model, ModelName: modelName, Quant: quant}
+	build := LifecycleBuild{Options: Options{Params: compiled.Params, Budget: ctxmgr.NewBudget(wq), MaxTokens: compiled.MaxTokens, IterationCap: iterationCap, ToolCallCap: toolCallCap}, Model: model, ModelName: modelName, Quant: quant, Runner: runner, Schemas: compiled.Tools}
 	a.activate(target, build, wq)
 	keep = true
 	outcome := SessionOutcome{Committed: true, View: a.CurrentSession()}
@@ -264,20 +304,28 @@ func (a *Agent) resume(parent context.Context, id string, confirm bool) (_ Sessi
 	return outcome, nil
 }
 
-func (a *Agent) prepareResume(events []core.Event, wq int) (core.Request, []core.ToolResult) {
+func prepareResume(events []core.Event) (core.Request, []core.ToolResult) {
 	results := pendingInterruptResults(events)
 	previewEvents := append([]core.Event(nil), events...)
 	for i := range results {
 		previewEvents = append(previewEvents, &results[i])
 	}
-	compiled := ctxmgr.Compile(previewEvents)
-	if compiled.MaxTokens <= 0 {
-		compiled.MaxTokens = config.R(wq)
+	return ctxmgr.Compile(previewEvents), results
+}
+
+func schemaNames(schemas []core.ToolSchema) []string {
+	names := make([]string, len(schemas))
+	for i, schema := range schemas {
+		names[i] = schema.Name
 	}
-	if compiled.Tools == nil {
-		compiled.Tools = a.tools.Schemas()
+	return names
+}
+
+func selectionForSchemas(schemas []core.ToolSchema) (tool.Selection, error) {
+	if schemas == nil {
+		return tool.AllSelection(), nil
 	}
-	return compiled, results
+	return tool.SelectionFromNames(schemaNames(schemas))
 }
 
 // Reload prepares a new head and waits for cache cost confirmation.
@@ -297,7 +345,12 @@ func (a *Agent) Reload(parent context.Context) (SessionOutcome, error) {
 	}
 	events := active.Events()
 	previous := ctxmgr.Compile(events)
-	candidate, err := rebuildHead(ctx, l, events, previous)
+	selection, err := selectionForSchemas(previous.Tools)
+	if err != nil {
+		return SessionOutcome{}, err
+	}
+	a.applyActiveDefaults(&previous, events)
+	candidate, err := rebuildHead(ctx, l, events, previous, selection.CatalogOrder())
 	if err != nil {
 		return SessionOutcome{}, err
 	}
@@ -326,10 +379,10 @@ func (a *Agent) Reload(parent context.Context) (SessionOutcome, error) {
 	return SessionOutcome{Committed: true, View: a.CurrentSession()}, nil
 }
 
-func rebuildHead(ctx context.Context, l Lifecycle, events []core.Event, previous core.Request) (LifecycleBuild, error) {
+func rebuildHead(ctx context.Context, l Lifecycle, events []core.Event, previous core.Request, selection tool.Selection) (LifecycleBuild, error) {
 	start, ok := firstStart(events)
 	if !ok || l.Rebuild == nil || !hasRecordedSettings(events) {
-		return l.Build(ctx)
+		return l.Build(ctx, selection)
 	}
 	ceiling := start.Ceiling
 	for _, event := range events {
@@ -340,7 +393,7 @@ func rebuildHead(ctx context.Context, l Lifecycle, events []core.Event, previous
 	return l.Rebuild(ctx, core.HeadSnapshot{
 		Wq: recordedWq(events, start), Ceiling: ceiling,
 		RequestSettings: &core.RequestSettings{Params: previous.Params, MaxTokens: previous.MaxTokens},
-	})
+	}, selection)
 }
 
 // Sessions lists the workspace sessions.
@@ -364,7 +417,7 @@ func (a *Agent) CurrentSession() SessionView {
 	defer a.mu.Unlock()
 	events := a.log.Events()
 	return SessionView{
-		ID: a.activeID, Model: a.activeModel, Quant: a.activeQuant, Wq: a.activeWq, Events: events,
+		ID: a.activeID, Model: a.activeModel, Quant: a.activeQuant, Wq: a.activeWq, Events: events, ToolNames: schemaNames(a.schemas),
 		HeadDiagnostics: latestHeadSnapshot(events).Diagnostics, HeadCap: a.options.Budget.HeadCap,
 		PromptCap: a.options.Budget.PromptCap, FoldTrigger: config.FoldTrigger(a.activeWq),
 	}
@@ -409,7 +462,8 @@ func (a *Agent) FinalSession() (SessionView, *PrefillEstimate) {
 	view := a.CurrentSession()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	req, _ := a.prepareResume(view.Events, view.Wq)
+	req, _ := prepareResume(view.Events)
+	a.applyActiveDefaults(&req, view.Events)
 	estimate, err := a.estimate(ctx, a.model, nil, req)
 	if err != nil || ctx.Err() != nil {
 		return view, nil
@@ -418,12 +472,14 @@ func (a *Agent) FinalSession() (SessionView, *PrefillEstimate) {
 }
 
 func (a *Agent) activate(log SessionHandle, candidate LifecycleBuild, wq int) {
+	a.mu.Lock()
 	if candidate.Activate != nil {
-		candidate.Activate(log)
-	} else if a.lifecycle.Activate != nil {
+		a.lifecycle.Activate = candidate.Activate
+	}
+	if a.lifecycle.Activate != nil {
 		a.lifecycle.Activate(log)
 	}
-	a.mu.Lock()
+	a.tools, a.schemas = candidate.Runner, candidate.Schemas
 	oldRate := a.lastPrefillRate
 	a.log, a.model, a.options = log, candidate.Model, candidate.Options
 	if candidate.SkillBodies != nil {
@@ -436,7 +492,6 @@ func (a *Agent) activate(log SessionHandle, candidate LifecycleBuild, wq int) {
 	a.foldCounts = make(map[string]int)
 	a.foldWarned = false
 	a.lastCache = core.Timings{}
-	a.schemas = a.tools.Schemas()
 	a.activeID, a.activeModel, a.activeQuant, a.activeWq = log.ID(), candidate.ModelName, candidate.Quant, wq
 	a.mu.Unlock()
 }

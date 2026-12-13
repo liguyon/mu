@@ -82,7 +82,7 @@ type Selection struct {
 func ParseSelection(list string) (Selection, error) {
 	switch list {
 	case "all":
-		return Selection{entries: catalog}, nil
+		return AllSelection(), nil
 	case "none":
 		return Selection{}, nil
 	}
@@ -101,10 +101,21 @@ func ParseSelection(list string) (Selection, error) {
 	if err != nil {
 		return Selection{}, err
 	}
-	slices.SortFunc(selection.entries, func(a, b catalogEntry) int {
+	return selection.CatalogOrder(), nil
+}
+
+// AllSelection enables every built-in tool in catalog order.
+func AllSelection() Selection {
+	return Selection{entries: catalog}
+}
+
+// CatalogOrder returns the same tools ordered for a fresh head.
+func (s Selection) CatalogOrder() Selection {
+	entries := slices.Clone(s.entries)
+	slices.SortFunc(entries, func(a, b catalogEntry) int {
 		return toolIndex(catalog, a.schema.name) - toolIndex(catalog, b.schema.name)
 	})
-	return selection, nil
+	return Selection{entries: entries}
 }
 
 // SelectionFromNames binds recorded tool names in their supplied order.

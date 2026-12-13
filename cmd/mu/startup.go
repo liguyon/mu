@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -121,8 +120,12 @@ type startupRuntime struct {
 }
 
 func startRuntime(ctx context.Context, workspace string, diagnostics io.Writer) (*startupRuntime, error) {
+	return startRuntimeWithSelection(ctx, workspace, diagnostics, tool.AllSelection())
+}
+
+func startRuntimeWithSelection(ctx context.Context, workspace string, diagnostics io.Writer, selection tool.Selection) (*startupRuntime, error) {
 	resolver := &startupResolver{}
-	build, runner, err := prepareRuntime(ctx, workspace, resolver, diagnostics, nil)
+	build, err := prepareRuntime(ctx, workspace, resolver, diagnostics, nil, selection.CatalogOrder())
 	if err != nil {
 		return nil, err
 	}
@@ -136,7 +139,7 @@ func startRuntime(ctx context.Context, workspace string, diagnostics io.Writer) 
 		return nil, errors.Join(fmt.Errorf("record session start: %w", err), current.Close())
 	}
 	build.Activate(current)
-	a := agent.New(build.Model, current, runner, policy.ForWorkspace(workspace), build.Options)
+	a := agent.New(build.Model, current, build.Runner, policy.ForWorkspace(workspace), build.Options)
 	a.ConfigureLifecycle(workspaceLifecycle(workspace, resolver, build.SkillBodies, build.Activate), current, build.ModelName, build.Quant, build.Start.Wq)
 	return &startupRuntime{
 		agent: a, workspace: workspace, model: build.ModelName, quant: build.Quant,
@@ -157,7 +160,7 @@ func startResumedRuntime(ctx context.Context, workspace, id string) (*startupRun
 	resolver := &startupResolver{}
 	lifecycle := workspaceLifecycle(workspace, resolver, captureSkillBodies(registry), activateResolver(resolver, registry))
 	options := agent.Options{IterationCap: cfg.IterationCap, ToolCallCap: cfg.ToolCallCap}
-	a, err := agent.StartResumed(ctx, id, lifecycle, tool.New(workspace, resolver), policy.ForWorkspace(workspace), options)
+	a, err := agent.StartResumed(ctx, id, lifecycle, policy.ForWorkspace(workspace), options)
 	if err != nil {
 		return nil, err
 	}
@@ -170,13 +173,16 @@ func workspaceLifecycle(workspace string, resolver *startupResolver, bodies func
 		Store:       workspaceSessionStore{workspace: workspace},
 		SkillBodies: bodies,
 		Activate:    activate,
-		Build: func(ctx context.Context) (agent.LifecycleBuild, error) {
-			fresh, _, err := prepareRuntime(ctx, workspace, resolver, io.Discard, nil)
-			return fresh, err
+		Build: func(ctx context.Context, selection tool.Selection) (agent.LifecycleBuild, error) {
+			return prepareRuntime(ctx, workspace, resolver, io.Discard, nil, selection)
 		},
-		Rebuild: func(ctx context.Context, recorded core.HeadSnapshot) (agent.LifecycleBuild, error) {
-			fresh, _, err := prepareRuntime(ctx, workspace, resolver, io.Discard, &recorded)
-			return fresh, err
+		Rebuild: func(ctx context.Context, recorded core.HeadSnapshot, selection tool.Selection) (agent.LifecycleBuild, error) {
+			return prepareRuntime(ctx, workspace, resolver, io.Discard, &recorded, selection)
+		},
+		Bind: func(selection tool.Selection) (agent.Tools, []core.ToolSchema, error) {
+			runner := tool.NewSelected(workspace, resolver, selection)
+			schemas, err := normalizeSchemas(runner.Schemas())
+			return runner, schemas, err
 		},
 		Probe: func(probeCtx context.Context) (agent.Model, string, string, int, error) {
 			currentCfg, cfgErr := config.Load()
@@ -212,45 +218,41 @@ func startupWindow(cfg config.Config, serverWindow int) (int, int, error) {
 	return 0, 0, fmt.Errorf("reported per-slot context window %d leaves working window %d after reserving reasoning budget %d; need at least %d raw tokens to leave the required %d-token working window (increase --ctx-size or use fewer slots)", serverWindow, window, reasoningBudget, neededWindow, config.MinimumWindow)
 }
 
-func prepareRuntime(ctx context.Context, workspace string, resolver *startupResolver, diagnostics io.Writer, recorded *core.HeadSnapshot) (agent.LifecycleBuild, *tool.Runner, error) {
+func prepareRuntime(ctx context.Context, workspace string, resolver *startupResolver, diagnostics io.Writer, recorded *core.HeadSnapshot, selection tool.Selection) (agent.LifecycleBuild, error) {
 	cfg, err := config.Load()
 	if err != nil {
-		return agent.LifecycleBuild{}, nil, err
+		return agent.LifecycleBuild{}, err
 	}
 	client := server.New(cfg.ServerURL)
 	propsCtx, cancel := context.WithTimeout(ctx, propsTimeout)
 	props, err := client.Props(propsCtx)
 	cancel()
 	if err != nil {
-		return agent.LifecycleBuild{}, nil, fmt.Errorf("connect to llama-server at %s: %w", cfg.ServerURL, err)
+		return agent.LifecycleBuild{}, fmt.Errorf("connect to llama-server at %s: %w", cfg.ServerURL, err)
 	}
 	if props.Window < config.MinimumWindow {
-		return agent.LifecycleBuild{}, nil, fmt.Errorf("per-slot context window %d is below the required %d; increase --ctx-size or use fewer slots", props.Window, config.MinimumWindow)
+		return agent.LifecycleBuild{}, fmt.Errorf("per-slot context window %d is below the required %d; increase --ctx-size or use fewer slots", props.Window, config.MinimumWindow)
 	}
 	settings, window, ceiling, err := sessionGeneration(cfg, props, recorded)
 	if err != nil {
-		return agent.LifecycleBuild{}, nil, err
+		return agent.LifecycleBuild{}, err
 	}
 	budget := ctxmgr.NewBudget(window)
 	params, completionLimit := settings.Params, settings.MaxTokens
 	reasoningEnabled := params.ReasoningBudget != nil
-	runner := tool.New(workspace, resolver)
-	req := core.Request{Params: params, Tools: runner.Schemas(), MaxTokens: completionLimit}
-	// Normalize schema values so startup and replay fingerprint the same JSON.
-	schemaData, err := json.Marshal(req.Tools)
+	runner := tool.NewSelected(workspace, resolver, selection)
+	schemas, err := normalizeSchemas(runner.Schemas())
 	if err != nil {
-		return agent.LifecycleBuild{}, nil, fmt.Errorf("encode tool schemas: %w", err)
+		return agent.LifecycleBuild{}, err
 	}
-	if err = json.Unmarshal(schemaData, &req.Tools); err != nil {
-		return agent.LifecycleBuild{}, nil, fmt.Errorf("normalize tool schemas: %w", err)
-	}
+	req := core.Request{Params: params, Tools: schemas, MaxTokens: completionLimit}
 	head, err := buildHead(ctx, client, workspace, req, diagnostics)
 	if err != nil {
-		return agent.LifecycleBuild{}, nil, err
+		return agent.LifecycleBuild{}, err
 	}
 	headLimit := config.HeadCap(window)
 	if head.tokens.total > headLimit {
-		return agent.LifecycleBuild{}, nil, fmt.Errorf("session head exceeds its token cap (%s)", head.tokens.report(headLimit))
+		return agent.LifecycleBuild{}, fmt.Errorf("session head exceeds its token cap (%s)", head.tokens.report(headLimit))
 	}
 	probe := req
 	probe.Messages = []core.Message{{Role: core.RoleSystem, Content: head.system}, {Role: core.RoleUser, Content: startupProbeInput}}
@@ -263,7 +265,7 @@ func prepareRuntime(ctx context.Context, workspace string, resolver *startupReso
 	timings, err := startupProbe(probeCtx, client, probe, reasoningEnabled)
 	cancelProbe()
 	if err != nil {
-		return agent.LifecycleBuild{}, nil, fmt.Errorf("startup probe: %w", err)
+		return agent.LifecycleBuild{}, fmt.Errorf("startup probe: %w", err)
 	}
 	start := &core.SessionStart{Head: head.system, ToolSchemaHash: head.schemaHash, ToolSchemas: req.Tools,
 		Diagnostics:     head.tokens.diagnostics(head.index),
@@ -272,9 +274,10 @@ func prepareRuntime(ctx context.Context, workspace string, resolver *startupReso
 	options := agent.Options{Params: params, Budget: budget, MaxTokens: completionLimit, IterationCap: cfg.IterationCap,
 		ToolCallCap: cfg.ToolCallCap, InitialPrefillRate: timings.PrefillPerSec}
 	return agent.LifecycleBuild{Start: start, Options: options, Model: client, ModelName: props.Model, Quant: props.Quant,
+		Runner: runner, Schemas: schemas,
 		HeadReport:  fmt.Sprintf("Session head (%s)", head.tokens.report(headLimit)),
 		SkillBodies: captureSkillBodies(head.skills),
-		Activate:    activateResolver(resolver, head.skills)}, runner, nil
+		Activate:    activateResolver(resolver, head.skills)}, nil
 }
 
 func sessionGeneration(cfg config.Config, props server.Props, recorded *core.HeadSnapshot) (core.RequestSettings, int, int, error) {

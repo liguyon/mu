@@ -143,9 +143,13 @@ func newAgent(tools Tools, policy Policy, options Options) *Agent {
 	if options.ToolCallCap <= 0 {
 		options.ToolCallCap = config.Defaults().ToolCallCap
 	}
+	var schemas []core.ToolSchema
+	if tools != nil {
+		schemas = tools.Schemas()
+	}
 	return &Agent{
 		tools: tools, policy: policy, options: options,
-		events: make(chan Event, 1), schemas: tools.Schemas(),
+		events: make(chan Event, 1), schemas: schemas,
 		lastPrefillRate: options.InitialPrefillRate,
 		foldCounts:      make(map[string]int),
 	}

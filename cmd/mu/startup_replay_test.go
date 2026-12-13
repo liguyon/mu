@@ -7,10 +7,13 @@ import (
 	"io"
 	"net/http"
 	"reflect"
+	"slices"
 	"testing"
 
+	"github.com/liguyon/mu/internal/agent"
 	"github.com/liguyon/mu/internal/core"
 	"github.com/liguyon/mu/internal/ctxmgr"
+	"github.com/liguyon/mu/internal/tool"
 )
 
 func TestStartupRecordsAReplayableToolHead(t *testing.T) {
@@ -39,4 +42,111 @@ func TestStartupRecordsAReplayableToolHead(t *testing.T) {
 	if hash := fmt.Sprintf("%x", sha256.Sum256(encoded)); hash != start.ToolSchemaHash {
 		t.Errorf("replayed tool schema hash = %q, want startup hash %q", hash, start.ToolSchemaHash)
 	}
+}
+
+func TestStartupSelectionOrder(t *testing.T) {
+	server, requests := serveStartupRequests(t, "", 32768, http.StatusOK, probeFinish)
+	setStartupRequestConfig(t, server.URL, "", 32768, nil)
+	want := []string{"read", "grep", "glob"}
+	var fingerprint string
+	for _, list := range []string{"glob,read,grep", "grep,glob,read"} {
+		workspace := t.TempDir()
+		runtime, err := startRuntimeWithSelection(t.Context(), workspace, io.Discard, parseTestSelection(t, list))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { checkRuntimeClose(t, runtime) })
+		record, ok := readStartupEvents(t, workspace)[0].(*core.SessionStart)
+		if !ok {
+			t.Fatal("missing startup record")
+		}
+		if fingerprint != "" && fingerprint != record.ToolSchemaHash {
+			t.Fatalf("permuted selection changed fingerprint: %q to %q", fingerprint, record.ToolSchemaHash)
+		}
+		fingerprint = record.ToolSchemaHash
+		for i, schema := range record.ToolSchemas {
+			if i >= len(want) || schema.Name != want[i] {
+				t.Fatalf("recorded tool %d = %q, want %v", i, schema.Name, want)
+			}
+		}
+		if len(record.ToolSchemas) != len(want) {
+			t.Fatalf("recorded %d schemas, want %d", len(record.ToolSchemas), len(want))
+		}
+		checkToolNames(t, runtime.agent.CurrentSession().ToolNames, want)
+		submitLifecycleTurn(t, runtime.agent)
+		// Measurement also renders the core alone and each prefix of the selection.
+		var fullRenders, completions int
+		for len(requests) > 0 {
+			req := <-requests
+			switch {
+			case req.path == "/apply-template" && len(req.request.Tools) == len(want):
+				fullRenders++
+			case req.path == "/v1/chat/completions":
+				completions++
+			default:
+				continue
+			}
+			checkToolNames(t, wireToolNames(t, req.request.headRequest), want)
+		}
+		if fullRenders < 3 || completions != 2 {
+			t.Fatalf("observed %d full renders and %d completions", fullRenders, completions)
+		}
+		inherited, err := runtime.agent.New(t.Context())
+		if err != nil || !inherited.Committed {
+			t.Fatalf("inherited session: %+v, %v", inherited, err)
+		}
+		checkToolNames(t, inherited.View.ToolNames, want)
+		explicit, err := runtime.agent.NewWithSelection(t.Context(), parseTestSelection(t, "edit"))
+		if err != nil || !explicit.Committed {
+			t.Fatalf("explicit session: %+v, %v", explicit, err)
+		}
+		checkToolNames(t, explicit.View.ToolNames, []string{"edit"})
+		for len(requests) > 0 {
+			<-requests
+		}
+	}
+}
+
+func parseTestSelection(t *testing.T, list string) tool.Selection {
+	t.Helper()
+	selection, err := tool.ParseSelection(list)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return selection
+}
+
+func checkRuntimeClose(t *testing.T, runtime *startupRuntime) {
+	t.Helper()
+	if err := runtime.agent.Close(); err != nil {
+		t.Error(err)
+	}
+}
+
+func checkToolNames(t *testing.T, got, want []string) {
+	t.Helper()
+	if !slices.Equal(got, want) {
+		t.Fatalf("tools = %v, want %v", got, want)
+	}
+}
+
+func wireToolNames(t *testing.T, req headRequest) []string {
+	t.Helper()
+	names := make([]string, len(req.Tools))
+	for i, raw := range req.Tools {
+		var item turnTool
+		if err := json.Unmarshal(raw, &item); err != nil {
+			t.Fatal(err)
+		}
+		names[i] = item.Function.Name
+	}
+	return names
+}
+
+func submitLifecycleTurn(t *testing.T, a *agent.Agent) {
+	t.Helper()
+	if err := a.Submit(agent.Input{Text: "continue"}); err != nil {
+		t.Fatal(err)
+	}
+	finishTurn(t, a)
 }

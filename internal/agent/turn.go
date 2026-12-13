@@ -87,7 +87,7 @@ func (a *Agent) iterate(ctx context.Context, state *turnState) turnStop {
 	budget := a.options.Budget
 	events := a.log.Events()
 	req := ctxmgr.Compile(events)
-	applyRequestDefaults(&req, events, a.options.Params, a.options.MaxTokens, budget.Reserve, a.schemas)
+	a.applyActiveDefaults(&req, events)
 	a.events <- State{Activity: "generating"}
 	pieces, err := a.countRequest(ctx, req)
 	if err != nil {
@@ -116,7 +116,7 @@ func (a *Agent) iterate(ctx context.Context, state *turnState) turnStop {
 			working = append(working, &fold)
 			folds = append(folds, fold)
 			candidate := ctxmgr.Compile(working)
-			applyRequestDefaults(&candidate, working, a.options.Params, a.options.MaxTokens, budget.Reserve, a.schemas)
+			a.applyActiveDefaults(&candidate, working)
 			pieces, err = a.countRequest(ctx, candidate)
 			if err != nil {
 				return modelFailure(ctx, TokenCountError, err)
@@ -178,16 +178,16 @@ func (a *Agent) iterate(ctx context.Context, state *turnState) turnStop {
 	return a.handleCompletion(ctx, completion, state, req.MaxTokens)
 }
 
-func applyRequestDefaults(req *core.Request, events []core.Event, params core.Params, maxTokens, reserve int, schemas []core.ToolSchema) {
+func (a *Agent) applyActiveDefaults(req *core.Request, events []core.Event) {
 	if !hasRecordedSettings(events) {
-		req.Params = params
-		req.MaxTokens = maxTokens
+		req.Params = a.options.Params
+		req.MaxTokens = a.options.MaxTokens
 		if req.MaxTokens <= 0 {
-			req.MaxTokens = reserve
+			req.MaxTokens = a.options.Budget.Reserve
 		}
 	}
 	if req.Tools == nil {
-		req.Tools = schemas
+		req.Tools = a.schemas
 	}
 }
 
