@@ -30,10 +30,11 @@ type skillBodyResult struct {
 }
 
 func (m *model) onInputKey(key tea.KeyPressMsg) tea.Cmd {
-	if m.onCompletionKey(key.Keystroke()) {
+	stroke := key.Keystroke()
+	if m.useCompletion(stroke) {
 		return nil
 	}
-	switch key.Keystroke() {
+	switch stroke {
 	case "ctrl+d":
 		if len(m.input.text) == 0 {
 			return m.quit()
@@ -66,12 +67,29 @@ func (m *model) submit() tea.Cmd {
 	if trimmed == "/quit" {
 		return m.quit()
 	}
+	if _, switching := m.interaction.(*modelSwitch); switching {
+		m.modelStatus = "Model preparation is underway"
+		return nil
+	}
+	name, args, _ := splitSkillInvocation(strings.TrimLeftFunc(input, unicode.IsSpace))
+	if name == "model" {
+		m.clearPrompt()
+		return m.startModelCatalog(strings.TrimLeftFunc(args, unicode.IsSpace))
+	}
+	if _, loading := m.interaction.(*modelCatalogLookup); loading {
+		return nil
+	}
+	m.modelStatus = ""
 	if s := m.startup; s != nil {
 		if s.attempt != nil || s.phase == loadingModel {
 			m.transcript.addTrace("info", "Model preparation is underway")
 		}
 		return nil
 	}
+	return m.submitReady(input, trimmed)
+}
+
+func (m *model) submitReady(input, trimmed string) tea.Cmd {
 	switch trimmed {
 	case "":
 		return nil
@@ -94,6 +112,13 @@ func (m *model) submit() tea.Cmd {
 }
 
 func (m *model) quit() tea.Cmd {
+	m.quitting = true
+	switch op := m.interaction.(type) {
+	case *modelCatalogLookup:
+		op.cancel()
+	case *modelSwitch:
+		op.cancel()
+	}
 	if m.startup != nil {
 		m.stopStartup("")
 	}

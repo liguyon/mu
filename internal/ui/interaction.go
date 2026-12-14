@@ -33,6 +33,14 @@ func (m *model) isEditing() bool {
 	return ok
 }
 
+func (m *model) canEditPrompt() bool {
+	switch m.interaction.(type) {
+	case editing, *modelCatalogLookup, *modelSwitch:
+		return true
+	}
+	return false
+}
+
 func (m *model) startOperation(acceptsConfirmation bool, run func(context.Context, *runningOperation) tea.Msg) tea.Cmd {
 	ctx, cancel := context.WithCancel(m.ctx)
 	op := &runningOperation{cancel: cancel, acceptsConfirmation: acceptsConfirmation}
@@ -53,7 +61,13 @@ func (m *model) finishOperation(owner *runningOperation) bool {
 func (m *model) interruptInteraction() {
 	switch state := m.interaction.(type) {
 	case editing:
+		m.modelStatus = ""
 		m.clearPrompt()
+	case *modelCatalogLookup:
+		m.dismissModelCatalog(state)
+	case *modelSwitch:
+		state.canceled = true
+		state.cancel()
 	case *skillInvocation:
 		m.interaction = editing{}
 	case *sessionPicker:
@@ -78,14 +92,14 @@ func (m *model) routeInput(msg tea.Msg) tea.Cmd {
 	key, isKey := msg.(tea.KeyPressMsg)
 	paste, isPaste := msg.(tea.PasteMsg)
 	switch state := m.interaction.(type) {
-	case editing:
+	case editing, *modelCatalogLookup, *modelSwitch:
 		var cmd tea.Cmd
 		if isKey {
 			cmd = m.onInputKey(key)
 		} else if isPaste {
 			m.pastePrompt(paste.Content)
 		}
-		if cmd == nil && m.isEditing() && m.startup == nil {
+		if cmd == nil && m.isEditing() {
 			return m.refreshCompletion()
 		}
 		return cmd

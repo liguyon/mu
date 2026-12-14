@@ -32,9 +32,9 @@ func TestCompletionMatchesWhileLookupIsPending(t *testing.T) {
 	d.shows("/new")
 	d.hides("Skills")
 	d.model, _ = d.model.Update(runCommand(t, lookup))
-	d.shows("› /new")
+	d.shows("› /model")
 	d.hides("Skills", "/alpha", "/beta")
-	for range 5 {
+	for range 6 {
 		d.key(tea.KeyDown, 0)
 	}
 	d.shows("Skills", "› /alpha")
@@ -50,14 +50,14 @@ func TestCompletionMatchesWhileLookupIsPending(t *testing.T) {
 	d.shows("Skills", "› /alpha")
 	d.hides("/beta", "/new")
 	broaderLookup := d.key(tea.KeyBackspace, 0)
-	d.shows("› /new")
+	d.shows("› /model")
 	d.hides("/alpha", "/beta")
 
 	entries = []skill.Entry{{Name: "amber"}}
 	narrowerResult := runCommand(t, lookup)
 	entries = []skill.Entry{{Name: "alpha"}, {Name: "bravo"}}
 	d.model, _ = d.model.Update(runCommand(t, broaderLookup))
-	for range 6 {
+	for range 7 {
 		d.key(tea.KeyDown, 0)
 	}
 	d.shows("/alpha", "› /bravo")
@@ -88,7 +88,7 @@ func TestCompletionRefreshPreservesSelection(t *testing.T) {
 	lookupErr = errors.New("skill lookup failed")
 	entries = nil
 	lookup = d.key(tea.KeyBackspace, 0)
-	for range 6 {
+	for range 7 {
 		d.key(tea.KeyDown, 0)
 	}
 	d.shows("› /alpha")
@@ -146,7 +146,7 @@ func TestCompletionDescriptionsAlign(t *testing.T) {
 	d.hides(widest)
 	column := ansi.StringWidth(widest) + 3
 	checkRow("/new", column, "Start a new session")
-	for range 6 {
+	for range 7 {
 		d.key(tea.KeyDown, 0)
 	}
 	checkRow("/alpha", column, "Project guide")
@@ -168,12 +168,12 @@ func TestCompletionSelectionSurvivesResize(t *testing.T) {
 	})
 	initial := d.model.View().Cursor.Y
 	d.typeText("/")
-	d.shows("› /new", "Start a new session")
+	d.shows("› /model", "Choose a model", "Start a new session")
 	d.hides("Duplicate", "/zip")
 	if got := d.model.View().Cursor.Y; got != initial {
 		t.Errorf("cursor row with menu = %d, want %d", got, initial)
 	}
-	for range 7 {
+	for range 8 {
 		d.key(tea.KeyDown, 0)
 	}
 	var menu []string

@@ -272,6 +272,7 @@ func BuiltinEntries() []Entry {
 		{Name: "new", Description: "Start a new session"},
 		{Name: "quit", Description: "Quit mu"},
 		{Name: "reload", Description: "Reload the session head"},
+		{Name: "model", Description: "Choose a model"},
 		{Name: "resume", Description: "Resume a session"},
 		{Name: "stats", Description: "Show token usage and session statistics"},
 	}

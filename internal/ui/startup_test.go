@@ -39,8 +39,8 @@ func TestStartupPreservesDraftUntilExplicitSubmit(t *testing.T) {
 	a := &startupTestAgent{events: make(chan agent.Event, 1)}
 	activations := 0
 	m := newStartupModel(t.Context(), "", startupTestID, Startup{
-		WaitReady: func(context.Context) error { return nil },
-		Check: func(context.Context) (PreparedStartup, error) {
+		WaitReady: func(context.Context, string) error { return nil },
+		Check: func(context.Context, string) (PreparedStartup, error) {
 			return testPreparedStartup(a, &activations), nil
 		},
 	})
@@ -80,14 +80,14 @@ func TestStartupRetryDiscardsCanceledSuccess(t *testing.T) {
 	a := &startupTestAgent{}
 	attempts, activations := 0, 0
 	m := newStartupModel(t.Context(), "", startupTestID, Startup{
-		WaitReady: func(context.Context) error {
+		WaitReady: func(context.Context, string) error {
 			attempts++
 			if attempts == 1 {
 				return errors.New("router refused to load")
 			}
 			return nil
 		},
-		Check: func(context.Context) (PreparedStartup, error) {
+		Check: func(context.Context, string) (PreparedStartup, error) {
 			return testPreparedStartup(a, &activations), nil
 		},
 	})
@@ -118,8 +118,8 @@ func TestStartupQuitCancelsPreparation(t *testing.T) {
 		a := &startupTestAgent{}
 		activations := 0
 		m := newStartupModel(t.Context(), "", startupTestID, Startup{
-			WaitReady: func(context.Context) error { return nil },
-			Check: func(context.Context) (PreparedStartup, error) {
+			WaitReady: func(context.Context, string) error { return nil },
+			Check: func(context.Context, string) (PreparedStartup, error) {
 				return testPreparedStartup(a, &activations), nil
 			},
 		})
@@ -150,7 +150,7 @@ func TestStartupDrawsBeforeReadiness(t *testing.T) {
 	defer cancel()
 	var drew atomic.Bool
 	ready := make(chan bool, 1)
-	m := newStartupModel(ctx, "", startupTestID, Startup{WaitReady: func(ctx context.Context) error {
+	m := newStartupModel(ctx, "", startupTestID, Startup{WaitReady: func(ctx context.Context, _ string) error {
 		ready <- drew.Load()
 		<-ctx.Done()
 		return ctx.Err()
@@ -180,7 +180,7 @@ func TestRunModelQuitsWithoutAnActiveAgent(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	m := newStartupModel(ctx, "", startupTestID, Startup{WaitReady: func(ctx context.Context) error {
+	m := newStartupModel(ctx, "", startupTestID, Startup{WaitReady: func(ctx context.Context, _ string) error {
 		<-ctx.Done()
 		return ctx.Err()
 	}})

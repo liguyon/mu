@@ -38,7 +38,33 @@ func (m *model) activityLabel() string {
 	return m.activity
 }
 
+func (m *model) hasModelStatus() bool {
+	switch m.interaction.(type) {
+	case *modelCatalogLookup, *modelSwitch:
+		return true
+	}
+	return m.modelStatus != "" || m.startup != nil
+}
+
 func (m *model) activityLine() string {
+	switch op := m.interaction.(type) {
+	case *modelCatalogLookup:
+		return "Reading model catalog"
+	case *modelSwitch:
+		label := "Preparing model"
+		if op.canceled {
+			label = "Canceling model preparation"
+		} else if m.modelStatus != "" {
+			label = m.modelStatus
+		}
+		return label + " · " + oneLineModelText(op.id)
+	}
+	if m.modelStatus != "" {
+		return m.modelStatus
+	}
+	if m.startup != nil && m.startup.phase == "" {
+		return "Choose a model with /model"
+	}
 	label := m.activityLabel()
 	if m.activityClock == nil || (m.startup != nil && m.startup.attempt == nil) {
 		return label

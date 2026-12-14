@@ -108,6 +108,68 @@ func TestDelegatedRouterSelectionNeeded(t *testing.T) {
 	checkNoStartupSession(t, workspace)
 }
 
+func TestInteractiveRouterDiscovery(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		status      string
+		otherStatus string
+		configured  string
+		want        string
+	}{
+		{name: "zero loaded", status: "unloaded", otherStatus: "loading"},
+		{name: "multiple loaded", status: "loaded", otherStatus: "loaded"},
+		{name: "sole loaded", status: "loaded", otherStatus: "unloaded", want: fixtureModelID},
+		{name: "configured", status: "loaded", otherStatus: "loaded", configured: fixtureModelID, want: fixtureModelID},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			workspace := t.TempDir()
+			t.Chdir(workspace)
+			var requests atomic.Int64
+			model := identityModelHandler(t, &requests, 32768)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.RequestURI {
+				case "/props":
+					writeResponse(t, w, "application/json", `{"role":"router"}`)
+				case "/models":
+					writeResponse(t, w, "application/json", fmt.Sprintf(
+						`{"data":[{"id":%q,"status":{"value":%q}},{"id":%q,"status":{"value":%q}}]}`,
+						fixtureModelID, tc.status, otherModelID, tc.otherStatus))
+				default:
+					model.ServeHTTP(w, r)
+				}
+			}))
+			defer srv.Close()
+			if tc.configured == "" {
+				setStartupConfig(t, srv.URL)
+			} else {
+				setStartupConfig(t, srv.URL, fmt.Sprintf("model = %q\n", tc.configured))
+			}
+			discovered, dir, selection, err := discoverInteractive(t.Context(), nil)
+			if err != nil || discovered.id != tc.want {
+				t.Fatalf("interactive ID = %q, err = %v; want %q", discovered.id, err, tc.want)
+			}
+			startup := discovered.startup(dir, selection, func(*startupRuntime) {})
+			if len(startup.Models) != 2 || startup.Models[0].ID != fixtureModelID || startup.Models[1].Status != tc.otherStatus {
+				t.Fatalf("picker catalog = %+v", startup.Models)
+			}
+			checkNoStartupSession(t, workspace)
+			if requests.Load() != 0 {
+				t.Fatal("model-specific checks ran during discovery")
+			}
+			if discovered.id == "" {
+				return
+			}
+			if err := startup.WaitReady(t.Context(), discovered.id); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := startup.Check(t.Context(), discovered.id); err != nil || requests.Load() == 0 {
+				t.Fatalf("selected model was not checked: %v", err)
+			}
+			checkNoStartupSession(t, workspace)
+		})
+	}
+}
+
 func serveIdentityRouter(t *testing.T, requests *atomic.Int64, window int) string {
 	t.Helper()
 	srv := httptest.NewServer(routerFixture(t, identityModelHandler(t, requests, window), fixtureModelID, otherModelID))
@@ -293,7 +355,7 @@ func checkSessionModel(t *testing.T, view agent.SessionView) {
 	if !ok {
 		t.Fatalf("first event = %T; want session start", view.Events[0])
 	}
-	if start.Model != fixtureModelID || view.Model != fixtureModelAlias || view.Quant != "IQ4_XS" {
+	if start.Model != fixtureModelID || view.ModelID != fixtureModelID || view.Model != fixtureModelAlias || view.Quant != "IQ4_XS" {
 		t.Errorf("session model ID = %q, alias = %q, quant = %q", start.Model, view.Model, view.Quant)
 	}
 }

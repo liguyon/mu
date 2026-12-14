@@ -9,8 +9,10 @@ import (
 
 // Startup supplies the model preparation phases to the terminal.
 type Startup struct {
-	WaitReady func(context.Context) error
-	Check     func(context.Context) (PreparedStartup, error)
+	Catalog   func(context.Context) ([]ModelEntry, error)
+	WaitReady func(context.Context, string) error
+	Check     func(context.Context, string) (PreparedStartup, error)
+	Models    []ModelEntry
 }
 
 // PreparedStartup carries diagnostics and a session activation that runs in Update.
@@ -26,9 +28,11 @@ const (
 )
 
 type startupState struct {
-	Startup
-	attempt *startupAttempt
-	phase   string
+	waitReady func(context.Context, string) error
+	check     func(context.Context, string) (PreparedStartup, error)
+	attempt   *startupAttempt
+	id        string
+	phase     string
 }
 
 type startupAttempt struct {
@@ -50,8 +54,14 @@ type startupResult struct {
 }
 
 func newStartupModel(ctx context.Context, workspace, id string, startup Startup) *model {
-	m := newModel(ctx, nil, FooterInfo{Workspace: workspace, Model: id}, nil)
-	m.startup = &startupState{Startup: startup, phase: loadingModel}
+	m := newModel(ctx, nil, FooterInfo{Workspace: workspace, Model: oneLineModelText(id)}, nil)
+	m.catalog = startup.Catalog
+	m.startup = &startupState{waitReady: startup.WaitReady, check: startup.Check, id: id}
+	if id == "" {
+		m.openModelPicker(startup.Models)
+	} else {
+		m.startup.phase = loadingModel
+	}
 	return m
 }
 
@@ -63,14 +73,16 @@ func RunStartup(ctx context.Context, workspace, id string, startup Startup) erro
 
 func (m *model) beginStartup() tea.Cmd {
 	s := m.startup
-	if s == nil || s.attempt != nil || s.phase == "" {
+	if s == nil || s.attempt != nil || s.id == "" || !m.isEditing() {
 		return nil
 	}
 	ctx, cancel := context.WithCancel(m.ctx)
 	owner := &startupAttempt{ctx: ctx, cancel: cancel}
 	s.attempt, s.phase = owner, loadingModel
+	m.modelStatus = ""
+	id, wait := s.id, s.waitReady
 	return func() tea.Msg {
-		return readinessResult{owner: owner, err: s.WaitReady(ctx)}
+		return readinessResult{owner: owner, err: wait(ctx, id)}
 	}
 }
 
@@ -84,8 +96,9 @@ func (m *model) finishReadiness(result readinessResult) tea.Cmd {
 	}
 	s := m.startup
 	s.phase = checkingModel
+	id, check := s.id, s.check
 	return func() tea.Msg {
-		prepared, err := s.Check(result.owner.ctx)
+		prepared, err := check(result.owner.ctx, id)
 		return startupResult{owner: result.owner, prepared: prepared, err: err}
 	}
 }

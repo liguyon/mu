@@ -25,6 +25,7 @@ type SessionInfo struct {
 type SessionView struct {
 	ID              string
 	Model           string
+	ModelID         string
 	Quant           string
 	HeadDiagnostics *core.HeadDiagnostics
 	Events          []core.Event
@@ -149,7 +150,12 @@ func (a *Agent) snapshotState() (SessionHandle, string) {
 
 // New creates and activates a fresh session while idle and reports the committed view and head budget.
 func (a *Agent) New(parent context.Context) (SessionOutcome, error) {
-	return a.newSession(parent, nil)
+	return a.newSession(parent, nil, nil)
+}
+
+// SwitchModel prepares the exact model ID and activates a fresh session with the active tools.
+func (a *Agent) SwitchModel(parent context.Context, id string) (SessionOutcome, error) {
+	return a.newSession(parent, &id, nil)
 }
 
 // ToolSelection is a validated set of tools for a fresh session.
@@ -166,37 +172,52 @@ func ValidateToolSelection(list string) (ToolSelection, error) {
 
 // NewWithSelection creates a fresh session with the supplied validated tools.
 func (a *Agent) NewWithSelection(parent context.Context, selection ToolSelection) (SessionOutcome, error) {
-	return a.newSession(parent, &selection)
+	return a.newSession(parent, nil, &selection)
 }
 
-func (a *Agent) newSession(parent context.Context, selection *ToolSelection) (SessionOutcome, error) {
+func (a *Agent) newSession(parent context.Context, switchID *string, selection *ToolSelection) (SessionOutcome, error) {
 	ctx, finish, err := a.beginLifecycle(parent)
 	if err != nil {
 		return SessionOutcome{}, err
 	}
 	defer finish()
+	active, modelID := a.snapshotState()
+	if switchID != nil {
+		if *switchID == modelID {
+			return SessionOutcome{}, nil
+		}
+		modelID = *switchID
+	}
 	l := a.lifecycleConfig()
 	if l.Build == nil || l.Store == nil {
 		return SessionOutcome{}, errors.New("session lifecycle is unavailable")
 	}
-	active, modelID := a.snapshotState()
-	selected := tool.AllSelection()
-	if selection != nil {
-		selected = *selection
-	} else if active != nil {
-		selected, err = selectionForSchemas(ctxmgr.Compile(active.Events()).Tools)
-		if err != nil {
-			return SessionOutcome{}, err
-		}
+	selected, err := freshSessionSelection(active, selection)
+	if err != nil {
+		return SessionOutcome{}, err
 	}
 	candidate, err := l.Build(ctx, modelID, selected.CatalogOrder())
 	if err != nil {
 		return SessionOutcome{}, err
 	}
+	return a.commitFreshSession(ctx, l.Store, active, candidate)
+}
+
+func freshSessionSelection(active SessionHandle, selection *ToolSelection) (ToolSelection, error) {
+	if selection != nil {
+		return *selection, nil
+	}
+	if active != nil {
+		return selectionForSchemas(ctxmgr.Compile(active.Events()).Tools)
+	}
+	return tool.AllSelection(), nil
+}
+
+func (a *Agent) commitFreshSession(ctx context.Context, store SessionStore, active SessionHandle, candidate LifecycleBuild) (SessionOutcome, error) {
 	if ctx.Err() != nil {
 		return SessionOutcome{}, ctx.Err()
 	}
-	log, err := l.Store.Create()
+	log, err := store.Create()
 	if err != nil {
 		return SessionOutcome{}, err
 	}
@@ -284,7 +305,7 @@ func (a *Agent) resume(parent context.Context, id string, confirm bool) (_ Sessi
 		return SessionOutcome{}, fmt.Errorf("validate resume window for model %q: %w", start.Model, windowErr)
 	}
 	estimateCtx, cancelEstimate := context.WithTimeout(ctx, 30*time.Second)
-	estimate, err := a.estimate(estimateCtx, model, nil, compiled)
+	estimate, err := a.estimate(estimateCtx, start.Model, model, nil, compiled)
 	cancelEstimate()
 	if err != nil {
 		return SessionOutcome{}, fmt.Errorf("estimate resume prefill for model %q: %w", start.Model, err)
@@ -389,7 +410,7 @@ func (a *Agent) Reload(parent context.Context) (SessionOutcome, error) {
 	if len(previous.Messages) > 0 {
 		next.Messages = append(next.Messages, previous.Messages[1:]...)
 	}
-	estimate, err := a.estimate(ctx, candidate.Model, &previous, next)
+	estimate, err := a.estimate(ctx, modelID, candidate.Model, &previous, next)
 	if err != nil {
 		return SessionOutcome{}, err
 	}
@@ -447,7 +468,7 @@ func (a *Agent) CurrentSession() SessionView {
 	defer a.mu.Unlock()
 	events := a.log.Events()
 	return SessionView{
-		ID: a.activeID, Model: a.activeModelAlias, Quant: a.activeQuant, Wq: a.activeWq, Events: events, ToolNames: schemaNames(a.schemas),
+		ID: a.activeID, Model: a.activeModelAlias, ModelID: a.activeModelID, Quant: a.activeQuant, Wq: a.activeWq, Events: events, ToolNames: schemaNames(a.schemas),
 		HeadDiagnostics: latestHeadSnapshot(events).Diagnostics, HeadCap: a.options.Budget.HeadCap,
 		PromptCap: a.options.Budget.PromptCap, FoldTrigger: config.FoldTrigger(a.activeWq),
 	}
@@ -494,7 +515,7 @@ func (a *Agent) FinalSession() (SessionView, *PrefillEstimate) {
 	defer cancel()
 	req, _ := prepareResume(view.Events)
 	a.applyActiveDefaults(&req, view.Events)
-	estimate, err := a.estimate(ctx, a.model, nil, req)
+	estimate, err := a.estimate(ctx, view.ModelID, a.model, nil, req)
 	if err != nil || ctx.Err() != nil {
 		return view, nil
 	}
@@ -510,15 +531,18 @@ func (a *Agent) activate(log SessionHandle, candidate LifecycleBuild, wq int) {
 		a.lifecycle.Activate(log)
 	}
 	a.tools, a.schemas = candidate.Runner, candidate.Schemas
-	oldRate := a.lastPrefillRate
+	rate := a.lastPrefillRate
+	if candidate.Start.Model != a.activeModelID {
+		rate = candidate.Options.InitialPrefillRate
+	}
 	a.log, a.model, a.options = log, candidate.Model, candidate.Options
 	if candidate.SkillBodies != nil {
 		a.statsSkillBodies = candidate.SkillBodies
 	}
 	if a.options.InitialPrefillRate <= 0 {
-		a.options.InitialPrefillRate = oldRate
+		a.options.InitialPrefillRate = rate
 	}
-	a.lastPrefillRate = oldRate
+	a.lastPrefillRate = rate
 	a.foldCounts = make(map[string]int)
 	a.foldWarned = false
 	a.lastCache = core.Timings{}
@@ -527,7 +551,7 @@ func (a *Agent) activate(log SessionHandle, candidate LifecycleBuild, wq int) {
 	a.mu.Unlock()
 }
 
-func (a *Agent) estimate(ctx context.Context, model Model, previous *core.Request, next core.Request) (PrefillEstimate, error) {
+func (a *Agent) estimate(ctx context.Context, modelID string, model Model, previous *core.Request, next core.Request) (PrefillEstimate, error) {
 	var old []core.Piece
 	var err error
 	if previous != nil {
@@ -546,7 +570,10 @@ func (a *Agent) estimate(ctx context.Context, model Model, previous *core.Reques
 	}
 	estimate := PrefillEstimate{Tokens: tokens}
 	a.mu.Lock()
-	rate := a.lastPrefillRate
+	var rate float64
+	if modelID == a.activeModelID {
+		rate = a.lastPrefillRate
+	}
 	a.mu.Unlock()
 	if tokens == 0 {
 		seconds := 0.0

@@ -224,7 +224,8 @@ func (m *model) applySession(action sessionAction, view agent.SessionView, headR
 		m.transcript.replaceSession(view.Events, headReport)
 	}
 	m.transcript.reportTools(view.ToolNames)
-	m.footer.info.Model, m.footer.info.Quant, m.footer.info.Wq = view.Model, view.Quant, view.Wq
+	m.footer.info.Model, m.footer.info.ModelID = view.Model, view.ModelID
+	m.footer.info.Quant, m.footer.info.Wq = view.Quant, view.Wq
 	if view.PromptCap > 0 {
 		m.footer.info.PromptCap = view.PromptCap
 	}

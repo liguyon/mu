@@ -13,7 +13,9 @@ import (
 	"syscall"
 
 	"github.com/liguyon/mu/internal/agent"
+	"github.com/liguyon/mu/internal/config"
 	"github.com/liguyon/mu/internal/core"
+	"github.com/liguyon/mu/internal/server"
 	"github.com/liguyon/mu/internal/tool"
 	"github.com/liguyon/mu/internal/ui"
 )
@@ -63,14 +65,9 @@ func run(args []string) error {
 		return err
 	}
 	var active *startupRuntime
-	uiErr := ui.RunStartup(ctx, workspace, target.id, ui.Startup{
-		WaitReady: target.client.WaitReady,
-		Check: func(ctx context.Context) (ui.PreparedStartup, error) {
-			return prepareInteractive(ctx, target, workspace, selection, func(rt *startupRuntime) {
-				active = rt
-			})
-		},
-	})
+	uiErr := ui.RunStartup(ctx, workspace, target.id, target.startup(workspace, selection, func(rt *startupRuntime) {
+		active = rt
+	}))
 	if active == nil {
 		return uiErr
 	}
@@ -79,17 +76,55 @@ func run(args []string) error {
 	return reportSessionExit(os.Stderr, view, estimate, uiErr)
 }
 
-func discoverInteractive(ctx context.Context, args []string) (startupTarget, string, tool.Selection, error) {
+type interactiveTarget struct {
+	id      string
+	catalog []server.CatalogModel
+	cfg     config.Config
+}
+
+func discoverInteractive(ctx context.Context, args []string) (interactiveTarget, string, tool.Selection, error) {
 	selection, err := interactiveSelection(args)
 	if err != nil {
-		return startupTarget{}, "", tool.Selection{}, err
+		return interactiveTarget{}, "", tool.Selection{}, err
 	}
 	workspace, err := os.Getwd()
 	if err != nil {
-		return startupTarget{}, "", tool.Selection{}, fmt.Errorf("locate workspace: %w", err)
+		return interactiveTarget{}, "", tool.Selection{}, fmt.Errorf("locate workspace: %w", err)
 	}
-	target, err := discoverStartupTarget(ctx, nil)
-	return target, workspace, selection.CatalogOrder(), err
+	cfg, catalog, err := discoverStartupCatalog(ctx)
+	if err != nil {
+		return interactiveTarget{}, "", tool.Selection{}, err
+	}
+	id, err := selectStartupModel(catalog, cfg.Model)
+	if err != nil && !errors.Is(err, errModelSelectionNeeded) {
+		return interactiveTarget{}, "", tool.Selection{}, err
+	}
+	target := interactiveTarget{id: id, cfg: cfg, catalog: catalog}
+	return target, workspace, selection.CatalogOrder(), nil
+}
+
+func (t interactiveTarget) startup(workspace string, selection tool.Selection, activated func(*startupRuntime)) ui.Startup {
+	return ui.Startup{
+		Models: uiModels(t.catalog),
+		Catalog: func(ctx context.Context) ([]ui.ModelEntry, error) {
+			models, err := server.ModelCatalog(ctx, t.cfg.ServerURL)
+			return uiModels(models), err
+		},
+		WaitReady: func(ctx context.Context, id string) error {
+			return bindStartupTarget(t.cfg, id).client.WaitReady(ctx)
+		},
+		Check: func(ctx context.Context, id string) (ui.PreparedStartup, error) {
+			return prepareInteractive(ctx, bindStartupTarget(t.cfg, id), workspace, selection, activated)
+		},
+	}
+}
+
+func uiModels(catalog []server.CatalogModel) []ui.ModelEntry {
+	models := make([]ui.ModelEntry, len(catalog))
+	for i, entry := range catalog {
+		models[i] = ui.ModelEntry{ID: entry.ID, Status: entry.Status}
+	}
+	return models
 }
 
 func prepareInteractive(ctx context.Context, target startupTarget, workspace string, selection tool.Selection, activated func(*startupRuntime)) (ui.PreparedStartup, error) {
@@ -197,7 +232,7 @@ func startWithSelection(ctx context.Context, workspace string, diagnostics io.Wr
 func runtimeFooter(rt *startupRuntime) ui.FooterInfo {
 	view := rt.agent.CurrentSession()
 	return ui.FooterInfo{
-		Workspace: rt.workspace, Model: view.Model, Quant: view.Quant, Wq: view.Wq,
+		Workspace: rt.workspace, Model: view.Model, ModelID: view.ModelID, Quant: view.Quant, Wq: view.Wq,
 		ToolNames: view.ToolNames, PromptCap: view.PromptCap, FoldTrigger: view.FoldTrigger,
 	}
 }

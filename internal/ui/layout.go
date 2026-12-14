@@ -36,13 +36,23 @@ func (m *model) geometry() geometry {
 	if m.activeApproval() != nil {
 		reserve = 2
 	}
-	g.inputRows = m.promptHeight(g.inputWidth, max(1, m.height-reserve))
+	_, picking := m.interaction.(*modelPicker)
+	if picking || m.hasModelStatus() {
+		reserve = 0
+	}
 	footer := m.footer.rowCount(m.width, 2)
+	limit := m.height - reserve
+	if picking {
+		limit -= footer
+	}
+	g.inputRows = m.promptHeight(g.inputWidth, max(1, limit))
 	if g.inputRows+reserve+3+footer <= m.height {
 		g.padding = 1
 	}
 	available := max(0, m.height-g.inputRows-2*g.padding-reserve)
-	g.stateRows = min(available, 1)
+	if !picking {
+		g.stateRows = min(available, 1)
+	}
 	g.footerRows = m.footer.rowCount(m.width, available-g.stateRows)
 	g.transcriptRows = m.height - g.inputRows - 2*g.padding - g.stateRows - g.footerRows
 	g.completion = m.completionViewport(g.transcriptRows)
@@ -51,6 +61,9 @@ func (m *model) geometry() geometry {
 }
 
 func (m *model) promptHeight(width, limit int) int {
+	if p, ok := m.interaction.(*modelPicker); ok {
+		return min(len(p.entries), limit)
+	}
 	if c := m.activeConfirmation(); c != nil {
 		return c.height(width, limit)
 	}
@@ -130,6 +143,9 @@ func (m *model) completionRows(g geometry) []string {
 }
 
 func (m *model) prompt(width, height int) ([]string, *tea.Cursor) {
+	if p, ok := m.interaction.(*modelPicker); ok {
+		return p.rows(width, height, m.footer.info.ModelID), nil
+	}
 	if c := m.activeConfirmation(); c != nil {
 		return c.rows(width, height), nil
 	}
@@ -143,7 +159,7 @@ func (m *model) prompt(width, height int) ([]string, *tea.Cursor) {
 		return a.panel(width, height)
 	}
 	rows, cursor := m.input.view("› ", width, height)
-	if !m.isEditing() {
+	if !m.canEditPrompt() {
 		cursor = nil
 	}
 	return rows, cursor
@@ -178,7 +194,7 @@ func (m *model) View() tea.View {
 	rows = append(rows, make([]string, g.padding)...)
 	rows = append(rows, input...)
 	rows = append(rows, make([]string, g.padding)...)
-	styleInputRows(rows[panelTop:], m.width, m.theme.input)
+	m.stylePromptPanel(rows[panelTop:], g)
 	rows = append(rows, m.footer.rows(m.width, g.footerRows, m.theme)...)
 
 	// Wrapping can leave a grapheme wider than the terminal on its own row.
@@ -193,6 +209,17 @@ func (m *model) View() tea.View {
 		view.Cursor = cursor
 	}
 	return view
+}
+
+func (m *model) stylePromptPanel(rows []string, g geometry) {
+	if p, ok := m.interaction.(*modelPicker); ok {
+		selected := g.padding + p.index - p.viewport(g.inputRows)
+		styleInputRows(rows[:selected], m.width, m.theme.input)
+		styleInputRows(rows[selected:selected+1], m.width, m.theme.selected)
+		styleInputRows(rows[selected+1:], m.width, m.theme.input)
+		return
+	}
+	styleInputRows(rows, m.width, m.theme.input)
 }
 
 func (m *model) scroll(direction int) {

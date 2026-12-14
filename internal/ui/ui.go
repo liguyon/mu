@@ -30,6 +30,9 @@ type model struct {
 	activity       string
 	activityClock  *activityClock
 	startup        *startupState
+	catalog        func(context.Context) ([]ModelEntry, error)
+	modelStatus    string
+	quitting       bool
 	skills         SkillSource
 	input          editor
 	completion     completion
@@ -45,6 +48,7 @@ type model struct {
 type FooterInfo struct {
 	Workspace   string
 	Model       string
+	ModelID     string
 	Quant       string
 	ToolNames   []string
 	Wq          int
@@ -130,6 +134,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 //nolint:cyclop // Bubble Tea message variants each have a separate transition.
 func (m *model) update(msg tea.Msg) tea.Cmd {
+	if m.quitting {
+		return nil
+	}
 	switch msg := msg.(type) {
 	case beginStartup:
 		if m.startup != nil && m.startup.phase == loadingModel {
@@ -139,8 +146,12 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 		return m.finishReadiness(msg)
 	case startupResult:
 		return m.finishStartup(msg)
+	case modelCatalogResult:
+		return m.finishModelCatalog(msg)
+	case modelSwitchResult:
+		m.finishModelSwitch(msg)
 	case eventStreamClosed:
-		return tea.Quit
+		return m.quit()
 	case agent.Event:
 		m.onEvent(msg)
 		if _, ok := msg.(agent.Done); ok {
@@ -217,8 +228,12 @@ func (m *model) onEvent(event agent.Event) {
 }
 
 func (m *model) onKey(key tea.KeyPressMsg) tea.Cmd {
-	if m.startup != nil && m.startup.phase == "" {
-		return nil
+	if picker, ok := m.interaction.(*modelPicker); ok {
+		return m.onModelPickerKey(picker, key)
+	}
+	if lookup, ok := m.interaction.(*modelCatalogLookup); ok && key.Keystroke() == "esc" {
+		m.dismissModelCatalog(lookup)
+		return m.refreshCompletion()
 	}
 	switch key.Keystroke() {
 	case "pgup":
@@ -226,7 +241,7 @@ func (m *model) onKey(key tea.KeyPressMsg) tea.Cmd {
 	case "pgdown":
 		m.scroll(1)
 	case "ctrl+c":
-		if m.startup != nil {
+		if m.startup != nil && (m.startup.attempt != nil || m.startup.phase == loadingModel) {
 			m.stopStartup("Model preparation canceled · " + retryModel)
 		} else {
 			m.interruptInteraction()

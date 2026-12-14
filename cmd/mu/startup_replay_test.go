@@ -96,11 +96,12 @@ func TestInteractiveToolSelection(t *testing.T) {
 			if len(requests) != 0 {
 				t.Fatal("discovery made model-specific requests")
 			}
-			if readyErr := target.client.WaitReady(ctx); readyErr != nil {
+			var a *agent.Agent
+			startup := target.startup(discoveredWorkspace, selection, func(rt *startupRuntime) { a = rt.agent })
+			if readyErr := startup.WaitReady(ctx, target.id); readyErr != nil {
 				t.Fatal(readyErr)
 			}
-			var a *agent.Agent
-			prepared, err := prepareInteractive(ctx, target, discoveredWorkspace, selection, func(rt *startupRuntime) { a = rt.agent })
+			prepared, err := startup.Check(ctx, target.id)
 			if err != nil {
 				t.Fatal(err)
 			}

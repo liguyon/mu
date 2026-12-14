@@ -102,6 +102,14 @@ func (m *model) finishCompletion(result completionResult) {
 	}))
 }
 
+func (m *model) useCompletion(key string) bool {
+	menu := &m.completion
+	if key == "enter" && !menu.navigated && (menu.prefix == "/model" || (m.startup != nil && menu.prefix == "/quit")) {
+		return false
+	}
+	return m.isEditing() && m.onCompletionKey(key)
+}
+
 func (m *model) onCompletionKey(key string) bool {
 	menu := &m.completion
 	if key == "esc" && menu.pending != nil {

@@ -42,6 +42,12 @@ func DiscoverRouter(ctx context.Context, baseURL string) ([]CatalogModel, error)
 	if props.Role != "router" {
 		return nil, fmt.Errorf("llama-server at %s must run in router mode (reported role %q)", baseURL, props.Role)
 	}
+	return ModelCatalog(ctx, baseURL)
+}
+
+// ModelCatalog fetches the router's current catalog without forcing a refresh.
+func ModelCatalog(ctx context.Context, baseURL string) ([]CatalogModel, error) {
+	baseURL = strings.TrimRight(baseURL, "/")
 	models, err := readCatalog(ctx, baseURL)
 	if err != nil {
 		return nil, fmt.Errorf("read model catalog at %s: %w", baseURL, err)

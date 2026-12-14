@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -23,6 +24,7 @@ import (
 	"github.com/liguyon/mu/internal/core"
 	"github.com/liguyon/mu/internal/ctxmgr"
 	"github.com/liguyon/mu/internal/session"
+	"github.com/liguyon/mu/internal/tool"
 	"github.com/liguyon/mu/internal/ui"
 )
 
@@ -51,6 +53,189 @@ func TestLifecycleNew(t *testing.T) {
 	checkLifecycleLock(t, initial.Dir, false)
 	checkLifecycleLock(t, filepath.Join(filepath.Dir(initial.Dir), view.ID), true)
 	checkFinalSession(t, f.a, list[0].ID, 3, 3)
+}
+
+func TestLifecycleSwitchModel(t *testing.T) {
+	rt, requests := startSwitchLifecycle(t, nil)
+	a := rt.agent
+	previous := a.CurrentSession()
+	before := requests.Load()
+	noop, err := a.SwitchModel(t.Context(), previous.ModelID)
+	if err != nil || noop.Committed || requests.Load() != before {
+		t.Fatalf("active ID switch = %+v, %v, requests = %d to %d", noop, err, before, requests.Load())
+	}
+	switched, err := a.SwitchModel(t.Context(), otherModelID)
+	if err != nil || !switched.Committed || switched.View.ID == previous.ID {
+		t.Fatalf("switch = %+v, %v", switched, err)
+	}
+	checkSwitchedSession(t, switched.View)
+	checkResumeWriterAvailable(t, rt.workspace, previous.ID)
+	estimate, err := a.EstimatePrefill(t.Context(), nil, core.Request{})
+	if err != nil || estimate.Tokens != 1 || estimate.Seconds == nil || *estimate.Seconds != 1.0/40 {
+		t.Fatalf("target estimate = %+v, %v; want one token at 40 tokens/s", estimate, err)
+	}
+
+	fresh, err := a.New(t.Context())
+	if err != nil || !fresh.Committed || fresh.View.ID == switched.View.ID {
+		t.Fatalf("new after switch = %+v, %v", fresh, err)
+	}
+	checkSwitchedSession(t, fresh.View)
+	ask, result := beginLifecycleConfirmation(t, a, func() (agent.SessionOutcome, error) { return a.Reload(t.Context()) })
+	endLifecycleConfirmation(t, a, ask, result, true)
+	current := a.CurrentSession()
+	checkSwitchedSession(t, current)
+	if current.ID != fresh.View.ID {
+		t.Fatalf("reload changed the session ID to %q", current.ID)
+	}
+	ask, result = beginLifecycleConfirmation(t, a, func() (agent.SessionOutcome, error) {
+		return a.Resume(t.Context(), previous.ID)
+	})
+	if ask.Message != "Resume session? Re-prefill cost: 1 tok" {
+		t.Errorf("resume used a prefill rate from the active model: %q", ask.Message)
+	}
+	endLifecycleConfirmation(t, a, ask, result, true)
+	if restored := a.CurrentSession(); restored.ID != previous.ID || restored.ModelID != fixtureModelID {
+		t.Fatalf("previous session did not resume: %+v", restored)
+	}
+}
+
+func TestLifecycleSwitchPreparationFailure(t *testing.T) {
+	rt, _ := startSwitchLifecycle(t, func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "target failed validation", http.StatusServiceUnavailable)
+	})
+	previous := rt.agent.CurrentSession()
+	outcome, err := rt.agent.SwitchModel(t.Context(), otherModelID)
+	checkLifecycleFailure(t, outcome, err, "target failed validation")
+	checkSwitchUncommitted(t, rt, previous.ID)
+}
+
+func TestLifecycleSwitchCancellation(t *testing.T) {
+	started := make(chan struct{})
+	rt, _ := startSwitchLifecycle(t, func(_ http.ResponseWriter, r *http.Request) {
+		close(started)
+		<-r.Context().Done()
+	})
+	a := rt.agent
+	previous := a.CurrentSession()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	done := make(chan lifecycleResult, 1)
+	go func() {
+		outcome, err := a.SwitchModel(ctx, otherModelID)
+		done <- lifecycleResult{outcome: outcome, err: err}
+	}()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("target preparation never started")
+	}
+	checkLifecycleError(t, a.Submit(agent.Input{Text: "busy"}), "busy")
+	_, err := a.New(t.Context())
+	checkLifecycleError(t, err, "busy")
+	a.Interrupt()
+	select {
+	case result := <-done:
+		if !errors.Is(result.err, context.Canceled) || result.outcome.Committed {
+			t.Fatalf("canceled switch = %+v, %v", result.outcome, result.err)
+		}
+	case <-ctx.Done():
+		t.Fatal("canceled switch did not finish")
+	}
+	checkSwitchUncommitted(t, rt, previous.ID)
+}
+
+func TestLifecycleSwitchCleanupError(t *testing.T) {
+	rt, _ := startSwitchLifecycle(t, nil)
+	a := rt.agent
+	lock := filepath.Join(lifecycleSessions(t, rt.workspace)[0].Dir, "session.lock")
+	if err := os.Rename(lock, lock+".original"); err != nil {
+		t.Fatal(err)
+	}
+	putFile(t, lock, "replacement lock")
+	outcome, err := a.SwitchModel(t.Context(), otherModelID)
+	checkLifecycleError(t, err, "was replaced before release")
+	if !outcome.Committed || a.CurrentSession().ID != outcome.View.ID {
+		t.Fatalf("switch with cleanup error = %+v, active = %+v", outcome, a.CurrentSession())
+	}
+	checkSwitchedSession(t, outcome.View)
+}
+
+func checkSwitchedSession(t *testing.T, view agent.SessionView) {
+	t.Helper()
+	start, ok := view.Events[0].(*core.SessionStart)
+	if !ok || start.Model != otherModelID || view.ModelID != otherModelID || view.Model != "target alias" ||
+		view.Wq != 24576 || view.PromptCap != ctxmgr.NewBudget(24576).PromptCap {
+		t.Fatalf("target session = %+v, start = %+v", view, start)
+	}
+	checkToolNames(t, view.ToolNames, []string{"read", "glob"})
+}
+
+func checkSwitchUncommitted(t *testing.T, rt *startupRuntime, previous string) {
+	t.Helper()
+	if count := len(lifecycleSessions(t, rt.workspace)); count != 1 || rt.agent.CurrentSession().ID != previous {
+		t.Fatalf("uncommitted switch left %d sessions, active %q", count, rt.agent.CurrentSession().ID)
+	}
+}
+
+func startSwitchLifecycle(t *testing.T, targetProps http.HandlerFunc) (*startupRuntime, *atomic.Int64) {
+	t.Helper()
+	var requests atomic.Int64
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		id := r.URL.Query().Get("model")
+		if r.Method == http.MethodPost {
+			var body struct {
+				Model string `json:"model"`
+			}
+			if err := json.UnmarshalRead(r.Body, &body); err != nil {
+				t.Error(err)
+				http.Error(w, "invalid body", http.StatusBadRequest)
+				return
+			}
+			id = body.Model
+		}
+		alias, window, rate := fixtureModelAlias, 16384, 10
+		switch id {
+		case fixtureModelID:
+		case otherModelID:
+			alias, window, rate = "target alias", 24576, 40
+		default:
+			t.Errorf("unexpected model ID %q for %s", id, r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
+		switch r.URL.Path {
+		case "/props":
+			if id == otherModelID && targetProps != nil {
+				targetProps(w, r)
+				return
+			}
+			writeResponse(t, w, "application/json", fmt.Sprintf(`{"model_alias":%q,"default_generation_settings":{"n_ctx":%d}}`, alias, window))
+		case "/apply-template":
+			writeResponse(t, w, "application/json", `{"prompt":"fixture"}`)
+		case "/tokenize":
+			writeResponse(t, w, "application/json", `{"tokens":[{"id":1,"piece":"fixture"}]}`)
+		case "/v1/chat/completions":
+			finish := fmt.Sprintf("data: "+`{"choices":[{"index":0,"finish_reason":"length"}],"timings":{"prompt_n":20,"prompt_per_second":%d}}`+"\n\ndata: [DONE]\n\n", rate)
+			writeResponse(t, w, "text/event-stream", finish)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	srv := httptest.NewServer(routerFixture(t, handler, fixtureModelID, otherModelID))
+	t.Cleanup(srv.Close)
+	cfg := setStartupRequestConfig(t, srv.URL, "", 32768, nil)
+	putFile(t, cfg, fmt.Sprintf("server_url = %q\nceiling = 32768\nmodel = %q\n", srv.URL, fixtureModelID))
+	selection, err := tool.ParseSelection("glob,read")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt, err := startRuntimeWithSelection(t.Context(), t.TempDir(), io.Discard, selection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { checkRuntimeClose(t, rt) })
+	return rt, &requests
 }
 
 func checkNewHeadReport(t *testing.T, f lifecycleFixture) {

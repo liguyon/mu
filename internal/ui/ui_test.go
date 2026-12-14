@@ -134,6 +134,7 @@ func TestQuitKeys(t *testing.T) {
 	if msg := runCommand(t, d.key('d', tea.ModCtrl)); msg != (tea.QuitMsg{}) {
 		t.Errorf("Ctrl+D at an empty idle prompt gave %T, want tea.QuitMsg", msg)
 	}
+	d = openUI(t)
 	d.typeText("/quit")
 	d.key(tea.KeyEnter, 0)
 	if msg := runCommand(t, d.key(tea.KeyEnter, 0)); msg != (tea.QuitMsg{}) {

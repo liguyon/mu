@@ -244,11 +244,7 @@ type startupTarget struct {
 }
 
 func discoverStartupTarget(ctx context.Context, requestedID *string) (startupTarget, error) {
-	cfg, err := config.Load()
-	if err != nil {
-		return startupTarget{}, err
-	}
-	catalog, err := server.DiscoverRouter(ctx, cfg.ServerURL)
+	cfg, catalog, err := discoverStartupCatalog(ctx)
 	if err != nil {
 		return startupTarget{}, err
 	}
@@ -264,7 +260,20 @@ func discoverStartupTarget(ctx context.Context, requestedID *string) (startupTar
 			return startupTarget{}, fmt.Errorf("model ID %q is missing from the router catalog", modelID)
 		}
 	}
-	return startupTarget{cfg: cfg, client: server.New(cfg.ServerURL, modelID), id: modelID}, nil
+	return bindStartupTarget(cfg, modelID), nil
+}
+
+func discoverStartupCatalog(ctx context.Context) (config.Config, []server.CatalogModel, error) {
+	cfg, err := config.Load()
+	if err != nil {
+		return config.Config{}, nil, err
+	}
+	catalog, err := server.DiscoverRouter(ctx, cfg.ServerURL)
+	return cfg, catalog, err
+}
+
+func bindStartupTarget(cfg config.Config, id string) startupTarget {
+	return startupTarget{cfg: cfg, client: server.New(cfg.ServerURL, id), id: id}
 }
 
 func (t startupTarget) properties(ctx context.Context) (server.Props, error) {
