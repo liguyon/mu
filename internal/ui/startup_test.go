@@ -95,6 +95,8 @@ func TestStartupRetryDiscardsCanceledSuccess(t *testing.T) {
 	checkStartupView(t, m, "router refused to load", "Ctrl+R to retry", startupTestID)
 	m.update(tea.PasteMsg{Content: "keep me"})
 	check := m.update(m.update(tea.KeyPressMsg{Code: 'r', Mod: tea.ModCtrl})())
+	m.Update(tea.KeyPressMsg{Code: 'r', Mod: tea.ModCtrl})
+	checkStartupView(t, m, "Checking model (", "· Ctrl+C to interrupt)")
 	canceled := m.startup.attempt
 	m.update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
 	if canceled.ctx.Err() == nil {

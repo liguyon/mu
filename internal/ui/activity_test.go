@@ -25,19 +25,19 @@ func TestTurnActivityTimer(t *testing.T) {
 		m := newModel(t.Context(), historyAgent{}, FooterInfo{}, nil)
 		checkActivityLine(t, m, "idle")
 		firstTick := historySubmit(m, "test")
-		checkActivityLine(t, m, "generating · 0s")
+		checkActivityLine(t, m, "generating (0s · Ctrl+C to interrupt)")
 		_, nextTick := m.Update(firstTick())
-		checkActivityLine(t, m, "generating · 1s")
+		checkActivityLine(t, m, "generating (1s · Ctrl+C to interrupt)")
 		if nextTick == nil {
 			t.Fatal("an active tick did not schedule another repaint")
 		}
 
 		time.Sleep(58 * time.Second)
 		m.Update(agent.State{Activity: "running read"})
-		checkActivityLine(t, m, "running read · 59s")
+		checkActivityLine(t, m, "running read (59s · Ctrl+C to interrupt)")
 		time.Sleep(time.Second)
 		m.Update(agent.Ask{Kind: agent.Approval})
-		checkActivityLine(t, m, "awaiting approval · 1m00s")
+		checkActivityLine(t, m, "awaiting approval (1m00s · Ctrl+C to interrupt)")
 		time.Sleep(65 * time.Second)
 		historyKey(m, 'c', tea.ModCtrl)
 		checkActivityLine(t, m, "running read · 2m05s")
@@ -50,7 +50,7 @@ func TestTurnActivityTimer(t *testing.T) {
 		}
 		m.Update(agent.Done{})
 		historySubmit(m, "next")
-		checkActivityLine(t, m, "generating · 0s")
+		checkActivityLine(t, m, "generating (0s · Ctrl+C to interrupt)")
 		if _, cmd := m.Update(stale); cmd != nil {
 			t.Fatal("a tick from the previous turn scheduled another repaint")
 		}
@@ -65,11 +65,11 @@ func TestSkillActivityTimer(t *testing.T) {
 		if !ok || len(lookup) != 2 {
 			t.Fatal("expected skill lookup and activity tick commands")
 		}
-		checkActivityLine(t, m, "loading skill · 0s")
+		checkActivityLine(t, m, "loading skill (0s · Ctrl+C to interrupt)")
 		m.Update(lookup[1]())
-		checkActivityLine(t, m, "loading skill · 1s")
+		checkActivityLine(t, m, "loading skill (1s · Ctrl+C to interrupt)")
 		m.Update(lookup[0]())
-		checkActivityLine(t, m, "generating · 1s")
+		checkActivityLine(t, m, "generating (1s · Ctrl+C to interrupt)")
 		m.Update(agent.Done{})
 		checkActivityLine(t, m, "idle")
 	})

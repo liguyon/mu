@@ -76,8 +76,28 @@ func (m *model) activityLine() string {
 		return label
 	}
 	seconds := int64(time.Since(m.activityClock.start) / time.Second)
-	if seconds < 60 {
-		return fmt.Sprintf("%s · %ds", label, seconds)
+	timer := fmt.Sprintf("%ds", seconds)
+	if seconds >= 60 {
+		timer = fmt.Sprintf("%dm%02ds", seconds/60, seconds%60)
 	}
-	return fmt.Sprintf("%s · %dm%02ds", label, seconds/60, seconds%60)
+	if m.canInterruptActivity() {
+		return label + " (" + timer + statusSeparator + "Ctrl+C to interrupt)"
+	}
+	return label + statusSeparator + timer
+}
+
+func (m *model) canInterruptActivity() bool {
+	if m.startup != nil {
+		return m.startup.attempt != nil
+	}
+	switch state := m.interaction.(type) {
+	case *runningTurn:
+		return !state.canceled
+	case *runningOperation:
+		return !state.canceled
+	case *skillInvocation, *turnAdmission:
+		return true
+	default:
+		return false
+	}
 }
