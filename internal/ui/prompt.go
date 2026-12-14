@@ -105,8 +105,12 @@ func (m *model) submitReady(input, trimmed string) tea.Cmd {
 		return m.startStats(strings.TrimSpace(strings.TrimPrefix(trimmed, "/stats")))
 	}
 
-	if name, args, _ := splitSkillInvocation(trimmed); name == "new" {
+	name, args, _ := splitSkillInvocation(trimmed)
+	switch name {
+	case "new":
 		return m.startNewSession(args)
+	case "fold":
+		return m.startFold(args)
 	}
 	if name, args, ok := splitSkillInvocation(input); ok {
 		return m.loadSkill(&skillInvocation{input: input, name: name, args: args})

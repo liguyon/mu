@@ -12,7 +12,8 @@ Usage
 
 Launch mu from the intended workspace directory. Mu uses that directory
 for files, instructions, and sessions. In the terminal UI, /resume opens
-the session picker and /quit exits.
+the session picker, /fold folds eligible history while idle, and /quit exits.
+Set fold_mode = "manual" in ~/.mu/config.toml to fold only on demand.
 
 A fresh session reads AGENTS.md from ~/.mu/ and the workspace
 root when present. Skills are discovered under .mu/skills/ in the

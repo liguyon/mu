@@ -26,7 +26,7 @@ func TestLoad(t *testing.T) {
 		}
 		want := Config{
 			Ceiling: 32_768, Reasoning: "off", IterationCap: 50, ToolCallCap: 4,
-			EditWriteApproval: "prompt", ServerURL: "http://127.0.0.1:9931",
+			EditWriteApproval: "prompt", FoldMode: "auto", ServerURL: "http://127.0.0.1:9931",
 			BashAllowlist: []string{"ls", "cat", "head", "tail", "sed", "wc", "pwd", "rg", "fd", "find", "sort", "git status", "git diff", "git log", "git show", "git ls-files"},
 		}
 		if !reflect.DeepEqual(cfg, want) {
@@ -42,6 +42,7 @@ reasoning_cap = 0
 iteration_cap = 20
 tool_call_cap = 2
 edit_write_approval = "auto"
+fold_mode = "manual"
 bash_allowlist = ["git status"]
 server_url = "http://127.0.0.1:8080"
 `)
@@ -51,7 +52,7 @@ server_url = "http://127.0.0.1:8080"
 		}
 		want := Config{
 			Ceiling: 65_536, Reasoning: ReasoningBudget, ReasoningCap: new(0), IterationCap: 20,
-			ToolCallCap: 2, EditWriteApproval: ApprovalAuto, BashAllowlist: []string{"git status"},
+			ToolCallCap: 2, EditWriteApproval: ApprovalAuto, FoldMode: FoldManual, BashAllowlist: []string{"git status"},
 			ServerURL: "http://127.0.0.1:8080",
 		}
 		if !reflect.DeepEqual(cfg, want) {
@@ -60,7 +61,7 @@ server_url = "http://127.0.0.1:8080"
 	})
 
 	t.Run("partial overrides", func(t *testing.T) {
-		writeConfig(t, "bash_allowlist = []")
+		writeConfig(t, "bash_allowlist = []\nfold_mode = \"auto\"")
 
 		cfg, err := Load()
 		if err != nil {
@@ -110,6 +111,9 @@ func TestLoadRejectsInvalidGenerationSettings(t *testing.T) {
 		{"seed", "-2"},
 		{"seed", "4294967296"},
 		{"reasoning_effort", `"low"`},
+		{"fold_mode", `""`},
+		{"fold_mode", `"AUTO"`},
+		{"fold_mode", `"unknown"`},
 	} {
 		t.Run(tc.field+"="+tc.value, func(t *testing.T) {
 			writeConfig(t, tc.field+" = "+tc.value+"\n")

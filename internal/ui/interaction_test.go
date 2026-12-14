@@ -62,9 +62,13 @@ func (a *blockingOperationAgent) Stats(ctx context.Context, _ string) (agent.Sta
 	return agent.StatsReport{}, a.waitOperation(ctx)
 }
 
+func (a *blockingOperationAgent) Fold(ctx context.Context) (agent.FoldReport, error) {
+	return agent.FoldReport{}, a.waitOperation(ctx)
+}
+
 func TestInterruptPendingOperation(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{"resume", "stats"} {
+	for _, name := range []string{"resume", "stats", "fold"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			d, base := openSessionUI(t)
@@ -82,11 +86,19 @@ func TestInterruptPendingOperation(t *testing.T) {
 			if name == "resume" {
 				d.openSessionPicker()
 			} else {
-				d.typeText("/stats ")
+				d.typeText("/" + name + " ")
 			}
 			cmd := d.key(tea.KeyEnter, 0)
 			if cmd == nil {
 				t.Fatal("operation did not start")
+			}
+			if name == "fold" {
+				d.shows("folding")
+				batch, ok := cmd().(tea.BatchMsg)
+				if !ok || len(batch) != 2 {
+					t.Fatal("expected fold and activity tick commands")
+				}
+				cmd = batch[0]
 			}
 			result := make(chan tea.Msg, 1)
 			go func() { result <- cmd() }()

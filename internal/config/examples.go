@@ -21,6 +21,7 @@ func Examples() (configExample, allowExample string, err error) {
 		{value: cfg.ServerURL, key: "server_url", description: "Base URL of llama-server."},
 		optionalExample("model", "Exact model ID from the router catalog. Unset selects the sole loaded model.", cfg.Model, "my-model"),
 		{value: cfg.Ceiling, key: "ceiling", description: fmt.Sprintf("Working context ceiling in tokens, from %d to %d.", MinimumWindow, MaximumCeiling)},
+		{value: cfg.FoldMode, key: "fold_mode", description: `Use "auto" to fold at the trigger or "manual" to fold on demand with /fold.`},
 		optionalExample("temperature", "Sampling temperature. Unset uses the server default.\nUse 0 for greedy sampling. Values must be finite and fit in a nonnegative float32.", cfg.Temperature, 0.8),
 		optionalExample("top_p", "Nucleus sampling probability threshold, from 0 to 1. Unset uses the server default.", cfg.TopP, 0.95),
 		optionalExample("top_k", "Candidate limit, from 0 to 2147483647. Use 0 to disable the limit.\nUnset uses the server default.", cfg.TopK, 40),

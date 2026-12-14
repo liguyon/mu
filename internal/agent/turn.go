@@ -96,70 +96,32 @@ func (a *Agent) iterate(ctx context.Context, state *turnState) turnStop {
 	if ctx.Err() != nil {
 		return turnStop{reason: UserInterrupt}
 	}
-	//nolint:nestif // Folding is conditional on the exact measured prompt.
-	if len(pieces) > config.FoldTrigger(budget.PromptCap+budget.Reserve) {
-		var folds []core.Fold
-		var foldCounts []int
-		var foldPieces [][]core.Piece
-		originalPieces := pieces
-		before := len(pieces)
-		working := append([]core.Event(nil), events...)
-		for len(pieces) > config.FoldTarget(budget.PromptCap+budget.Reserve) {
-			meter := ctxmgr.FoldMeter{Counts: a.foldCounts, ArtifactPath: a.log.ArtifactPath, Pieces: func(text string) ([]core.Piece, error) { return a.model.Tokenize(ctx, text) }}
-			fold, planErr := ctxmgr.PlanFold(working, budget, len(pieces), meter)
-			if planErr != nil {
-				return modelFailure(ctx, TokenCountError, planErr)
-			}
-			if len(fold.Masks) == 0 {
-				break
-			}
-			working = append(working, &fold)
-			folds = append(folds, fold)
-			candidate := ctxmgr.Compile(working)
-			a.applyActiveDefaults(&candidate, working)
-			pieces, err = a.countRequest(ctx, candidate)
-			if err != nil {
-				return modelFailure(ctx, TokenCountError, err)
-			}
-			req = candidate
-			foldCounts = append(foldCounts, len(pieces))
-			foldPieces = append(foldPieces, pieces)
-			if ctx.Err() != nil {
-				return turnStop{reason: UserInterrupt}
-			}
+	promptTokens := len(pieces)
+	if a.options.FoldMode != config.FoldManual && promptTokens > config.FoldTrigger(budget.PromptCap+budget.Reserve) {
+		plan, planErr := a.planFolds(ctx, events, req, pieces)
+		if planErr != nil {
+			return modelFailure(ctx, TokenCountError, planErr)
 		}
-		for i, fold := range folds {
-			if appendErr := a.log.Append(&fold); appendErr != nil {
-				return failed(PersistenceError, fmt.Errorf("append fold: %w", appendErr))
-			}
-			from := before
-			if i > 0 {
-				from = foldCounts[i-1]
-			}
-			cost := newSuffixTokens(originalPieces, foldPieces[i])
-			text := fmt.Sprintf("prompt %d → %d tokens", from, foldCounts[i])
-			text += fmt.Sprintf(" · %d tokens re-prefill", cost)
-			rate := a.lastPrefillRate
-			if validPrefillRate(rate) {
-				text += fmt.Sprintf(" · %.1fs", float64(cost)/rate)
-			}
-			if stop := a.recordTrace("fold", text); stop != nil {
-				return failed(PersistenceError, fmt.Errorf("append fold trace: %w", stop))
-			}
+		if ctx.Err() != nil {
+			return turnStop{reason: UserInterrupt}
 		}
-		if len(pieces) > config.FoldTarget(budget.PromptCap+budget.Reserve) && len(pieces) <= budget.PromptCap && !a.foldWarned {
-			room := max(0, budget.PromptCap-len(pieces))
-			if traceErr := a.recordTrace("warn", fmt.Sprintf("fold exhausted; %d tokens of prompt room remain", room)); traceErr != nil {
-				return failed(PersistenceError, fmt.Errorf("append fold warning: %w", traceErr))
-			}
-			a.foldWarned = true
+		if commitErr := a.commitFolds(plan, true); commitErr != nil {
+			return failed(PersistenceError, commitErr)
+		}
+		req, promptTokens = plan.request, plan.report.After
+		if stop := a.warnFoldExhausted(plan.report); stop.reason != "" {
+			return stop
 		}
 	}
-	if len(pieces) > budget.PromptCap {
-		return turnStop{reason: ContextFull, detail: fmt.Sprintf("%d/%d tokens · start a new session", len(pieces), budget.PromptCap)}
+	if promptTokens > budget.PromptCap {
+		hint := "start a new session"
+		if a.options.FoldMode == config.FoldManual {
+			hint = "run /fold in the terminal UI"
+		}
+		return turnStop{reason: ContextFull, detail: fmt.Sprintf("%d/%d tokens · %s", promptTokens, budget.PromptCap, hint)}
 	}
 
-	completion, metrics, stop, err := a.stream(ctx, req, len(pieces), &state.timings)
+	completion, metrics, stop, err := a.stream(ctx, req, promptTokens, &state.timings)
 	if stop.reason != "" {
 		return stop
 	}

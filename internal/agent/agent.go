@@ -73,6 +73,7 @@ func (PromptPolicy) Check(call core.ToolCall) Verdict {
 
 // Options contains the fixed settings used to build requests and bound turns.
 type Options struct {
+	FoldMode           string
 	Params             core.Params
 	Budget             ctxmgr.Budget
 	MaxTokens          int

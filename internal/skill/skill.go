@@ -274,6 +274,7 @@ func BuiltinEntries() []Entry {
 		{Name: "reload", Description: "Reload the session head"},
 		{Name: "model", Description: "Choose a model"},
 		{Name: "resume", Description: "Resume a session"},
+		{Name: "fold", Description: "Fold eligible session history"},
 		{Name: "stats", Description: "Show token usage and session statistics"},
 	}
 }

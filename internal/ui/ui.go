@@ -195,6 +195,8 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 		m.finishSession(msg)
 	case statsCommandResult:
 		m.finishStats(msg)
+	case foldCommandResult:
+		m.finishFold(msg)
 	}
 	return nil
 }

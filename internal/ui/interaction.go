@@ -22,6 +22,7 @@ func (*runningTurn) interactionState() {}
 type runningOperation struct {
 	cancel              context.CancelFunc
 	confirmation        *confirmation
+	activity            string
 	acceptsConfirmation bool
 	canceled            bool
 }
@@ -41,9 +42,9 @@ func (m *model) canEditPrompt() bool {
 	return false
 }
 
-func (m *model) startOperation(acceptsConfirmation bool, run func(context.Context, *runningOperation) tea.Msg) tea.Cmd {
+func (m *model) startOperation(activity string, acceptsConfirmation bool, run func(context.Context, *runningOperation) tea.Msg) tea.Cmd {
 	ctx, cancel := context.WithCancel(m.ctx)
-	op := &runningOperation{cancel: cancel, acceptsConfirmation: acceptsConfirmation}
+	op := &runningOperation{activity: activity, cancel: cancel, acceptsConfirmation: acceptsConfirmation}
 	m.interaction = op
 	m.clearPrompt()
 	return func() tea.Msg { return run(ctx, op) }

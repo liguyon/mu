@@ -27,7 +27,7 @@ func (m *model) startStats(path string) tea.Cmd {
 		m.transcript.warn(errors.New("stats are unavailable"))
 		return nil
 	}
-	return m.startOperation(false, func(ctx context.Context, op *runningOperation) tea.Msg {
+	return m.startOperation("", false, func(ctx context.Context, op *runningOperation) tea.Msg {
 		report, err := sa.Stats(ctx, path)
 		return statsCommandResult{owner: op, report: report, err: err}
 	})

@@ -38,6 +38,9 @@ func (m *model) activityLabel() string {
 	if _, ok := m.interaction.(*turnAdmission); ok {
 		return "Checking model"
 	}
+	if op, ok := m.interaction.(*runningOperation); ok && op.activity != "" {
+		return op.activity
+	}
 	return m.activity
 }
 

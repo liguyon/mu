@@ -331,9 +331,11 @@ func (a *Agent) resume(parent context.Context, id string, confirm bool) (_ Sessi
 		return SessionOutcome{}, err
 	}
 	a.mu.Lock()
-	iterationCap, toolCallCap := a.options.IterationCap, a.options.ToolCallCap
+	options := a.options
 	a.mu.Unlock()
-	build := LifecycleBuild{Start: start, Options: Options{Params: compiled.Params, Budget: ctxmgr.NewBudget(wq), MaxTokens: compiled.MaxTokens, IterationCap: iterationCap, ToolCallCap: toolCallCap}, Model: model, ModelAlias: modelAlias, Quant: quant, Runner: runner, Schemas: compiled.Tools}
+	options.Params, options.Budget, options.MaxTokens = compiled.Params, ctxmgr.NewBudget(wq), compiled.MaxTokens
+	options.InitialPrefillRate = 0
+	build := LifecycleBuild{Start: start, Options: options, Model: model, ModelAlias: modelAlias, Quant: quant, Runner: runner, Schemas: compiled.Tools}
 	a.activate(target, build, wq)
 	keep = true
 	outcome := SessionOutcome{Committed: true, View: a.CurrentSession()}

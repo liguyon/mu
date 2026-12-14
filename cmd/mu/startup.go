@@ -169,7 +169,7 @@ func startResumedRuntime(ctx context.Context, workspace, id string) (*startupRun
 	registry := skill.New(workspace, filepath.Join(userDir, "skills"))
 	resolver := &startupResolver{}
 	lifecycle := workspaceLifecycle(workspace, resolver, captureSkillBodies(registry), activateResolver(resolver, registry))
-	options := agent.Options{IterationCap: cfg.IterationCap, ToolCallCap: cfg.ToolCallCap}
+	options := agent.Options{FoldMode: cfg.FoldMode, IterationCap: cfg.IterationCap, ToolCallCap: cfg.ToolCallCap}
 	a, err := agent.StartResumed(ctx, id, lifecycle, policy.ForWorkspace(workspace), options)
 	if err != nil {
 		return nil, err
@@ -363,7 +363,7 @@ func (t startupTarget) check(ctx context.Context, workspace string, resolver *st
 		Diagnostics:     head.tokens.diagnostics(head.index),
 		RequestSettings: &settings, StartedAt: time.Now().UTC(),
 		Model: t.id, W: props.Window, Ceiling: ceiling, Wq: window}
-	options := agent.Options{Params: params, Budget: budget, MaxTokens: completionLimit, IterationCap: cfg.IterationCap,
+	options := agent.Options{FoldMode: cfg.FoldMode, Params: params, Budget: budget, MaxTokens: completionLimit, IterationCap: cfg.IterationCap,
 		ToolCallCap: cfg.ToolCallCap, InitialPrefillRate: timings.PrefillPerSec}
 	return agent.LifecycleBuild{Start: start, Options: options, Model: client, ModelAlias: props.Alias, Quant: props.Quant,
 		Runner: runner, Schemas: schemas,

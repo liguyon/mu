@@ -161,7 +161,7 @@ func (m *model) startSessionOperation(action sessionAction, id string, selection
 		m.transcript.warn(errors.New("session commands are unavailable"))
 		return nil
 	}
-	return m.startOperation(action != newSession, func(ctx context.Context, op *runningOperation) tea.Msg {
+	return m.startOperation("", action != newSession, func(ctx context.Context, op *runningOperation) tea.Msg {
 		result := sessionCommandResult{owner: op, action: action}
 		switch action {
 		case newSession:
@@ -185,7 +185,7 @@ func (m *model) startSessionPicker() tea.Cmd {
 		m.transcript.warn(errors.New("session commands are unavailable"))
 		return nil
 	}
-	return m.startOperation(false, func(ctx context.Context, op *runningOperation) tea.Msg {
+	return m.startOperation("", false, func(ctx context.Context, op *runningOperation) tea.Msg {
 		sessions, err := sa.Sessions(ctx)
 		return sessionPickerResult{owner: op, sessions: sessions, err: err}
 	})

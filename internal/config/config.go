@@ -11,12 +11,14 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
-// Supported reasoning modes and edit/write approval policies.
+// Supported reasoning modes, edit/write approval policies, and fold modes.
 const (
 	ReasoningOff    = "off"
 	ReasoningBudget = "budget"
 	ApprovalPrompt  = "prompt"
 	ApprovalAuto    = "auto"
+	FoldAuto        = "auto"
+	FoldManual      = "manual"
 )
 
 // Config holds user settings. A nil ReasoningCap uses the full budget computed
@@ -32,6 +34,7 @@ type Config struct {
 	ReasoningCap      *int     `toml:"reasoning_cap"`
 	Reasoning         string   `toml:"reasoning"`
 	EditWriteApproval string   `toml:"edit_write_approval"`
+	FoldMode          string   `toml:"fold_mode"`
 	ServerURL         string   `toml:"server_url"`
 	BashAllowlist     []string `toml:"bash_allowlist"`
 	Ceiling           int      `toml:"ceiling"`
@@ -47,6 +50,7 @@ func Defaults() Config {
 		IterationCap:      50,
 		ToolCallCap:       4,
 		EditWriteApproval: ApprovalPrompt,
+		FoldMode:          FoldAuto,
 		BashAllowlist: []string{
 			"ls", "cat", "head", "tail", "sed", "wc", "pwd", "rg", "fd", "find", "sort",
 			"git status", "git diff", "git log", "git show", "git ls-files",
@@ -150,6 +154,8 @@ func (c Config) validate() error {
 		return fmt.Errorf("reasoning must be %q or %q", ReasoningOff, ReasoningBudget)
 	case c.ReasoningCap != nil && *c.ReasoningCap < 0:
 		return errors.New("reasoning_cap must be nonnegative")
+	case c.FoldMode != FoldAuto && c.FoldMode != FoldManual:
+		return fmt.Errorf("fold_mode must be %q or %q", FoldAuto, FoldManual)
 	case c.IterationCap < 1:
 		return errors.New("iteration_cap must be positive")
 	case c.ToolCallCap < 1:
