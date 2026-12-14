@@ -139,6 +139,12 @@ func (s *foldHTTP) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	switch r.URL.Path {
+	case "/models":
+		s.writeJSON(w, map[string]any{"data": []any{
+			map[string]any{"id": "fold-test", "status": map[string]string{"value": "loaded"}},
+		}})
+	case "/props":
+		s.writeJSON(w, map[string]any{"default_generation_settings": map[string]int{"n_ctx": config.MinimumWindow}})
 	case "/apply-template":
 		var req foldWireRequest
 		if err := json.UnmarshalRead(r.Body, &req); err != nil {

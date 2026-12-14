@@ -218,7 +218,11 @@ func (f *slashSkillFixture) applyCommand(result <-chan tea.Msg) {
 			f.applyCommand(runSlashCommand(batch[0]))
 			return
 		}
-		f.m, _ = f.m.Update(msg)
+		var next tea.Cmd
+		f.m, next = f.m.Update(msg)
+		if next != nil {
+			f.applyCommand(runSlashCommand(next))
+		}
 	case <-time.After(5 * time.Second):
 		f.t.Fatal("terminal command did not complete")
 	}

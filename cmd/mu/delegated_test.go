@@ -353,6 +353,81 @@ func TestDelegatedColdModel(t *testing.T) {
 	}
 }
 
+func TestDelegatedTurnAdmission(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		resume bool
+		reject bool
+	}{
+		{name: "fresh recovery"},
+		{name: "resume recovery", resume: true},
+		{name: "fresh load failure", reject: true},
+		{name: "resume load failure", resume: true, reject: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			workspace := t.TempDir()
+			t.Chdir(workspace)
+			var requests atomic.Int64
+			model := identityModelHandler(t, &requests, 32768)
+			var router *coldRouterFixture
+			var evicted atomic.Bool
+			router = serveColdRouter(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				afterCheck := r.URL.Path == "/v1/chat/completions" && !tc.resume
+				afterEstimate := r.URL.Path == "/tokenize" && tc.resume
+				if (afterCheck || afterEstimate) && evicted.CompareAndSwap(false, true) {
+					router.state.Store(coldUnloaded)
+				}
+				model.ServeHTTP(w, r)
+			}))
+			router.state.Store(coldReady)
+			router.reject.Store(tc.reject)
+			setStartupConfig(t, router.url, fmt.Sprintf("model = %q\n", fixtureModelID))
+			args := []string{"task after eviction"}
+			var resumedID string
+			if tc.resume {
+				log, err := session.Create(workspace)
+				if err != nil {
+					t.Fatal(err)
+				}
+				resumedID = filepath.Base(log.Directory())
+				start := &core.SessionStart{Model: fixtureModelID, W: 32768, Wq: 16384}
+				if err := errors.Join(log.Append(start), log.Close()); err != nil {
+					t.Fatal(err)
+				}
+				args = append([]string{"--resume", resumedID}, args...)
+			}
+			var stdout, stderr bytes.Buffer
+			status := runDelegated(t.Context(), args, nil, &stdout, &stderr)
+			id := delegatedID(t, stdout.Bytes())
+			if tc.resume && id != resumedID {
+				t.Fatalf("delegated result used session %q, want %q", id, resumedID)
+			}
+			want := delegatedResult{Outcome: "finished", SessionID: id, Answer: new(""), Truncated: new(true)}
+			if tc.reject {
+				want = delegatedFailure(id, "submit_error")
+				if !strings.Contains(stderr.String(), "fixture load refused") || !strings.Contains(stderr.String(), fixtureModelID) {
+					t.Errorf("missing readiness diagnostic in %q", stderr.String())
+				}
+			}
+			checkDelegatedResult(t, status, stdout.Bytes(), want)
+			if router.loads.Load() != 1 {
+				t.Errorf("load requests = %d, want one after activation", router.loads.Load())
+			}
+			log := checkDelegatedLock(t, workspace, id)
+			if tc.reject {
+				wantEvents := 1
+				if tc.resume {
+					wantEvents++ // The activation trace precedes turn admission.
+				}
+				artifacts, err := os.ReadDir(filepath.Join(log.Directory(), "artifacts"))
+				if len(log.Events()) != wantEvents || err != nil || len(artifacts) != 0 {
+					t.Fatalf("rejected admission left %d records and artifacts %v: %v", len(log.Events()), artifacts, err)
+				}
+			}
+		})
+	}
+}
+
 func TestDelegatedTurnAndShutdownFailure(t *testing.T) {
 	for _, tc := range []struct {
 		reason, diagnostic string

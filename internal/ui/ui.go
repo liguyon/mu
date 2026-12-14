@@ -162,6 +162,8 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 		m.finishCompletion(msg)
 	case skillBodyResult:
 		return m.finishSkillInvocation(msg)
+	case turnAdmissionResult:
+		return m.finishTurnAdmission(msg)
 	case historyLoadResult:
 		m.history.finishLoad(msg.entries)
 		m.transcript.warn(msg.err)

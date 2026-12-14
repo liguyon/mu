@@ -3,7 +3,6 @@ package agent
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"sync"
 
@@ -104,6 +103,7 @@ type Agent struct {
 	closed           bool
 	foldWarned       bool
 	lifecycleBusy    bool
+	admissionVersion uint64
 	activeWq         int
 	lastPrefillRate  float64
 	lastCache        core.Timings
@@ -161,35 +161,11 @@ func (a *Agent) Events() <-chan Event {
 	return a.events
 }
 
-// Submit starts a turn when the agent is idle.
-func (a *Agent) Submit(input Input) error {
-	return a.submit(input, false)
-}
-
-// SubmitDelegated starts a turn that stops when workspace policy requires approval.
-func (a *Agent) SubmitDelegated(input Input) error {
-	return a.submit(input, true)
-}
-
-func (a *Agent) submit(input Input, delegated bool) error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.closed || a.cancel != nil || a.lifecycleBusy {
-		return errors.New("agent is busy")
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	a.cancel = cancel
-	previous := a.notified
-	notified := make(chan struct{})
-	a.notified = notified
-	go a.run(ctx, input, delegated, previous, notified)
-	return nil
-}
-
 // Interrupt cancels the active turn or lifecycle operation, if any.
 func (a *Agent) Interrupt() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.admissionVersion++
 	if a.cancel != nil {
 		a.cancel()
 	}

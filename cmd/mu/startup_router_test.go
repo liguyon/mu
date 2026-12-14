@@ -229,8 +229,12 @@ type coldRouterFixture struct {
 
 func serveColdIdentityRouter(t *testing.T, requests *atomic.Int64, window int) *coldRouterFixture {
 	t.Helper()
+	return serveColdRouter(t, identityModelHandler(t, requests, window))
+}
+
+func serveColdRouter(t *testing.T, model http.Handler) *coldRouterFixture {
+	t.Helper()
 	router := &coldRouterFixture{}
-	model := identityModelHandler(t, requests, window)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.RequestURI == "/props":

@@ -67,6 +67,9 @@ func (m *model) submit() tea.Cmd {
 	if trimmed == "/quit" {
 		return m.quit()
 	}
+	if _, checking := m.interaction.(*turnAdmission); checking {
+		return nil
+	}
 	if _, switching := m.interaction.(*modelSwitch); switching {
 		m.modelStatus = "Model preparation is underway"
 		return nil
@@ -118,6 +121,8 @@ func (m *model) quit() tea.Cmd {
 		op.cancel()
 	case *modelSwitch:
 		op.cancel()
+	case *turnAdmission:
+		op.cancel()
 	}
 	if m.startup != nil {
 		m.stopStartup("")
@@ -157,8 +162,8 @@ func (m *model) finishSkillInvocation(result skillBodyResult) tea.Cmd {
 	return m.submitTurn(agent.Input{Text: result.text, Invocation: result.owner.input})
 }
 
-func (m *model) submitTurn(agentInput agent.Input) tea.Cmd {
-	if err := m.agent.Submit(agentInput); err != nil {
+func (m *model) startTurn(agentInput agent.Input, start func(agent.Input) error) tea.Cmd {
+	if err := start(agentInput); err != nil {
 		m.transcript.warn(err)
 		return nil
 	}

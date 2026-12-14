@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -83,19 +84,41 @@ func readCatalog(ctx context.Context, baseURL string) ([]CatalogModel, error) {
 
 // WaitReady explicitly loads the bound model if needed and waits for loaded status.
 func (c *Client) WaitReady(ctx context.Context) error {
+	_, err := c.waitReady(ctx)
+	return err
+}
+
+// CheckTurn returns the current per-slot window and whether readiness observed
+// an unloaded or loading instance. The observation is preserved on failure.
+func (c *Client) CheckTurn(ctx context.Context) (window int, cold bool, err error) {
+	cold, err = c.waitReady(ctx)
+	if err != nil {
+		return 0, cold, err
+	}
+	propsCtx, cancel := context.WithTimeout(ctx, routerRequestTimeout)
+	defer cancel()
+	props, err := c.props(propsCtx, url.Values{"model": {c.modelID}, "autoload": {"false"}})
+	if err != nil {
+		return 0, cold, fmt.Errorf("read properties for model %q: %w", c.modelID, err)
+	}
+	return props.Window, cold, nil
+}
+
+func (c *Client) waitReady(ctx context.Context) (cold bool, err error) {
 	ctx, cancel := context.WithTimeout(ctx, readinessTimeout)
 	defer cancel()
 	status, err := c.catalogStatus(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
+	cold = status == modelUnloaded || status == modelLoading
 	if status == modelUnloaded {
 		status, err = c.requestLoad(ctx)
 		if err != nil {
-			return err
+			return cold, err
 		}
 	}
-	return c.waitLoaded(ctx, status)
+	return cold, c.waitLoaded(ctx, status)
 }
 
 func (c *Client) catalogStatus(ctx context.Context) (string, error) {
@@ -158,7 +181,7 @@ func (c *Client) waitLoaded(ctx context.Context, status string) error {
 		var err error
 		status, err = c.catalogStatus(ctx)
 		if err != nil {
-			return err
+			return fmt.Errorf("wait for model %q to load: %w", c.modelID, err)
 		}
 	}
 }

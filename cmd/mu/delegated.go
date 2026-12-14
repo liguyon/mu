@@ -96,13 +96,11 @@ func delegate(ctx context.Context, args []string, stdin io.Reader, stderr io.Wri
 			result = delegatedFailure(id, "shutdown_error")
 		}
 	}()
-	if err := ctx.Err(); err != nil {
-		delegatedDiagnostic(stderr, "%v\n", err)
-		return delegatedFailure(id, "cancelled")
-	}
-	//nolint:contextcheck // SubmitDelegated owns its turn context, which awaitDelegated interrupts.
-	if err := a.SubmitDelegated(agent.Input{Text: task}); err != nil {
+	if err := a.SubmitDelegatedContext(ctx, agent.Input{Text: task}); err != nil {
 		delegatedDiagnostic(stderr, "submit turn: %v\n", err)
+		if ctx.Err() != nil {
+			return delegatedFailure(id, "cancelled")
+		}
 		return delegatedFailure(id, "submit_error")
 	}
 	return awaitDelegated(ctx, a, id, stderr)

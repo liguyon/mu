@@ -94,6 +94,7 @@ type Lifecycle struct {
 // ConfigureLifecycle wires workspace session operations after initial startup.
 func (a *Agent) ConfigureLifecycle(l Lifecycle, current SessionHandle, modelAlias, quant string, wq int) {
 	a.mu.Lock()
+	a.admissionVersion++
 	a.lifecycle = l
 	a.statsSkillBodies = l.SkillBodies
 	events := current.Events()
@@ -117,6 +118,7 @@ func (a *Agent) beginLifecycle(parent context.Context) (context.Context, func(),
 		return nil, nil, err
 	}
 	ctx, cancel := context.WithCancel(parent)
+	a.admissionVersion++
 	a.lifecycleBusy = true
 	a.lifecycleCancel = cancel
 	done := make(chan struct{})
@@ -301,7 +303,7 @@ func (a *Agent) resume(parent context.Context, id string, confirm bool) (_ Sessi
 	if ctx.Err() != nil {
 		return SessionOutcome{}, ctx.Err()
 	}
-	if windowErr := validateResumeWindow(serverWindow, wq, compiled.Params.ReasoningBudget); windowErr != nil {
+	if windowErr := validateSessionWindow(serverWindow, wq, compiled.Params.ReasoningBudget); windowErr != nil {
 		return SessionOutcome{}, fmt.Errorf("validate resume window for model %q: %w", start.Model, windowErr)
 	}
 	estimateCtx, cancelEstimate := context.WithTimeout(ctx, 30*time.Second)
@@ -341,7 +343,7 @@ func (a *Agent) resume(parent context.Context, id string, confirm bool) (_ Sessi
 	return outcome, nil
 }
 
-func validateResumeWindow(serverWindow, workingWindow int, reasoningBudget *int) error {
+func validateSessionWindow(serverWindow, workingWindow int, reasoningBudget *int) error {
 	reserved := 0
 	if reasoningBudget != nil {
 		reserved = *reasoningBudget

@@ -44,6 +44,10 @@ type ChatTemplateCaps struct {
 
 // Props fetches the server's model and context settings.
 func (c *Client) Props(ctx context.Context) (Props, error) {
+	return c.props(ctx, url.Values{"model": {c.modelID}})
+}
+
+func (c *Client) props(ctx context.Context, query url.Values) (Props, error) {
 	var result struct {
 		Alias            string           `json:"model_alias"`
 		Quant            string           `json:"model_ftype"`
@@ -52,7 +56,6 @@ func (c *Client) Props(ctx context.Context) (Props, error) {
 			Window int `json:"n_ctx"`
 		} `json:"default_generation_settings"`
 	}
-	query := url.Values{"model": {c.modelID}}
 	err := readJSON(ctx, c.baseURL, http.MethodGet, "/props?"+query.Encode(), nil, &result)
 	return Props{Alias: result.Alias, Quant: result.Quant, Window: result.Defaults.Window, ChatTemplateCaps: result.ChatTemplateCaps}, err
 }

@@ -35,7 +35,7 @@ func (m *model) isEditing() bool {
 
 func (m *model) canEditPrompt() bool {
 	switch m.interaction.(type) {
-	case editing, *modelCatalogLookup, *modelSwitch:
+	case editing, *modelCatalogLookup, *modelSwitch, *turnAdmission:
 		return true
 	}
 	return false
@@ -70,6 +70,9 @@ func (m *model) interruptInteraction() {
 		state.cancel()
 	case *skillInvocation:
 		m.interaction = editing{}
+	case *turnAdmission:
+		state.cancel()
+		m.interaction = editing{}
 	case *sessionPicker:
 		m.interaction = editing{}
 	case *runningTurn:
@@ -92,12 +95,15 @@ func (m *model) routeInput(msg tea.Msg) tea.Cmd {
 	key, isKey := msg.(tea.KeyPressMsg)
 	paste, isPaste := msg.(tea.PasteMsg)
 	switch state := m.interaction.(type) {
-	case editing, *modelCatalogLookup, *modelSwitch:
+	case editing, *modelCatalogLookup, *modelSwitch, *turnAdmission:
 		var cmd tea.Cmd
 		if isKey {
 			cmd = m.onInputKey(key)
 		} else if isPaste {
 			m.pastePrompt(paste.Content)
+		}
+		if op, ok := state.(*turnAdmission); ok {
+			op.observeDraft(m.input.text)
 		}
 		if cmd == nil && m.isEditing() {
 			return m.refreshCompletion()

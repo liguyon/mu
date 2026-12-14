@@ -35,12 +35,15 @@ func (m *model) activityLabel() string {
 	if _, ok := m.interaction.(*skillInvocation); ok {
 		return "loading skill"
 	}
+	if _, ok := m.interaction.(*turnAdmission); ok {
+		return "Checking model"
+	}
 	return m.activity
 }
 
 func (m *model) hasModelStatus() bool {
 	switch m.interaction.(type) {
-	case *modelCatalogLookup, *modelSwitch:
+	case *modelCatalogLookup, *modelSwitch, *turnAdmission:
 		return true
 	}
 	return m.modelStatus != "" || m.startup != nil

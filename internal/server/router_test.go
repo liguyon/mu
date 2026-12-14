@@ -115,7 +115,7 @@ func TestDiscoverRouterCancellation(t *testing.T) {
 	}
 }
 
-func TestWaitReady(t *testing.T) {
+func TestCheckTurn(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name, want string
@@ -134,8 +134,18 @@ func TestWaitReady(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			var gets, posts atomic.Int64
+			var gets, posts, props atomic.Int64
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == propsPath {
+					props.Add(1)
+					query := r.URL.Query()
+					if r.Method != http.MethodGet || query.Get("model") != modelID || query.Get("autoload") != "false" ||
+						int(gets.Load()) != len(tc.statuses) || tc.want != "" {
+						t.Errorf("unexpected properties request %s %s", r.Method, r.RequestURI)
+					}
+					_, _ = io.WriteString(w, `{"default_generation_settings":{"n_ctx":32768}}`)
+					return
+				}
 				if r.Method == http.MethodPost && r.RequestURI == "/models/load" {
 					posts.Add(1)
 					var body map[string]string
@@ -164,13 +174,16 @@ func TestWaitReady(t *testing.T) {
 				}
 			}))
 			defer srv.Close()
-			err := server.New(srv.URL, modelID).WaitReady(t.Context())
+			window, cold, err := server.New(srv.URL, modelID).CheckTurn(t.Context())
+			if want := tc.statuses[0] == "loading" || tc.statuses[0] == "unloaded"; cold != want {
+				t.Errorf("cold = %t, want %t", cold, want)
+			}
 			if tc.want == "" {
-				if err != nil {
-					t.Fatal(err)
+				if err != nil || window != 32768 || props.Load() != 1 {
+					t.Fatalf("CheckTurn() window = %d, error = %v, properties requests = %d", window, err, props.Load())
 				}
 			} else if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), modelID) {
-				t.Fatalf("WaitReady error = %v; want model ID and %q", err, tc.want)
+				t.Fatalf("CheckTurn error = %v; want model ID and %q", err, tc.want)
 			}
 			if got := int(gets.Load()); got != len(tc.statuses) {
 				t.Errorf("catalog requests = %d; want %d", got, len(tc.statuses))
@@ -179,6 +192,34 @@ func TestWaitReady(t *testing.T) {
 				t.Errorf("load requests = %d with load status %d", got, tc.loadStatus)
 			}
 		})
+	}
+}
+
+func TestCheckTurnPropertiesFailure(t *testing.T) {
+	t.Parallel()
+	for _, canceled := range []bool{false, true} {
+		ctx, cancel := context.WithCancel(t.Context())
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/models" {
+				_, _ = io.WriteString(w, loadedCatalog)
+				return
+			}
+			if canceled {
+				cancel()
+				<-r.Context().Done()
+				return
+			}
+			http.Error(w, "instance evicted", http.StatusServiceUnavailable)
+		}))
+		_, cold, err := server.New(srv.URL, modelID).CheckTurn(ctx)
+		cancel()
+		srv.Close()
+		if cold || err == nil || !strings.Contains(err.Error(), modelID) || !strings.Contains(err.Error(), "read properties") {
+			t.Fatalf("CheckTurn cold = %t, error = %v; want model and properties phase", cold, err)
+		}
+		if canceled && !errors.Is(err, context.Canceled) {
+			t.Fatalf("CheckTurn error = %v; want context.Canceled", err)
+		}
 	}
 }
 
