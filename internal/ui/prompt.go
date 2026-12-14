@@ -36,7 +36,7 @@ func (m *model) onInputKey(key tea.KeyPressMsg) tea.Cmd {
 	switch key.Keystroke() {
 	case "ctrl+d":
 		if len(m.input.text) == 0 {
-			return tea.Quit
+			return m.quit()
 		}
 		return nil
 	case "alt+enter":
@@ -63,11 +63,18 @@ func (m *model) onInputKey(key tea.KeyPressMsg) tea.Cmd {
 func (m *model) submit() tea.Cmd {
 	input := string(m.input.text)
 	trimmed := strings.TrimSpace(input)
+	if trimmed == "/quit" {
+		return m.quit()
+	}
+	if s := m.startup; s != nil {
+		if s.attempt != nil || s.phase == loadingModel {
+			m.transcript.addTrace("info", "Model preparation is underway")
+		}
+		return nil
+	}
 	switch trimmed {
 	case "":
 		return nil
-	case "/quit":
-		return tea.Quit
 	case "/resume":
 		return m.startSessionPicker()
 	case "/reload":
@@ -84,6 +91,13 @@ func (m *model) submit() tea.Cmd {
 		return m.loadSkill(&skillInvocation{input: input, name: name, args: args})
 	}
 	return m.submitTurn(agent.Input{Text: input})
+}
+
+func (m *model) quit() tea.Cmd {
+	if m.startup != nil {
+		m.stopStartup("")
+	}
+	return tea.Quit
 }
 
 func (m *model) loadSkill(invocation *skillInvocation) tea.Cmd {

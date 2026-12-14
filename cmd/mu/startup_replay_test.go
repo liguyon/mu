@@ -34,9 +34,9 @@ func TestInteractiveRejectsInvalidToolOptions(t *testing.T) {
 	rejectStartupRequests(t)
 	tests := append(invalidToolOptions(), []string{"--unknown"}, []string{"task"}, []string{"--tools", "none", "task"})
 	for _, args := range tests {
-		a, _, _, err := startInteractive(t.Context(), args, io.Discard)
-		if err == nil || a != nil {
-			t.Errorf("startInteractive(%q) = %v, %v, want an input error", args, a, err)
+		_, _, _, err := discoverInteractive(t.Context(), args)
+		if err == nil {
+			t.Errorf("discoverInteractive(%q) succeeded, want an input error", args)
 		}
 	}
 	checkNoStartupSession(t, workspace)
@@ -87,7 +87,25 @@ func TestInteractiveToolSelection(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			workspace := t.TempDir()
 			t.Chdir(workspace)
-			a, footer, _, err := startInteractive(t.Context(), tc.args, io.Discard)
+			ctx := t.Context()
+			target, discoveredWorkspace, selection, err := discoverInteractive(ctx, tc.args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkNoStartupSession(t, workspace)
+			if len(requests) != 0 {
+				t.Fatal("discovery made model-specific requests")
+			}
+			if readyErr := target.client.WaitReady(ctx); readyErr != nil {
+				t.Fatal(readyErr)
+			}
+			var a *agent.Agent
+			prepared, err := prepareInteractive(ctx, target, discoveredWorkspace, selection, func(rt *startupRuntime) { a = rt.agent })
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkNoStartupSession(t, workspace)
+			_, footer, _, err := prepared.Activate(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -85,7 +85,7 @@ func (m *model) routeInput(msg tea.Msg) tea.Cmd {
 		} else if isPaste {
 			m.pastePrompt(paste.Content)
 		}
-		if cmd == nil && m.isEditing() {
+		if cmd == nil && m.isEditing() && m.startup == nil {
 			return m.refreshCompletion()
 		}
 		return cmd

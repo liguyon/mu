@@ -110,7 +110,14 @@ func TestDelegatedRouterSelectionNeeded(t *testing.T) {
 
 func serveIdentityRouter(t *testing.T, requests *atomic.Int64, window int) string {
 	t.Helper()
-	model := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(routerFixture(t, identityModelHandler(t, requests, window), fixtureModelID, otherModelID))
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+func identityModelHandler(t *testing.T, requests *atomic.Int64, window int) http.HandlerFunc {
+	t.Helper()
+	return func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
 		var id string
 		if r.Method == http.MethodGet {
@@ -141,15 +148,81 @@ func serveIdentityRouter(t *testing.T, requests *atomic.Int64, window int) strin
 		default:
 			http.NotFound(w, r)
 		}
-	})
-	srv := httptest.NewServer(routerFixture(t, model, fixtureModelID, otherModelID))
+	}
+}
+
+const (
+	coldUnloaded int32 = iota
+	coldLoading
+	coldAwaitCatalog
+	coldReady
+)
+
+type coldRouterFixture struct {
+	url    string
+	loads  atomic.Int64
+	state  atomic.Int32
+	reject atomic.Bool
+}
+
+func serveColdIdentityRouter(t *testing.T, requests *atomic.Int64, window int) *coldRouterFixture {
+	t.Helper()
+	router := &coldRouterFixture{}
+	model := identityModelHandler(t, requests, window)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.RequestURI == "/props":
+			writeResponse(t, w, "application/json", `{"role":"router"}`)
+		case r.Method == http.MethodGet && r.RequestURI == "/models":
+			status := "loaded"
+			switch router.state.Load() {
+			case coldUnloaded:
+				status = "unloaded"
+			case coldLoading:
+				status = "loading"
+				router.state.Store(coldAwaitCatalog)
+			case coldAwaitCatalog:
+				router.state.Store(coldReady)
+			}
+			writeResponse(t, w, "application/json", fmt.Sprintf(
+				`{"data":[{"id":%q,"status":{"value":%q}},{"id":%q,"status":{"value":"loaded"}}]}`,
+				fixtureModelID, status, otherModelID))
+		case r.Method == http.MethodPost && r.RequestURI == "/models/load":
+			router.loads.Add(1)
+			var body map[string]string
+			if err := json.UnmarshalRead(r.Body, &body); err != nil || len(body) != 1 || body["model"] != fixtureModelID {
+				t.Errorf("load payload = %v, %v; want canonical ID %q", body, err, fixtureModelID)
+				http.Error(w, "wrong load payload", http.StatusBadRequest)
+				return
+			}
+			if router.reject.Load() {
+				http.Error(w, "fixture load refused", http.StatusServiceUnavailable)
+				return
+			}
+			if !router.state.CompareAndSwap(coldUnloaded, coldLoading) {
+				t.Error("attempted to load a model that was already loading or loaded")
+				http.Error(w, "already loading", http.StatusConflict)
+				return
+			}
+			w.WriteHeader(http.StatusAccepted)
+		default:
+			if router.state.Load() != coldReady {
+				t.Errorf("model-specific request %s before the catalog reported loaded (autoload disabled)", r.RequestURI)
+				http.Error(w, "autoload disabled", http.StatusServiceUnavailable)
+				return
+			}
+			model.ServeHTTP(w, r)
+		}
+	}))
 	t.Cleanup(srv.Close)
-	return srv.URL
+	router.url = srv.URL
+	return router
 }
 
 func TestSessionOperationsKeepCanonicalModel(t *testing.T) {
 	var requests atomic.Int64
-	url := serveIdentityRouter(t, &requests, 32768)
+	router := serveColdIdentityRouter(t, &requests, 32768)
+	url := router.url
 	cfgPath := setStartupRequestConfig(t, url, "", 16384, nil)
 	setModel := func(id string) {
 		t.Helper()
@@ -167,23 +240,38 @@ func TestSessionOperationsKeepCanonicalModel(t *testing.T) {
 	checkSessionModel(t, initial)
 
 	setModel(otherModelID)
+	router.state.Store(coldUnloaded)
 	fresh, err := a.New(t.Context())
 	if err != nil || !fresh.Committed || fresh.View.ID == initial.ID {
 		t.Fatalf("new session = %+v, %v", fresh, err)
 	}
 	checkSessionModel(t, fresh.View)
+	router.state.Store(coldUnloaded)
 	ask, result := beginLifecycleConfirmation(t, a, func() (agent.SessionOutcome, error) { return a.Reload(t.Context()) })
 	endLifecycleConfirmation(t, a, ask, result, true)
 	checkSessionModel(t, a.CurrentSession())
 
+	dir := filepath.Join(workspace, ".mu", "sessions", initial.ID)
+	before := lifecycleLog(t, dir)
+	router.state.Store(coldUnloaded)
+	router.reject.Store(true)
+	outcome, err := a.Resume(t.Context(), initial.ID)
+	checkLifecycleFailure(t, outcome, err, "fixture load refused")
+	checkResumeWriterAvailable(t, workspace, initial.ID)
+	if a.CurrentSession().ID != fresh.View.ID || lifecycleLog(t, dir) != before {
+		t.Fatal("failed readiness changed the active session or target log")
+	}
+
+	router.reject.Store(false)
+	router.state.Store(coldUnloaded)
 	ask, result = beginLifecycleConfirmation(t, a, func() (agent.SessionOutcome, error) { return a.Resume(t.Context(), initial.ID) })
 	endLifecycleConfirmation(t, a, ask, result, true)
 	checkSessionModel(t, a.CurrentSession())
 	submitLifecycleTurn(t, a)
 	checkRuntimeClose(t, rt)
 
-	dir := filepath.Join(workspace, ".mu", "sessions", initial.ID)
 	putFile(t, filepath.Join(dir, "events.jsonl"), lifecycleLog(t, dir)+tornEvent)
+	router.state.Store(coldUnloaded)
 	resumed, err := startResumedRuntime(t.Context(), workspace, initial.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -194,6 +282,9 @@ func TestSessionOperationsKeepCanonicalModel(t *testing.T) {
 		t.Error("successful resume left the torn event in the log")
 	}
 	submitLifecycleTurn(t, resumed.agent)
+	if got := router.loads.Load(); got != 6 {
+		t.Errorf("explicit loads = %d; want one per cold preparation", got)
+	}
 }
 
 func checkSessionModel(t *testing.T, view agent.SessionView) {

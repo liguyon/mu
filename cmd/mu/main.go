@@ -2,6 +2,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -12,9 +13,7 @@ import (
 	"syscall"
 
 	"github.com/liguyon/mu/internal/agent"
-	"github.com/liguyon/mu/internal/config"
 	"github.com/liguyon/mu/internal/core"
-	"github.com/liguyon/mu/internal/ctxmgr"
 	"github.com/liguyon/mu/internal/tool"
 	"github.com/liguyon/mu/internal/ui"
 )
@@ -58,26 +57,58 @@ func runDelegatedCommand(args []string) int {
 }
 
 func run(args []string) error {
-	a, footer, skills, err := startInteractive(context.Background(), args, os.Stderr)
+	ctx := context.Background()
+	target, workspace, selection, err := discoverInteractive(ctx, args)
 	if err != nil {
 		return err
 	}
-	uiErr := ui.Run(a, footer, skills)
+	var active *startupRuntime
+	uiErr := ui.RunStartup(ctx, workspace, target.id, ui.Startup{
+		WaitReady: target.client.WaitReady,
+		Check: func(ctx context.Context) (ui.PreparedStartup, error) {
+			return prepareInteractive(ctx, target, workspace, selection, func(rt *startupRuntime) {
+				active = rt
+			})
+		},
+	})
+	if active == nil {
+		return uiErr
+	}
 	signal.Ignore(syscall.SIGPIPE)
-	view, estimate := a.FinalSession()
+	view, estimate := active.agent.FinalSession()
 	return reportSessionExit(os.Stderr, view, estimate, uiErr)
 }
 
-func startInteractive(ctx context.Context, args []string, diagnostics io.Writer) (*agent.Agent, ui.FooterInfo, ui.SkillSource, error) {
+func discoverInteractive(ctx context.Context, args []string) (startupTarget, string, tool.Selection, error) {
 	selection, err := interactiveSelection(args)
 	if err != nil {
-		return nil, ui.FooterInfo{}, nil, err
+		return startupTarget{}, "", tool.Selection{}, err
 	}
 	workspace, err := os.Getwd()
 	if err != nil {
-		return nil, ui.FooterInfo{}, nil, fmt.Errorf("locate workspace: %w", err)
+		return startupTarget{}, "", tool.Selection{}, fmt.Errorf("locate workspace: %w", err)
 	}
-	return startWithSelection(ctx, workspace, diagnostics, selection)
+	target, err := discoverStartupTarget(ctx, nil)
+	return target, workspace, selection.CatalogOrder(), err
+}
+
+func prepareInteractive(ctx context.Context, target startupTarget, workspace string, selection tool.Selection, activated func(*startupRuntime)) (ui.PreparedStartup, error) {
+	var diagnostics bytes.Buffer
+	resolver := &startupResolver{}
+	build, err := target.check(ctx, workspace, resolver, &diagnostics, nil, selection)
+	prepared := ui.PreparedStartup{Diagnostics: diagnostics.String()}
+	if err != nil {
+		return prepared, err
+	}
+	prepared.Activate = func(ctx context.Context) (ui.Agent, ui.FooterInfo, ui.SkillSource, error) {
+		rt, err := activateRuntime(ctx, workspace, resolver, build)
+		if err != nil {
+			return nil, ui.FooterInfo{}, nil, err
+		}
+		activated(rt)
+		return rt.agent, runtimeFooter(rt), rt.resolver, nil
+	}
+	return prepared, nil
 }
 
 func interactiveSelection(args []string) (tool.Selection, error) {
@@ -160,9 +191,13 @@ func startWithSelection(ctx context.Context, workspace string, diagnostics io.Wr
 	if err != nil {
 		return nil, ui.FooterInfo{}, nil, err
 	}
-	return rt.agent, ui.FooterInfo{
-		Workspace: rt.workspace, Model: rt.model, Quant: rt.quant, Wq: rt.window,
-		ToolNames: rt.agent.CurrentSession().ToolNames,
-		PromptCap: ctxmgr.NewBudget(rt.window).PromptCap, FoldTrigger: config.FoldTrigger(rt.window),
-	}, rt.resolver, nil
+	return rt.agent, runtimeFooter(rt), rt.resolver, nil
+}
+
+func runtimeFooter(rt *startupRuntime) ui.FooterInfo {
+	view := rt.agent.CurrentSession()
+	return ui.FooterInfo{
+		Workspace: rt.workspace, Model: view.Model, Quant: view.Quant, Wq: view.Wq,
+		ToolNames: view.ToolNames, PromptCap: view.PromptCap, FoldTrigger: view.FoldTrigger,
+	}
 }

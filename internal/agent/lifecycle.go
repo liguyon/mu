@@ -281,11 +281,13 @@ func (a *Agent) resume(parent context.Context, id string, confirm bool) (_ Sessi
 		return SessionOutcome{}, ctx.Err()
 	}
 	if windowErr := validateResumeWindow(serverWindow, wq, compiled.Params.ReasoningBudget); windowErr != nil {
-		return SessionOutcome{}, windowErr
+		return SessionOutcome{}, fmt.Errorf("validate resume window for model %q: %w", start.Model, windowErr)
 	}
-	estimate, err := a.estimate(ctx, model, nil, compiled)
+	estimateCtx, cancelEstimate := context.WithTimeout(ctx, 30*time.Second)
+	estimate, err := a.estimate(estimateCtx, model, nil, compiled)
+	cancelEstimate()
 	if err != nil {
-		return SessionOutcome{}, err
+		return SessionOutcome{}, fmt.Errorf("estimate resume prefill for model %q: %w", start.Model, err)
 	}
 	message := estimateMessage("Resume", estimate)
 	if confirm && !awaitConfirm(ctx, a.events, message) {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/iotest"
 	"time"
@@ -297,6 +299,58 @@ func TestDelegatedActivationFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	check([]string{"--resume", id, "task"}, "startup_error")
+}
+
+func TestDelegatedColdModel(t *testing.T) {
+	workspace := t.TempDir()
+	t.Chdir(workspace)
+	var requests atomic.Int64
+	router := serveColdIdentityRouter(t, &requests, 32768)
+	setStartupConfig(t, router.url, fmt.Sprintf("model = %q\n", fixtureModelID))
+
+	run := func(args []string, want delegatedResult) string {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		status := runDelegated(t.Context(), args, nil, &stdout, &stderr)
+		if want.Outcome == "finished" && want.SessionID == "" {
+			want.SessionID = delegatedID(t, stdout.Bytes())
+		}
+		checkDelegatedResult(t, status, stdout.Bytes(), want)
+		if want.Outcome != "finished" && !strings.Contains(stderr.String(), "fixture load refused") {
+			t.Errorf("missing load failure diagnostic in %q", stderr.String())
+		}
+		return want.SessionID
+	}
+
+	failure := delegatedFailure("", "startup_error")
+	router.reject.Store(true)
+	run([]string{"task"}, failure)
+	checkNoStartupSession(t, workspace)
+	if requests.Load() != 0 {
+		t.Fatal("model checks ran after failed readiness")
+	}
+
+	router.reject.Store(false)
+	finished := delegatedResult{Outcome: "finished", Answer: new(""), Truncated: new(true)}
+	id := run([]string{"task"}, finished)
+	log := checkDelegatedLock(t, workspace, id)
+	before := lifecycleLog(t, log.Directory())
+	setStartupConfig(t, router.url, fmt.Sprintf("model = %q\n", otherModelID))
+	router.state.Store(coldUnloaded)
+	router.reject.Store(true)
+	args := []string{"--resume", id, "follow up"}
+	run(args, failure)
+	checkResumeWriterAvailable(t, workspace, id)
+	if lifecycleLog(t, log.Directory()) != before {
+		t.Fatal("failed delegated resume modified the session log")
+	}
+
+	router.reject.Store(false)
+	finished.SessionID = id
+	run(args, finished)
+	if got := router.loads.Load(); got != 4 {
+		t.Errorf("explicit loads = %d; want one per delegated attempt", got)
+	}
 }
 
 func TestDelegatedTurnAndShutdownFailure(t *testing.T) {

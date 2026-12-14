@@ -29,6 +29,7 @@ type model struct {
 	interaction    interaction
 	activity       string
 	activityClock  *activityClock
+	startup        *startupState
 	skills         SkillSource
 	input          editor
 	completion     completion
@@ -59,20 +60,27 @@ func New(a Agent, info FooterInfo, skills SkillSource) tea.Model {
 func newModel(ctx context.Context, a Agent, info FooterInfo, skills SkillSource) *model {
 	const initialWidth = 80
 	m := &model{
-		agent: a, skills: skills, events: a.Events(), ctx: ctx, interaction: editing{}, activity: "idle", width: initialWidth, height: 24,
+		ctx: ctx, interaction: editing{}, activity: "idle", width: initialWidth, height: 24,
 		theme:      newTheme(false),
 		transcript: transcript{follow: true, width: initialWidth},
 		history:    newPromptHistory(info.Workspace),
-		footer: footer{
-			info: info, ascii: asciiMeter(), startup: info.PromptCap > 0,
-			metrics: agent.Metrics{PromptCap: info.PromptCap, FoldTrigger: info.FoldTrigger},
-		},
+		footer:     footer{info: info, ascii: asciiMeter()},
 		lookupBranch: func() string {
 			return workspaceBranch(ctx, info.Workspace)
 		},
 	}
-	m.transcript.reportTools(info.ToolNames)
+	if a != nil {
+		m.attachAgent(a, info, skills)
+	}
 	return m
+}
+
+func (m *model) attachAgent(a Agent, info FooterInfo, skills SkillSource) {
+	m.agent, m.events, m.skills = a, a.Events(), skills
+	m.footer.info = info
+	m.footer.startup = info.PromptCap > 0
+	m.footer.metrics = agent.Metrics{PromptCap: info.PromptCap, FoldTrigger: info.FoldTrigger}
+	m.transcript.reportTools(info.ToolNames)
 }
 
 func (m *model) readEvent() tea.Msg {
@@ -95,7 +103,12 @@ func (m *model) readEvent() tea.Msg {
 type eventStreamClosed struct{}
 
 func (m *model) Init() tea.Cmd {
-	return tea.Batch(m.readEvent, m.refreshBranch(), tea.RequestBackgroundColor, m.history.load())
+	start := m.readEvent
+	if m.startup != nil {
+		// Bubble Tea submits the initial view before it starts processing commands.
+		start = func() tea.Msg { return beginStartup{} }
+	}
+	return tea.Batch(start, m.refreshBranch(), tea.RequestBackgroundColor, m.history.load())
 }
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -118,6 +131,14 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 //nolint:cyclop // Bubble Tea message variants each have a separate transition.
 func (m *model) update(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
+	case beginStartup:
+		if m.startup != nil && m.startup.phase == loadingModel {
+			return m.beginStartup()
+		}
+	case readinessResult:
+		return m.finishReadiness(msg)
+	case startupResult:
+		return m.finishStartup(msg)
 	case eventStreamClosed:
 		return tea.Quit
 	case agent.Event:
@@ -196,15 +217,24 @@ func (m *model) onEvent(event agent.Event) {
 }
 
 func (m *model) onKey(key tea.KeyPressMsg) tea.Cmd {
+	if m.startup != nil && m.startup.phase == "" {
+		return nil
+	}
 	switch key.Keystroke() {
 	case "pgup":
 		m.scroll(-1)
 	case "pgdown":
 		m.scroll(1)
 	case "ctrl+c":
-		m.interruptInteraction()
+		if m.startup != nil {
+			m.stopStartup("Model preparation canceled · " + retryModel)
+		} else {
+			m.interruptInteraction()
+		}
 	case "ctrl+r":
-		if m.activeApproval() == nil {
+		if m.startup != nil {
+			return m.beginStartup()
+		} else if m.activeApproval() == nil {
 			m.transcript.toggleReasoning()
 		}
 	default:
@@ -220,15 +250,21 @@ func Run(a Agent, info FooterInfo, skills SkillSource) error {
 
 func run(a Agent, info FooterInfo, skills SkillSource, options ...tea.ProgramOption) error {
 	ctx, cancel := context.WithCancel(context.Background())
-	m := newModel(ctx, a, info, skills)
-	_, err := tea.NewProgram(m, append(options, tea.WithContext(ctx))...).Run()
+	return runModel(newModel(ctx, a, info, skills), cancel, options...)
+}
+
+func runModel(m *model, cancel context.CancelFunc, options ...tea.ProgramOption) error {
+	_, err := tea.NewProgram(m, append(options, tea.WithContext(m.ctx))...).Run()
 	cancel()
+	if m.agent == nil {
+		return errors.Join(err, m.history.flush())
+	}
 	// Close may drain agent events. First release the UI's outstanding read.
 	m.eventRead.Lock()
 	defer m.eventRead.Unlock()
-	a.Interrupt()
+	m.agent.Interrupt()
 	var closeErr error
-	if closer, ok := a.(interface{ Close() error }); ok {
+	if closer, ok := m.agent.(interface{ Close() error }); ok {
 		closeErr = closer.Close()
 	}
 	return errors.Join(err, closeErr, m.history.flush())

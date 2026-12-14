@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -9,6 +10,14 @@ import (
 )
 
 const discoveryTimeout = 5 * time.Second
+
+const (
+	readinessTimeout      = 5 * time.Minute
+	routerRequestTimeout  = 5 * time.Second
+	readinessPollInterval = 250 * time.Millisecond
+	modelLoading          = "loading"
+	modelUnloaded         = "unloaded"
+)
 
 // CatalogModel describes a model advertised by the router.
 type CatalogModel struct {
@@ -33,6 +42,19 @@ func DiscoverRouter(ctx context.Context, baseURL string) ([]CatalogModel, error)
 	if props.Role != "router" {
 		return nil, fmt.Errorf("llama-server at %s must run in router mode (reported role %q)", baseURL, props.Role)
 	}
+	models, err := readCatalog(ctx, baseURL)
+	if err != nil {
+		return nil, fmt.Errorf("read model catalog at %s: %w", baseURL, err)
+	}
+	if len(models) == 0 {
+		return nil, fmt.Errorf("llama-server router at %s has an empty model catalog", baseURL)
+	}
+	return models, nil
+}
+
+func readCatalog(ctx context.Context, baseURL string) ([]CatalogModel, error) {
+	ctx, cancel := context.WithTimeout(ctx, routerRequestTimeout)
+	defer cancel()
 	var catalog struct {
 		Data []struct {
 			ID     string `json:"id"`
@@ -42,7 +64,7 @@ func DiscoverRouter(ctx context.Context, baseURL string) ([]CatalogModel, error)
 		} `json:"data"`
 	}
 	if err := readJSON(ctx, baseURL, http.MethodGet, "/models", nil, &catalog); err != nil {
-		return nil, fmt.Errorf("read model catalog at %s: %w", baseURL, err)
+		return nil, err
 	}
 	models := make([]CatalogModel, 0, len(catalog.Data))
 	for _, entry := range catalog.Data {
@@ -50,8 +72,87 @@ func DiscoverRouter(ctx context.Context, baseURL string) ([]CatalogModel, error)
 			models = append(models, CatalogModel{ID: entry.ID, Status: entry.Status.Value})
 		}
 	}
-	if len(models) == 0 {
-		return nil, fmt.Errorf("llama-server router at %s has an empty model catalog", baseURL)
-	}
 	return models, nil
+}
+
+// WaitReady explicitly loads the bound model if needed and waits for loaded status.
+func (c *Client) WaitReady(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, readinessTimeout)
+	defer cancel()
+	status, err := c.catalogStatus(ctx)
+	if err != nil {
+		return err
+	}
+	if status == modelUnloaded {
+		status, err = c.requestLoad(ctx)
+		if err != nil {
+			return err
+		}
+	}
+	return c.waitLoaded(ctx, status)
+}
+
+func (c *Client) catalogStatus(ctx context.Context) (string, error) {
+	models, err := readCatalog(ctx, c.baseURL)
+	if err != nil {
+		return "", fmt.Errorf("check catalog for model %q: %w", c.modelID, err)
+	}
+	for _, entry := range models {
+		if entry.ID == c.modelID {
+			return entry.Status, nil
+		}
+	}
+	return "", fmt.Errorf("check catalog: model ID %q is missing from the router catalog", c.modelID)
+}
+
+func (c *Client) requestLoad(ctx context.Context) (string, error) {
+	loadCtx, cancel := context.WithTimeout(ctx, routerRequestTimeout)
+	defer cancel()
+	response, err := open(loadCtx, c.baseURL, http.MethodPost, "/models/load", map[string]string{"model": c.modelID})
+	if err == nil {
+		_ = response.Body.Close()
+		return modelUnloaded, nil
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return "", fmt.Errorf("request load for model %q: %w", c.modelID, ctxErr)
+	}
+	loadErr := fmt.Errorf("request load for model %q: %w", c.modelID, err)
+	status, checkErr := c.catalogStatus(ctx)
+	if checkErr == nil && (status == modelLoading || status == ModelLoaded) {
+		return status, nil
+	}
+	return "", errors.Join(loadErr, checkErr)
+}
+
+func (c *Client) waitLoaded(ctx context.Context, status string) error {
+	seenLoading := false
+	for {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("wait for model %q to load: %w", c.modelID, err)
+		}
+		switch status {
+		case ModelLoaded:
+			return nil
+		case modelLoading:
+			seenLoading = true
+		case modelUnloaded:
+			if seenLoading {
+				return fmt.Errorf("wait for model %q to load: status returned to unloaded", c.modelID)
+			}
+		default:
+			return fmt.Errorf("wait for model %q to load: unsupported status %q", c.modelID, status)
+		}
+		timer := time.NewTimer(readinessPollInterval)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return fmt.Errorf("wait for model %q to load: %w", c.modelID, ctx.Err())
+		case <-timer.C:
+		}
+		var err error
+		status, err = c.catalogStatus(ctx)
+		if err != nil {
+			return err
+		}
+	}
 }

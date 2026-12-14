@@ -26,6 +26,9 @@ func (m *model) nextActivityTick() tea.Cmd {
 }
 
 func (m *model) activityLabel() string {
+	if s := m.startup; s != nil && s.phase != "" {
+		return s.phase
+	}
 	if m.activeApproval() != nil {
 		return "awaiting approval"
 	}
@@ -37,7 +40,7 @@ func (m *model) activityLabel() string {
 
 func (m *model) activityLine() string {
 	label := m.activityLabel()
-	if m.activityClock == nil {
+	if m.activityClock == nil || (m.startup != nil && m.startup.attempt == nil) {
 		return label
 	}
 	seconds := int64(time.Since(m.activityClock.start) / time.Second)

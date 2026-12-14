@@ -2,13 +2,17 @@ package server_test
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/liguyon/mu/internal/server"
 )
@@ -108,5 +112,108 @@ func TestDiscoverRouterCancellation(t *testing.T) {
 	_, err := server.DiscoverRouter(ctx, srv.URL)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("DiscoverRouter() error = %v; want context.Canceled", err)
+	}
+}
+
+func TestWaitReady(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, want string
+		statuses   []string
+		loadStatus int
+	}{
+		{name: "already loaded", statuses: []string{"loaded"}},
+		{name: "already loading", statuses: []string{"loading", "loaded"}},
+		{name: "explicit cold load", statuses: []string{"unloaded", "unloaded", "loading", "loaded"}, loadStatus: http.StatusAccepted},
+		{name: "concurrent load", statuses: []string{"unloaded", "loading", "loaded"}, loadStatus: http.StatusConflict},
+		{name: "concurrently loaded", statuses: []string{"unloaded", "loaded"}, loadStatus: http.StatusConflict},
+		{name: "load refused", statuses: []string{"unloaded", "unloaded"}, loadStatus: http.StatusServiceUnavailable, want: "request load"},
+		{name: "load stopped", statuses: []string{"unloaded", "loading", "unloaded"}, loadStatus: http.StatusAccepted, want: "returned to unloaded"},
+		{name: "disappeared", statuses: []string{"loading", ""}, want: "missing from the router catalog"},
+		{name: "unsupported status", statuses: []string{"unknown"}, want: "unsupported status"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var gets, posts atomic.Int64
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodPost && r.RequestURI == "/models/load" {
+					posts.Add(1)
+					var body map[string]string
+					if err := json.UnmarshalRead(r.Body, &body); err != nil || len(body) != 1 || body["model"] != modelID {
+						t.Errorf("load payload = %v, %v; want canonical ID %q", body, err, modelID)
+					}
+					if tc.loadStatus == 0 {
+						t.Error("unexpected load request")
+						http.NotFound(w, r)
+						return
+					}
+					w.WriteHeader(tc.loadStatus)
+					return
+				}
+				poll := int(gets.Add(1)) - 1
+				if r.Method != http.MethodGet || r.RequestURI != "/models" || poll >= len(tc.statuses) {
+					t.Errorf("unexpected readiness request %s %s", r.Method, r.RequestURI)
+					http.NotFound(w, r)
+					return
+				}
+				const alias = `{"id":"alias","status":{"value":"loaded"}}`
+				if status := tc.statuses[poll]; status != "" {
+					fmt.Fprintf(w, `{"data":[%s,{"id":%q,"status":{"value":%q}}]}`, alias, modelID, status)
+				} else {
+					fmt.Fprintf(w, `{"data":[%s]}`, alias)
+				}
+			}))
+			defer srv.Close()
+			err := server.New(srv.URL, modelID).WaitReady(t.Context())
+			if tc.want == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), modelID) {
+				t.Fatalf("WaitReady error = %v; want model ID and %q", err, tc.want)
+			}
+			if got := int(gets.Load()); got != len(tc.statuses) {
+				t.Errorf("catalog requests = %d; want %d", got, len(tc.statuses))
+			}
+			if got := posts.Load(); (tc.loadStatus == 0 && got != 0) || (tc.loadStatus != 0 && got != 1) {
+				t.Errorf("load requests = %d with load status %d", got, tc.loadStatus)
+			}
+		})
+	}
+}
+
+func TestWaitReadyCancellation(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.RequestURI != "/models" {
+			t.Errorf("unexpected request %s", r.RequestURI)
+			http.NotFound(w, r)
+			return
+		}
+		// Readiness must also cancel requests that are in flight.
+		cancel()
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+	if err := server.New(srv.URL, modelID).WaitReady(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("WaitReady error = %v; want context.Canceled", err)
+	}
+}
+
+func TestWaitReadyDeadline(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.RequestURI != "/models" {
+			t.Errorf("unexpected request %s %s", r.Method, r.RequestURI)
+		}
+		_, _ = io.WriteString(w, strings.ReplaceAll(loadedCatalog, `"loaded"`, `"loading"`))
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	if err := server.New(srv.URL, modelID).WaitReady(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("WaitReady error = %v; want context.DeadlineExceeded", err)
 	}
 }
