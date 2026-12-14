@@ -14,9 +14,9 @@ Launch mu from the intended workspace directory. Mu uses that directory
 for files, instructions, and sessions. In the terminal UI, /resume opens
 the session picker and /quit exits.
 
-A fresh session reads AGENTS.md from ~/.config/mu/ and the workspace
+A fresh session reads AGENTS.md from ~/.mu/ and the workspace
 root when present. Skills are discovered under .mu/skills/ in the
-workspace and ~/.config/mu/skills/.
+workspace and ~/.mu/skills/.
 Use /<name> in the UI or ask the model to read skill:<name>.
 
 Pass --tools LIST directly after mu to select tools for the interactive
@@ -118,8 +118,8 @@ directory. Both files must be absent. The command accepts no arguments
 and uses built-in defaults without connecting to llama-server.
 
 Configuration
-  ~/.config/mu/config.toml is optional. Missing keys retain defaults.
-  ~/.config/mu/allow.toml holds additional Bash rules and saved exact
+  ~/.mu/config.toml is optional. Missing keys retain defaults.
+  ~/.mu/allow.toml holds additional Bash rules and saved exact
   approvals. Approval settings are checked at tool-call time.
 
   Generation settings are recorded when a session starts and reused on

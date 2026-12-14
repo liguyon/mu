@@ -243,7 +243,7 @@ func respondToObservedProbe(t *testing.T, w http.ResponseWriter, workspace strin
 func setStartupRequestConfig(t *testing.T, url, mode string, ceiling int, reasoningCap *int) string {
 	t.Helper()
 	setStartupConfig(t, url)
-	configPath := filepath.Join(os.Getenv("HOME"), ".config", "mu", "config.toml")
+	configPath := filepath.Join(os.Getenv("HOME"), ".mu", "config.toml")
 	config := fmt.Sprintf("server_url = %q\nceiling = %d\n", url, ceiling)
 	if mode != "" {
 		config += fmt.Sprintf("reasoning = %q\n", mode)

@@ -27,14 +27,14 @@ func TestStartupReloadsApprovalPolicy(t *testing.T) {
 		"outside": {Name: "write", Arguments: `{"path":"../outside.txt","content":"outside"}`},
 	})
 	setStartupConfig(t, server.URL)
-	userDir := filepath.Join(os.Getenv("HOME"), ".config", "mu")
+	userDir := filepath.Join(os.Getenv("HOME"), ".mu")
 	configPath := filepath.Join(userDir, "config.toml")
 	allowPath := filepath.Join(userDir, "allow.toml")
 	const customEntry = `"printf %s 'two words'"`
 
 	root := t.TempDir()
 	workspace := filepath.Join(root, "workspace")
-	workspaceConfig := filepath.Join(workspace, ".config", "mu")
+	workspaceConfig := filepath.Join(workspace, ".mu")
 	if err := os.MkdirAll(workspaceConfig, 0o700); err != nil {
 		t.Fatal(err)
 	}

@@ -930,7 +930,7 @@ func TestLifecycleSelectionEnforcement(t *testing.T) {
 		"write":   {Name: "write", Arguments: `{"path":"sample.txt","content":"new"}`},
 	})
 	setStartupConfig(t, server.URL)
-	putFile(t, filepath.Join(os.Getenv("HOME"), ".config", "mu", "allow.toml"), "bash_allowlist = ['touch selection-marker']\n")
+	putFile(t, filepath.Join(os.Getenv("HOME"), ".mu", "allow.toml"), "bash_allowlist = ['touch selection-marker']\n")
 	workspace := t.TempDir()
 	runtime, err := startRuntime(t.Context(), workspace, io.Discard)
 	if err != nil {

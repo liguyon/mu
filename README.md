@@ -33,7 +33,7 @@ make build
 Run `llama-server` separately with a model whose chat template supports
 native tool calls and at least 16,384 context tokens per server slot.
 By default, mu connects to `http://127.0.0.1:9931`. Set `server_url` in
-`~/.config/mu/config.toml` if your server is elsewhere.
+`~/.mu/config.toml` if your server is elsewhere.
 
 Launch the built binary from the directory you want to use as your
 workspace. Run it without arguments for the terminal UI, or use
@@ -56,10 +56,10 @@ Project paths below are relative to the workspace root.
 
 | Purpose | User level | Project level |
 | --- | --- | --- |
-| Server, model request, and approval settings | `~/.config/mu/config.toml` | — |
-| Additional Bash rules and saved approvals | `~/.config/mu/allow.toml` | — |
-| Agent instructions | `~/.config/mu/AGENTS.md` | `AGENTS.md` |
-| Skills | `~/.config/mu/skills/<name>/SKILL.md` | `.mu/skills/<name>/SKILL.md` |
+| Server, model request, and approval settings | `~/.mu/config.toml` | — |
+| Additional Bash rules and saved approvals | `~/.mu/allow.toml` | — |
+| Agent instructions | `~/.mu/AGENTS.md` | `AGENTS.md` |
+| Skills | `~/.mu/skills/<name>/SKILL.md` | `.mu/skills/<name>/SKILL.md` |
 
 mu includes both `AGENTS.md` files when present, with user instructions
 first. A project skill takes precedence over a user skill with the same
@@ -69,3 +69,7 @@ See the [skill authoring guide](docs/skills.md).
 Run `bin/mu generate-config` from this checkout to write
 `config.example.toml` and `allow.example.toml` to the current directory.
 Use them as templates for your user-level TOML files.
+
+When upgrading, move your user files manually from `~/.config/mu` into
+`~/.mu`. If files already exist there, merge any settings or content you
+want to keep before replacing them.

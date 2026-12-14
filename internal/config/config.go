@@ -54,7 +54,7 @@ func Defaults() Config {
 	}
 }
 
-// Load reads ~/.config/mu/config.toml, falling back to defaults for missing keys.
+// Load reads ~/.mu/config.toml, falling back to defaults for missing keys.
 func Load() (Config, error) {
 	dir, err := UserDir()
 	if err != nil {
@@ -78,7 +78,7 @@ func UserDir() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("locate mu config: %w", err)
 	}
-	dir, err := filepath.Abs(filepath.Join(home, ".config", "mu"))
+	dir, err := filepath.Abs(filepath.Join(home, ".mu"))
 	if err != nil {
 		return "", fmt.Errorf("locate mu config: %w", err)
 	}

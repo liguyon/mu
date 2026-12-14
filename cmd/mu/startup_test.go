@@ -356,7 +356,7 @@ func setStartupConfig(t *testing.T, url string, extra ...string) {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	dir := filepath.Join(home, ".config", "mu")
+	dir := filepath.Join(home, ".mu")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}

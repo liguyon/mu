@@ -22,7 +22,7 @@ func TestStartupSavesExactApproval(t *testing.T) {
 		"write":      {Name: "write", Arguments: `{"path":"sample.txt","content":"new"}`},
 	})
 	setStartupConfig(t, server.URL)
-	dir := filepath.Join(os.Getenv("HOME"), ".config", "mu")
+	dir := filepath.Join(os.Getenv("HOME"), ".mu")
 	configPath, allowPath := filepath.Join(dir, "config.toml"), filepath.Join(dir, "allow.toml")
 	configBefore, err := os.ReadFile(configPath)
 	if err != nil {
@@ -70,7 +70,7 @@ func TestStartupApprovalSaveFailureLeavesCallUnrun(t *testing.T) {
 		"create": {Name: "bash", Arguments: `{"command":"touch approval-marker"}`},
 	})
 	setStartupConfig(t, server.URL)
-	allowPath := filepath.Join(os.Getenv("HOME"), ".config", "mu", "allow.toml")
+	allowPath := filepath.Join(os.Getenv("HOME"), ".mu", "allow.toml")
 	workspace := t.TempDir()
 	a := startApprovalAgent(t, workspace)
 

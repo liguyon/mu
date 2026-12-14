@@ -1,7 +1,7 @@
 # Skills
 
 Save a repeatable workflow in `.mu/skills/<name>/SKILL.md` for one project or
-`~/.config/mu/skills/<name>/SKILL.md` to share across projects. The directory
+`~/.mu/skills/<name>/SKILL.md` to share across projects. The directory
 names the skill. Use a short name like `summarize-diff`. Project skills take
 precedence over user skills with the same name.
 

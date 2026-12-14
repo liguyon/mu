@@ -150,7 +150,7 @@ func testGenerateConfigCollision(t *testing.T, path, kind string) {
 func newSettingsDirectory(t *testing.T) string {
 	t.Helper()
 
-	dir := filepath.Join(t.TempDir(), ".config", "mu")
+	dir := filepath.Join(t.TempDir(), ".mu")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +166,7 @@ func invokeGenerateConfig(t *testing.T, dir string, args ...string) (stdout, std
 	}
 	cmd := exec.CommandContext(t.Context(), binary, append([]string{"-test.run=^TestGenerateConfigProcess$", "--"}, args...)...)
 	cmd.Dir = dir
-	cmd.Env = append(cmd.Environ(), "MU_TEST_GENERATE_CONFIG=1", "HOME="+filepath.Dir(filepath.Dir(dir)), "GORACE=atexit_sleep_ms=0")
+	cmd.Env = append(cmd.Environ(), "MU_TEST_GENERATE_CONFIG=1", "HOME="+filepath.Dir(dir), "GORACE=atexit_sleep_ms=0")
 	var diagnostics bytes.Buffer
 	cmd.Stderr = &diagnostics
 	output, err := cmd.Output()

@@ -10,7 +10,15 @@ import (
 
 func TestLoad(t *testing.T) {
 	t.Run("missing file", func(t *testing.T) {
-		t.Setenv("HOME", t.TempDir())
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		oldDir := filepath.Join(home, ".config", "mu")
+		if err := os.MkdirAll(oldDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(oldDir, "config.toml"), []byte("ceiling = 65536\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 
 		cfg, err := Load()
 		if err != nil {
@@ -78,7 +86,7 @@ func writeConfig(t *testing.T, data string) string {
 
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	dir := filepath.Join(home, ".config", "mu")
+	dir := filepath.Join(home, ".mu")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}

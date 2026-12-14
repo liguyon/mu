@@ -44,7 +44,7 @@ func TestApprovalSettingsReplacementAndWorkspaceSymlink(t *testing.T) {
 	t.Setenv("HOME", home)
 	workspace := t.TempDir()
 	p := policy.ForWorkspace(workspace)
-	dir := filepath.Join(home, ".config", "mu")
+	dir := filepath.Join(home, ".mu")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
