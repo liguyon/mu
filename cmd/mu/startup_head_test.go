@@ -276,7 +276,7 @@ func takeHeadRequest(t *testing.T, requests <-chan headRequest) headRequest {
 
 func serveHeadStartup(t *testing.T, renderCount func(headRequest) int, firstTurn chan<- headRequest, failPath string) *httptest.Server {
 	t.Helper()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newRouterFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == failPath {
 			http.Error(w, "head measurement fixture failure", http.StatusBadGateway)
 			return

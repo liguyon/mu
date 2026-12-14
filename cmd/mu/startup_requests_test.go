@@ -173,7 +173,7 @@ type observedStartupRequest struct {
 func serveStartupRequests(t *testing.T, workspace string, window, probeStatus int, probeStream string, caps ...string) (*httptest.Server, chan observedStartupRequest) {
 	t.Helper()
 	requests := make(chan observedStartupRequest, 64)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newRouterFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/props":
 			templateCaps := "{}"

@@ -24,6 +24,8 @@ import (
 const propsTimeout = 5 * time.Second
 const startupProbeTimeout = 30 * time.Second
 
+var errModelSelectionNeeded = errors.New("model selection required: configure an explicit model ID")
+
 const (
 	startupProbeInput = "What is 2 + 2?"
 	answerNowMessage  = "Answer now."
@@ -90,7 +92,7 @@ func (s workspaceSessionStore) Create() (agent.SessionHandle, error) {
 	return &workspaceLog{Session: log, id: filepath.Base(logDir(log))}, nil
 }
 func (s workspaceSessionStore) Open(id string) (agent.SessionHandle, error) {
-	log, err := session.OpenByID(s.workspace, id)
+	log, err := session.OpenForResume(s.workspace, id)
 	if err != nil {
 		return nil, err
 	}
@@ -125,9 +127,13 @@ func startRuntime(ctx context.Context, workspace string, diagnostics io.Writer) 
 
 func startRuntimeWithSelection(ctx context.Context, workspace string, diagnostics io.Writer, selection tool.Selection) (*startupRuntime, error) {
 	resolver := &startupResolver{}
-	build, err := prepareRuntime(ctx, workspace, resolver, diagnostics, nil, selection.CatalogOrder())
+	build, err := prepareRuntime(ctx, workspace, resolver, diagnostics, nil, nil, selection.CatalogOrder())
 	if err != nil {
 		return nil, err
+	}
+
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
 	}
 
 	store := workspaceSessionStore{workspace: workspace}
@@ -140,9 +146,9 @@ func startRuntimeWithSelection(ctx context.Context, workspace string, diagnostic
 	}
 	build.Activate(current)
 	a := agent.New(build.Model, current, build.Runner, policy.ForWorkspace(workspace), build.Options)
-	a.ConfigureLifecycle(workspaceLifecycle(workspace, resolver, build.SkillBodies, build.Activate), current, build.ModelName, build.Quant, build.Start.Wq)
+	a.ConfigureLifecycle(workspaceLifecycle(workspace, resolver, build.SkillBodies, build.Activate), current, build.ModelAlias, build.Quant, build.Start.Wq)
 	return &startupRuntime{
-		agent: a, workspace: workspace, model: build.ModelName, quant: build.Quant,
+		agent: a, workspace: workspace, model: build.ModelAlias, quant: build.Quant,
 		window: build.Start.Wq, resolver: resolver,
 	}, nil
 }
@@ -173,32 +179,82 @@ func workspaceLifecycle(workspace string, resolver *startupResolver, bodies func
 		Store:       workspaceSessionStore{workspace: workspace},
 		SkillBodies: bodies,
 		Activate:    activate,
-		Build: func(ctx context.Context, selection tool.Selection) (agent.LifecycleBuild, error) {
-			return prepareRuntime(ctx, workspace, resolver, io.Discard, nil, selection)
+		Build: func(ctx context.Context, modelID string, selection tool.Selection) (agent.LifecycleBuild, error) {
+			return prepareRuntime(ctx, workspace, resolver, io.Discard, &modelID, nil, selection)
 		},
-		Rebuild: func(ctx context.Context, recorded core.HeadSnapshot, selection tool.Selection) (agent.LifecycleBuild, error) {
-			return prepareRuntime(ctx, workspace, resolver, io.Discard, &recorded, selection)
+		Rebuild: func(ctx context.Context, modelID string, recorded core.HeadSnapshot, selection tool.Selection) (agent.LifecycleBuild, error) {
+			return prepareRuntime(ctx, workspace, resolver, io.Discard, &modelID, &recorded, selection)
 		},
 		Bind: func(selection tool.Selection) (agent.Tools, []core.ToolSchema, error) {
 			runner := tool.NewSelected(workspace, resolver, selection)
 			schemas, err := normalizeSchemas(runner.Schemas())
 			return runner, schemas, err
 		},
-		Probe: func(probeCtx context.Context) (agent.Model, string, string, int, error) {
-			currentCfg, cfgErr := config.Load()
-			if cfgErr != nil {
-				return nil, "", "", 0, cfgErr
+		Probe: func(ctx context.Context, modelID string) (agent.Model, string, string, int, error) {
+			cfg, err := config.Load()
+			if err != nil {
+				return nil, "", "", 0, err
 			}
-			probeClient := server.New(currentCfg.ServerURL)
-			propsCtx, cancel := context.WithTimeout(probeCtx, propsTimeout)
-			defer cancel()
-			freshProps, probeErr := probeClient.Props(propsCtx)
-			if probeErr != nil {
-				return nil, "", "", 0, probeErr
+			client, props, _, err := startupModel(ctx, cfg, &modelID)
+			if err != nil {
+				return nil, "", "", 0, err
 			}
-			return probeClient, freshProps.Model, freshProps.Quant, freshProps.Window, nil
+			return client, props.Alias, props.Quant, props.Window, nil
 		},
 	}
+}
+
+func selectStartupModel(catalog []server.CatalogModel, configured *string) (string, error) {
+	if configured != nil {
+		if !catalogHasModel(catalog, *configured) {
+			return "", fmt.Errorf("invalid configuration: model ID %q is missing from the router catalog", *configured)
+		}
+		return *configured, nil
+	}
+	var loaded string
+	for _, entry := range catalog {
+		if entry.Status == server.ModelLoaded {
+			if loaded != "" {
+				return "", errModelSelectionNeeded
+			}
+			loaded = entry.ID
+		}
+	}
+	if loaded == "" {
+		return "", errModelSelectionNeeded
+	}
+	return loaded, nil
+}
+
+func catalogHasModel(catalog []server.CatalogModel, id string) bool {
+	return slices.ContainsFunc(catalog, func(entry server.CatalogModel) bool { return entry.ID == id })
+}
+
+func startupModel(ctx context.Context, cfg config.Config, requestedID *string) (*server.Client, server.Props, string, error) {
+	catalog, err := server.DiscoverRouter(ctx, cfg.ServerURL)
+	if err != nil {
+		return nil, server.Props{}, "", err
+	}
+	var modelID string
+	if requestedID == nil {
+		modelID, err = selectStartupModel(catalog, cfg.Model)
+		if err != nil {
+			return nil, server.Props{}, "", err
+		}
+	} else {
+		modelID = *requestedID
+		if !catalogHasModel(catalog, modelID) {
+			return nil, server.Props{}, "", fmt.Errorf("model ID %q is missing from the router catalog", modelID)
+		}
+	}
+	client := server.New(cfg.ServerURL, modelID)
+	propsCtx, cancel := context.WithTimeout(ctx, propsTimeout)
+	defer cancel()
+	props, err := client.Props(propsCtx)
+	if err != nil {
+		return nil, server.Props{}, "", fmt.Errorf("read properties for model %q: %w", modelID, err)
+	}
+	return client, props, modelID, nil
 }
 
 func startupWindow(cfg config.Config, serverWindow int) (int, int, error) {
@@ -218,17 +274,14 @@ func startupWindow(cfg config.Config, serverWindow int) (int, int, error) {
 	return 0, 0, fmt.Errorf("reported per-slot context window %d leaves working window %d after reserving reasoning budget %d; need at least %d raw tokens to leave the required %d-token working window (increase --ctx-size or use fewer slots)", serverWindow, window, reasoningBudget, neededWindow, config.MinimumWindow)
 }
 
-func prepareRuntime(ctx context.Context, workspace string, resolver *startupResolver, diagnostics io.Writer, recorded *core.HeadSnapshot, selection tool.Selection) (agent.LifecycleBuild, error) {
+func prepareRuntime(ctx context.Context, workspace string, resolver *startupResolver, diagnostics io.Writer, requestedID *string, recorded *core.HeadSnapshot, selection tool.Selection) (agent.LifecycleBuild, error) {
 	cfg, err := config.Load()
 	if err != nil {
 		return agent.LifecycleBuild{}, err
 	}
-	client := server.New(cfg.ServerURL)
-	propsCtx, cancel := context.WithTimeout(ctx, propsTimeout)
-	props, err := client.Props(propsCtx)
-	cancel()
+	client, props, modelID, err := startupModel(ctx, cfg, requestedID)
 	if err != nil {
-		return agent.LifecycleBuild{}, fmt.Errorf("connect to llama-server at %s: %w", cfg.ServerURL, err)
+		return agent.LifecycleBuild{}, err
 	}
 	if props.Window < config.MinimumWindow {
 		return agent.LifecycleBuild{}, fmt.Errorf("per-slot context window %d is below the required %d; increase --ctx-size or use fewer slots", props.Window, config.MinimumWindow)
@@ -270,10 +323,10 @@ func prepareRuntime(ctx context.Context, workspace string, resolver *startupReso
 	start := &core.SessionStart{Head: head.system, ToolSchemaHash: head.schemaHash, ToolSchemas: req.Tools,
 		Diagnostics:     head.tokens.diagnostics(head.index),
 		RequestSettings: &settings, StartedAt: time.Now().UTC(),
-		Model: props.Model, W: props.Window, Ceiling: ceiling, Wq: window}
+		Model: modelID, W: props.Window, Ceiling: ceiling, Wq: window}
 	options := agent.Options{Params: params, Budget: budget, MaxTokens: completionLimit, IterationCap: cfg.IterationCap,
 		ToolCallCap: cfg.ToolCallCap, InitialPrefillRate: timings.PrefillPerSec}
-	return agent.LifecycleBuild{Start: start, Options: options, Model: client, ModelName: props.Model, Quant: props.Quant,
+	return agent.LifecycleBuild{Start: start, Options: options, Model: client, ModelAlias: props.Alias, Quant: props.Quant,
 		Runner: runner, Schemas: schemas,
 		HeadReport:  fmt.Sprintf("Session head (%s)", head.tokens.report(headLimit)),
 		SkillBodies: captureSkillBodies(head.skills),

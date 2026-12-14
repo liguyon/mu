@@ -52,7 +52,7 @@ func TestAgentFoldsInPreflight(t *testing.T) {
 			}
 			httpServer := httptest.NewServer(http.HandlerFunc(script.serveHTTP))
 			t.Cleanup(httpServer.Close)
-			model := server.New(httpServer.URL)
+			model := server.New(httpServer.URL, "fold-test")
 			f := newFixture(t, model, 1)
 			f.opts.InitialPrefillRate = 1000
 			recordFoldHistory(t, f, tc.groups)

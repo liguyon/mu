@@ -112,7 +112,7 @@ func TestStartupRejectsInvalidSkillBeforeCreatingSession(t *testing.T) {
 
 func serveSkillStartup(t *testing.T, stream http.HandlerFunc) *httptest.Server {
 	t.Helper()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newRouterFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/props":
 			writeResponse(t, w, "application/json", `{"model_alias":"startup-test","default_generation_settings":{"n_ctx":24576}}`)

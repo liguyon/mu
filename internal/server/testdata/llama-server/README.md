@@ -4,7 +4,9 @@ Captured from llama.cpp build `b13016-fac2b1567`, serving
 `Qwen4-35B-A3B-GGUF:UD-IQ4_XS` with Jinja and one 32,768-token slot.
 JSON responses are formatted for review. The server-local model directory and
 the generated media marker in `props.response.json` are replaced. SSE responses
-retain the original event boundaries and values, including timings.
+retain the original event boundaries and values, including timings. Request
+fixtures use a synthetic router ID to exercise routing independently of the
+recorded display alias.
 
 | Request | Sample | Observed shape |
 | --- | --- | --- |
@@ -33,16 +35,20 @@ tool-call prompt, and the corresponding stream contained no reasoning deltas.
 ## Replay against a live server
 
 Run from this directory and set `server` to the URL of the server you want to
-probe. The tokenization request here contains the recorded prompt. To compare
+probe and set `model` to a loaded ID from its router catalog. The tokenization request here contains the recorded prompt. To compare
 token counts on another server, use the `prompt` returned by that server in
 `tokenize.request.json` instead.
 
 ```sh
 server=http://192.168.122.1:9931
-curl -fsS "$server/props"
-curl -fsS -H 'Content-Type: application/json' --data-binary @apply-template.request.json "$server/apply-template"
-curl -fsS -H 'Content-Type: application/json' --data-binary @tokenize.request.json "$server/tokenize"
+model='your-loaded-model-id'
+curl -fsS --get --data-urlencode "model=$model" "$server/props"
+for endpoint in apply-template tokenize; do
+  jq --arg model "$model" '.model = $model' "$endpoint.request.json" |
+    curl -fsS -H 'Content-Type: application/json' --data-binary @- "$server/$endpoint"
+done
 for sample in chat-tool-call chat-length chat-reasoning-budget; do
-  curl -fsSN -H 'Content-Type: application/json' --data-binary "@$sample.request.json" "$server/v1/chat/completions"
+  jq --arg model "$model" '.model = $model' "$sample.request.json" |
+    curl -fsSN -H 'Content-Type: application/json' --data-binary @- "$server/v1/chat/completions"
 done
 ```

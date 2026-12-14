@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json/v2"
 	"net/http"
-	"net/http/httptest"
 	"reflect"
 	"testing"
 
@@ -102,7 +101,7 @@ func prefillStartupServer(t *testing.T, probeChunks string) string {
 		}
 		writeResponse(t, w, "text/event-stream", probeChunks+"data: [DONE]\n\n")
 	})
-	server := httptest.NewServer(mux)
+	server := newRouterFixture(t, mux)
 	t.Cleanup(server.Close)
 	return server.URL
 }

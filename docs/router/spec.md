@@ -57,9 +57,11 @@ Keep the router wire protocol in `internal/server`. The composition root supplie
 ## Implementation order
 
 1. **Router client and model identity.** Require router mode, discover the catalog, implement selection, and route all model-specific requests by canonical ID. Persist the ID and require an exact catalog match on resume.
-2. **Responsive startup.** Draw the UI after cheap discovery, then prepare the model asynchronously. Preserve drafts and require a fresh Enter when ready. Keep delegated execution synchronous.
+2. **Model readiness and responsive startup.** Add explicit loading, bounded polling, and readiness checks for startup and resume. Draw the UI after cheap discovery, then prepare the model asynchronously. Preserve drafts and require a fresh Enter when ready. Keep delegated execution synchronous.
 3. **Inline picker and session switch.** Share the expandable picker between startup and `/model`. Use the existing slash picker styling and activate a fresh session only after the candidate is ready.
 4. **Eviction recovery.** Reload the selected model before accepting a turn when needed. Preserve the draft on failure and use existing handling once a turn has started.
+
+Stage 1 uses the existing synchronous startup path. Startup can end when model selection needs a picker, and model-specific checks can fail until Stage 2 adds readiness. Stage 3 adds the shared picker and switch flow. Stage 4 adds pre-turn eviction recovery.
 
 ## Verification
 

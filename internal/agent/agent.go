@@ -123,7 +123,8 @@ type Agent struct {
 	lifecycle        Lifecycle
 	statsSkillBodies func() ([]SkillBody, error)
 	activeID         string
-	activeModel      string
+	activeModelID    string
+	activeModelAlias string
 	activeQuant      string
 }
 

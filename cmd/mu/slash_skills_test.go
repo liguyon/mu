@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -118,7 +117,7 @@ type slashSkillFixture struct {
 func startSlashSkills(t *testing.T, userGuide bool) *slashSkillFixture {
 	t.Helper()
 	f := &slashSkillFixture{t: t, workspace: t.TempDir(), turns: make(chan turnRequest, 8)}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newRouterFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/props":
 			writeResponse(t, w, "application/json", `{"model_alias":"skill-test","default_generation_settings":{"n_ctx":24576}}`)

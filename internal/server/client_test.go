@@ -24,6 +24,7 @@ import (
 
 const (
 	propsPath    = "/props"
+	modelID      = "org/model +?#&:Q4"
 	renderPath   = "/apply-template"
 	tokenizePath = "/tokenize"
 	chatPath     = "/v1/chat/completions"
@@ -35,7 +36,7 @@ func TestPropsReplay(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+propsPath, replay(t, nil, jsonContent, fixture(t, "props.response.json")))
 	props, err := testClient(t, mux).Props(t.Context())
-	want := server.Props{Window: 32768, Model: "Qwen4-35B-A3B-GGUF:UD-IQ4_XS", Quant: "IQ4_XS - 4.25 bpw",
+	want := server.Props{Window: 32768, Alias: "Qwen4-35B-A3B-GGUF:UD-IQ4_XS", Quant: "IQ4_XS - 4.25 bpw",
 		ChatTemplateCaps: server.ChatTemplateCaps{SupportsReasoningEffort: true,
 			ReasoningEffortLevels: []string{"low", "high", "xhigh"}, ReasoningEffortRejected: []string{"minimal", "medium", "max"}}}
 	if err != nil || !reflect.DeepEqual(props, want) {
@@ -268,7 +269,7 @@ func TestTokenizeBytePieces(t *testing.T) {
 	const input = "hello 🦄"
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST "+tokenizePath, replay(t,
-		[]byte(`{"content":"hello 🦄","add_special":true,"parse_special":true,"with_pieces":true}`),
+		[]byte(`{"model":"org/model +?#&:Q4","content":"hello 🦄","add_special":true,"parse_special":true,"with_pieces":true}`),
 		jsonContent,
 		[]byte(`{"tokens":[{"id":14556,"piece":"hello"},{"id":10838,"piece":[32,240,159]},{"id":99,"piece":[166]},{"id":226,"piece":[132]}]}`),
 	))
@@ -365,7 +366,7 @@ func TestTokenizeReasoningWithoutSpecialTokens(t *testing.T) {
 	const input = "still thinking"
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST "+tokenizePath, replay(t,
-		[]byte(`{"content":"still thinking","add_special":false,"parse_special":false,"with_pieces":true}`),
+		[]byte(`{"model":"org/model +?#&:Q4","content":"still thinking","add_special":false,"parse_special":false,"with_pieces":true}`),
 		jsonContent, []byte(`{"tokens":[{"id":11,"piece":"still"},{"id":22,"piece":" thinking"}]}`)))
 	pieces, err := testClient(t, mux).TokenizeReasoning(t.Context(), input)
 	want := []core.Piece{{ID: 11, Text: "still"}, {ID: 22, Text: " thinking"}}
@@ -436,9 +437,21 @@ func TestStreamCancellation(t *testing.T) {
 
 func testClient(t *testing.T, handler http.Handler) *server.Client {
 	t.Helper()
-	httpServer := httptest.NewServer(handler)
+	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveRouterDiscovery(w, r) {
+			return
+		}
+		if r.URL.Path == propsPath && r.URL.Query().Get("model") != modelID {
+			t.Errorf("properties query = %q, want model %q", r.URL.RawQuery, modelID)
+		}
+		handler.ServeHTTP(w, r)
+	}))
 	t.Cleanup(httpServer.Close)
-	return server.New(httpServer.URL)
+	catalog, err := server.DiscoverRouter(t.Context(), httpServer.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return server.New(httpServer.URL, catalog[0].ID)
 }
 
 func fixture(t *testing.T, name string) []byte {

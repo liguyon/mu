@@ -61,7 +61,7 @@ type RequestSettings struct {
 //nolint:govet // Keep duplicated top-level limits beside the start timestamp for readability.
 type SessionStart struct {
 	StartedAt time.Time `json:"started_at"`
-	Model     string    `json:"model"`
+	Model     string    `json:"model"` // Canonical router catalog ID.
 	HeadSnapshot
 	W       int `json:"w"`
 	Ceiling int `json:"ceiling"`

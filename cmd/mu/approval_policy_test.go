@@ -153,7 +153,7 @@ func configureApprovalHelper(t *testing.T, workspace, program string) string {
 
 func serveApprovalCalls(t *testing.T, calls map[string]core.ToolCall) *httptest.Server {
 	t.Helper()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newRouterFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/props":
 			writeResponse(t, w, "application/json", `{"model_alias":"approval-test","default_generation_settings":{"n_ctx":24576}}`)

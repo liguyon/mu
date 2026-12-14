@@ -25,13 +25,14 @@ const (
 
 // Session stores a single-owner event log and its artifacts.
 type Session struct {
-	dir          string
-	appendErr    error
-	lock         *os.File
-	events       []core.Event
-	lastArtifact uint64
-	closed       bool
-	mu           sync.Mutex
+	dir              string
+	appendErr        error
+	lock             *os.File
+	truncateOnAppend *int64
+	events           []core.Event
+	lastArtifact     uint64
+	closed           bool
+	mu               sync.Mutex
 }
 
 // Directory returns the session directory owned by this writer.
@@ -71,6 +72,15 @@ var ErrNotFound = errors.New("session not found")
 
 // OpenByID opens an existing session by its literal workspace directory name.
 func OpenByID(workspace, id string) (*Session, error) {
+	return openByID(workspace, id, true)
+}
+
+// OpenForResume opens the session writer and defers log repair until the first append.
+func OpenForResume(workspace, id string) (*Session, error) {
+	return openByID(workspace, id, false)
+}
+
+func openByID(workspace, id string, repair bool) (*Session, error) {
 	if id == "" || id == "." || id == ".." || filepath.IsAbs(id) || strings.ContainsAny(id, "/\\\x00") {
 		return nil, fmt.Errorf("invalid session ID %q", id)
 	}
@@ -85,11 +95,15 @@ func OpenByID(workspace, id string) (*Session, error) {
 	if !entry.IsDir() {
 		return nil, fmt.Errorf("session %q is not a directory", id)
 	}
-	return Open(dir)
+	return open(dir, repair)
 }
 
 // Open replays the event log and finds the latest artifact reservation.
 func Open(dir string) (*Session, error) {
+	return open(dir, true)
+}
+
+func open(dir string, repair bool) (*Session, error) {
 	dir, err := filepath.Abs(dir)
 	if err != nil {
 		return nil, err
@@ -103,7 +117,7 @@ func Open(dir string) (*Session, error) {
 	if err != nil {
 		return nil, errors.Join(err, releaseLock(dir, lock))
 	}
-	if torn {
+	if torn && repair {
 		if err = os.Truncate(logPath, completeBytes); err != nil {
 			return nil, errors.Join(err, releaseLock(dir, lock))
 		}
@@ -113,6 +127,9 @@ func Open(dir string) (*Session, error) {
 		return nil, errors.Join(err, releaseLock(dir, lock))
 	}
 	session := &Session{dir: dir, events: events, lock: lock}
+	if torn && !repair {
+		session.truncateOnAppend = &completeBytes
+	}
 	for _, entry := range entries {
 		if entry.Type().IsRegular() {
 			session.lastArtifact = max(session.lastArtifact, artifactNumber(entry.Name()))
@@ -174,6 +191,12 @@ func (s *Session) Append(event core.Event) error {
 	file, err := os.OpenFile(filepath.Join(s.dir, eventLogName), os.O_WRONLY|os.O_APPEND, 0)
 	if err != nil {
 		return err
+	}
+	if completeBytes := s.truncateOnAppend; completeBytes != nil {
+		if truncateErr := file.Truncate(*completeBytes); truncateErr != nil {
+			return errors.Join(truncateErr, file.Close())
+		}
+		s.truncateOnAppend = nil
 	}
 	n, writeErr := file.Write(append(record, '\n'))
 	if err := errors.Join(writeErr, file.Close()); err != nil {

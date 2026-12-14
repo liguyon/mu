@@ -22,7 +22,7 @@ type message struct {
 	ToolCalls  []toolCall `json:"tool_calls,omitempty"`
 }
 
-func requestBody(req core.Request, liveMetrics bool) any {
+func requestBody(modelID string, req core.Request, liveMetrics bool) any {
 	messages := make([]message, 0, len(req.Messages))
 	for _, input := range req.Messages {
 		calls := make([]toolCall, 0, len(input.ToolCalls))
@@ -45,6 +45,7 @@ func requestBody(req core.Request, liveMetrics bool) any {
 		TopK             *int             `json:"top_k,omitzero"`
 		MinP             *float64         `json:"min_p,omitzero"`
 		Seed             *uint32          `json:"seed,omitzero"`
+		Model            string           `json:"model"`
 		ReasoningEffort  string           `json:"reasoning_effort,omitempty"`
 		ReasoningBudget  *int             `json:"reasoning_budget_tokens,omitzero"`
 		ReasoningMessage string           `json:"reasoning_budget_message,omitempty"`
@@ -57,7 +58,7 @@ func requestBody(req core.Request, liveMetrics bool) any {
 		ReturnProgress   bool             `json:"return_progress,omitzero"`
 		TimingsPerToken  bool             `json:"timings_per_token,omitzero"`
 	}{
-		Messages: messages, Tools: tools, Template: req.Params.ChatTemplateKwargs,
+		Model: modelID, Messages: messages, Tools: tools, Template: req.Params.ChatTemplateKwargs,
 		Stream: true, StreamOptions: map[string]bool{"include_usage": true},
 		Temperature: req.Params.Temperature, TopP: req.Params.TopP, TopK: req.Params.TopK, MinP: req.Params.MinP,
 		Seed: req.Params.Seed, MaxTokens: req.MaxTokens, CachePrompt: true, Slot: req.Params.Slot,

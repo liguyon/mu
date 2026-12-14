@@ -9,25 +9,27 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
 	"github.com/liguyon/mu/internal/core"
 )
 
-// Client communicates with a llama-server instance.
+// Client sends requests to a single model on a llama-server router.
 type Client struct {
 	baseURL string
+	modelID string
 }
 
-// New creates a client for the given server URL.
-func New(baseURL string) *Client {
-	return &Client{baseURL: strings.TrimRight(baseURL, "/")}
+// New binds a client to the given router URL and canonical model ID.
+func New(baseURL, modelID string) *Client {
+	return &Client{baseURL: strings.TrimRight(baseURL, "/"), modelID: modelID}
 }
 
 // Props describes the loaded model and its per-slot context window.
 type Props struct {
-	Model            string
+	Alias            string
 	Quant            string
 	ChatTemplateCaps ChatTemplateCaps
 	Window           int
@@ -43,15 +45,16 @@ type ChatTemplateCaps struct {
 // Props fetches the server's model and context settings.
 func (c *Client) Props(ctx context.Context) (Props, error) {
 	var result struct {
-		Model            string           `json:"model_alias"`
+		Alias            string           `json:"model_alias"`
 		Quant            string           `json:"model_ftype"`
 		ChatTemplateCaps ChatTemplateCaps `json:"chat_template_caps"`
 		Defaults         struct {
 			Window int `json:"n_ctx"`
 		} `json:"default_generation_settings"`
 	}
-	err := c.readJSON(ctx, http.MethodGet, "/props", nil, &result)
-	return Props{Model: result.Model, Quant: result.Quant, Window: result.Defaults.Window, ChatTemplateCaps: result.ChatTemplateCaps}, err
+	query := url.Values{"model": {c.modelID}}
+	err := readJSON(ctx, c.baseURL, http.MethodGet, "/props?"+query.Encode(), nil, &result)
+	return Props{Alias: result.Alias, Quant: result.Quant, Window: result.Defaults.Window, ChatTemplateCaps: result.ChatTemplateCaps}, err
 }
 
 // CheckStartup verifies the window and that the server accepts the supplied probe.
@@ -74,7 +77,7 @@ func (c *Client) Render(ctx context.Context, req core.Request) (string, error) {
 	var result struct {
 		Prompt string `json:"prompt"`
 	}
-	err := c.readJSON(ctx, http.MethodPost, "/apply-template", requestBody(req, false), &result)
+	err := readJSON(ctx, c.baseURL, http.MethodPost, "/apply-template", requestBody(c.modelID, req, false), &result)
 	return result.Prompt, err
 }
 
@@ -88,7 +91,7 @@ func (c *Client) StartupProbe(ctx context.Context, req core.Request, marker stri
 // StartupProbeTimings validates the bounded completion probe and returns its
 // final timing sample when one was included in the stream.
 func (c *Client) StartupProbeTimings(ctx context.Context, req core.Request, marker string) (core.Timings, error) {
-	response, err := c.open(ctx, http.MethodPost, "/v1/chat/completions", requestBody(req, false))
+	response, err := open(ctx, c.baseURL, http.MethodPost, "/v1/chat/completions", requestBody(c.modelID, req, false))
 	if err != nil {
 		return core.Timings{}, err
 	}
@@ -121,8 +124,8 @@ func (c *Client) tokenize(ctx context.Context, text string, addSpecial, parseSpe
 			ID    int        `json:"id"`
 		} `json:"tokens"`
 	}
-	body := map[string]any{"content": text, "add_special": addSpecial, "parse_special": parseSpecial, "with_pieces": true}
-	if err := c.readJSON(ctx, http.MethodPost, "/tokenize", body, &result); err != nil {
+	body := map[string]any{"model": c.modelID, "content": text, "add_special": addSpecial, "parse_special": parseSpecial, "with_pieces": true}
+	if err := readJSON(ctx, c.baseURL, http.MethodPost, "/tokenize", body, &result); err != nil {
 		return nil, err
 	}
 	pieces := make([]core.Piece, 0, len(result.Tokens))
@@ -169,8 +172,8 @@ func (p *tokenPiece) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	return nil
 }
 
-func (c *Client) readJSON(ctx context.Context, method, path string, body any, dst any) error {
-	response, err := c.open(ctx, method, path, body)
+func readJSON(ctx context.Context, baseURL, method, path string, body any, dst any) error {
+	response, err := open(ctx, baseURL, method, path, body)
 	if err != nil {
 		return err
 	}
@@ -181,7 +184,7 @@ func (c *Client) readJSON(ctx context.Context, method, path string, body any, ds
 	return nil
 }
 
-func (c *Client) open(ctx context.Context, method, path string, body any) (*http.Response, error) {
+func open(ctx context.Context, baseURL, method, path string, body any) (*http.Response, error) {
 	var payload io.Reader
 	if body != nil {
 		// Chat templates can render tool schema keys in wire order.
@@ -191,7 +194,7 @@ func (c *Client) open(ctx context.Context, method, path string, body any) (*http
 		}
 		payload = bytes.NewReader(data)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, payload)
+	req, err := http.NewRequestWithContext(ctx, method, baseURL+path, payload)
 	if err != nil {
 		return nil, err
 	}

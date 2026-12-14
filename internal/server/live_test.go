@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"slices"
 	"testing"
 	"time"
 
@@ -18,21 +19,23 @@ func TestLiveLlamaServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg.ServerURL = "http://192.168.122.1:9931"
-	client := server.New(cfg.ServerURL)
 	connect, cancelConnect := context.WithTimeout(t.Context(), 3*time.Second)
-	props, err := client.Props(connect)
+	catalog, err := server.DiscoverRouter(connect, cfg.ServerURL)
 	cancelConnect()
 	var connErr *net.OpError
 	if errors.As(err, &connErr) && connErr.Op == "dial" {
 		t.Skipf("cannot connect to llama-server at %s: %v", cfg.ServerURL, err)
 	}
 	if err != nil {
-		t.Fatalf("Props() at %s: %v", cfg.ServerURL, err)
+		t.Fatalf("DiscoverRouter() at %s: %v", cfg.ServerURL, err)
 	}
-	if props.Window < config.MinimumWindow {
-		t.Fatalf("unexpected server props: %+v", props)
+	index := slices.IndexFunc(catalog, func(model server.CatalogModel) bool {
+		return model.Status == server.ModelLoaded
+	})
+	if index < 0 {
+		t.Skip("router has no loaded model")
 	}
-
+	client := server.New(cfg.ServerURL, catalog[index].ID)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	req := toolRequest()

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -38,7 +37,7 @@ func TestLifecycleNew(t *testing.T) {
 	checkNewHeadReport(t, f)
 	list, err := f.a.Sessions(t.Context())
 	if err != nil || len(list) != 2 || list[1].ID != filepath.Base(initial.Dir) || list[1].FirstUserLine != "old history" ||
-		list[1].StartedAt.IsZero() || list[1].Model != "lifecycle-model" {
+		list[1].StartedAt.IsZero() || list[1].Model != fixtureModelID {
 		t.Fatalf("Sessions = (%+v, %v), want a new session and the original metadata", list, err)
 	}
 	view := f.a.CurrentSession()
@@ -257,7 +256,7 @@ func createLifecycleHistory(t *testing.T, workspace string) *session.Session {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { closeLifecycleLog(t, log) })
-	start := &core.SessionStart{Model: "old-model", W: 32768, Wq: 24576, Ceiling: 24576}
+	start := &core.SessionStart{Model: fixtureModelID, W: 32768, Wq: 24576, Ceiling: 24576}
 	start.Head = "recorded head"
 	start.ToolSchemas = []core.ToolSchema{{Name: "read", Parameters: map[string]any{"type": "object"}}}
 	start.RequestSettings = &core.RequestSettings{MaxTokens: 3072}
@@ -281,23 +280,15 @@ func createLifecycleHistory(t *testing.T, workspace string) *session.Session {
 func checkLifecycleReplay(t *testing.T, events []core.Event) {
 	t.Helper()
 	var results []*core.ToolResult
-	var warning bool
 	for _, event := range events {
-		switch v := event.(type) {
-		case *core.ToolResult:
+		if v, ok := event.(*core.ToolResult); ok {
 			results = append(results, v)
-		case *core.Trace:
-			warning = warning || v.Kind == "warn" && strings.Contains(v.Text, "old-model") &&
-				strings.Contains(v.Text, "lifecycle-model")
 		}
 	}
 	if len(results) != 2 || results[0].Text != "recorded result" ||
 		results[1].CallID != "missing" || !results[1].IsError ||
 		results[1].Text != "interrupted before completion; the command may or may not have run" {
 		t.Errorf("unexpected replay tool results: %+v", results)
-	}
-	if !warning {
-		t.Error("replayed log lacks the model change warning")
 	}
 }
 
@@ -391,7 +382,7 @@ func startLifecycle(t *testing.T) lifecycleFixture {
 	t.Helper()
 	f := lifecycleFixture{failRender: &atomic.Bool{}, workspace: t.TempDir(), window: &atomic.Int64{}, probes: &atomic.Int64{}, turns: make(chan turnRequest, 2)}
 	f.window.Store(32768)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newRouterFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/props":
 			f.probes.Add(1)
@@ -870,7 +861,7 @@ func createToolSnapshot(t *testing.T, workspace string, initial, latest []core.T
 		t.Fatal(err)
 	}
 	defer closeLifecycleLog(t, log)
-	start := &core.SessionStart{W: 32768, Ceiling: 16384, Wq: 16384}
+	start := &core.SessionStart{Model: fixtureModelID, W: 32768, Ceiling: 16384, Wq: 16384}
 	start.Head, start.ToolSchemas = "original head", initial
 	if err := log.Append(start); err != nil {
 		t.Fatal(err)

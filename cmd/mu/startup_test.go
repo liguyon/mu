@@ -50,7 +50,7 @@ func TestStartupWiresWorkspaceTurn(t *testing.T) {
 		t.Errorf("streamed prose = %q, want %q", got, "Read the sample.")
 	}
 	start := readSessionStart(t, workspace)
-	if start.Model != "startup-test" || start.W != 24576 || start.Ceiling != 16384 || start.Wq != 16384 {
+	if start.Model != fixtureModelID || start.W != 24576 || start.Ceiling != 16384 || start.Wq != 16384 {
 		t.Errorf("unexpected model and budget in session_start: %+v", start)
 	}
 	corePrompt, _, hasInstructions := strings.Cut(start.Head, instruction)
@@ -60,7 +60,7 @@ func TestStartupWiresWorkspaceTurn(t *testing.T) {
 }
 
 func TestStartupWiresToolCallCap(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newRouterFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/props":
 			writeResponse(t, w, "application/json", `{"model_alias":"startup-test","default_generation_settings":{"n_ctx":24576}}`)
@@ -143,7 +143,7 @@ func TestStartupRejectsUnreachableServer(t *testing.T) {
 }
 
 func TestStartupRejectsSmallWindow(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newRouterFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/props" {
 			t.Errorf("request to %s before the window check", r.URL.Path)
 		}
@@ -169,7 +169,7 @@ func TestStartupReportsMinimumRawWindowForDefaultCeiling(t *testing.T) {
 
 func serveWorkspaceTurn(t *testing.T, instruction, fileContent string) *httptest.Server {
 	t.Helper()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newRouterFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/props":
 			writeResponse(t, w, "application/json", `{"model_alias":"startup-test","model_ftype":"IQ4_XS","default_generation_settings":{"n_ctx":24576}}`)

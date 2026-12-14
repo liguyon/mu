@@ -27,6 +27,7 @@ type Config struct {
 	TopK              *int     `toml:"top_k"`
 	MinP              *float64 `toml:"min_p"`
 	Seed              *int64   `toml:"seed"`
+	Model             *string  `toml:"model"`
 	ReasoningEffort   *string  `toml:"reasoning_effort"`
 	ReasoningCap      *int     `toml:"reasoning_cap"`
 	Reasoning         string   `toml:"reasoning"`

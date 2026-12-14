@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -213,7 +212,7 @@ func createStatsHistory(t *testing.T, f *slashSkillFixture) string {
 func startStats(t *testing.T) *slashSkillFixture {
 	t.Helper()
 	f := &slashSkillFixture{t: t, workspace: t.TempDir(), turns: make(chan turnRequest, 1)}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newRouterFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/props":
 			writeResponse(t, w, "application/json", `{"model_alias":"stats-test","default_generation_settings":{"n_ctx":24576}}`)
