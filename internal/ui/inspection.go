@@ -28,7 +28,7 @@ func (m *model) focusTranscript() {
 	}
 	t := &m.transcript
 	top, bottom := t.viewport(m.geometry().transcriptRows)
-	start := sort.Search(len(t.blocks), func(i int) bool { return t.blocks[i].offset >= top })
+	start := sort.Search(len(t.blocks), func(i int) bool { b := t.blocks[i]; return b.offset+len(b.rows) > top })
 	for _, b := range t.blocks[start:] {
 		if b.offset >= bottom {
 			break
@@ -58,7 +58,7 @@ func (m *model) keepSelectionVisible() {
 	if rows > 0 {
 		top, _ := m.transcript.viewport(rows)
 		m.transcript.follow = false
-		m.transcript.top = min(b.offset, max(top, b.offset-rows+1))
+		m.transcript.top = min(b.offset, max(top, b.offset+min(len(b.rows), rows)-rows))
 	}
 }
 

@@ -188,7 +188,7 @@ func (m *model) View() tea.View {
 		rows = append(rows, paintTranscript(m.transcript.visibleRows(g.transcriptRows), m.width, m.theme)...)
 		if b := m.inspection.selected; b != nil {
 			top, _ := m.transcript.viewport(g.transcriptRows)
-			if i := b.offset - top; i >= 0 && i < len(rows) {
+			for i := max(0, b.offset-top); i < min(len(rows), b.offset+len(b.rows)-top); i++ {
 				rows[i] = m.theme.selected.Width(m.width).Render(rows[i])
 			}
 		}

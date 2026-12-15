@@ -394,7 +394,11 @@ func (t *transcript) wrap(b *block) {
 		return
 	}
 	if b.kind == toolKind && b.approvalHeader == "" {
-		b.rows = append(b.rows[:0], transcriptRow{text: b.compactToolRow(t.width), kind: toolKind})
+		header, result := b.toolLines(t.width)
+		b.rows = append(b.rows[:0],
+			transcriptRow{text: header, kind: toolKind},
+			transcriptRow{text: result, kind: toolKind},
+		)
 		return
 	}
 	gutter := 0

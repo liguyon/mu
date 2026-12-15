@@ -404,10 +404,11 @@ func runCommand(t *testing.T, cmd tea.Cmd) tea.Msg {
 
 func (d *uiDriver) toolRow(call, result string) {
 	d.t.Helper()
-	for row := range strings.SplitSeq(d.model.View().Content, "\n") {
-		if strings.Contains(row, call) && strings.HasSuffix(strings.TrimSpace(row), result) {
+	rows := strings.Split(d.model.View().Content, "\n")
+	for i, row := range rows[:len(rows)-1] {
+		if strings.Contains(row, call) && strings.HasPrefix(strings.TrimSpace(rows[i+1]), "└ "+result) {
 			return
 		}
 	}
-	d.t.Errorf("view %q does not show %q and %q on the same row", d.model.View().Content, call, result)
+	d.t.Errorf("view %q does not show %q followed by result %q", d.model.View().Content, call, result)
 }

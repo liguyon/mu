@@ -106,30 +106,34 @@ func TestInspectionApprovalAndSessionReplacement(t *testing.T) {
 	}
 }
 
-func TestCompactToolRowWidths(t *testing.T) {
+func TestToolLineWidths(t *testing.T) {
 	t.Parallel()
-	b := block{toolName: "bash", status: "✓", target: "echo 🐈é\necho \x1b[31m", result: "exit 0"}
+	b := block{
+		toolName: "bash", status: "✓", target: "echo 🐈é\necho \x1b[31m",
+		result: "exit 0\r\nextra details", counted: true, retainedTokens: 25, artifact: "a1",
+	}
 	for width := 1; width <= 45; width++ {
-		row := b.compactToolRow(width)
-		if ansi.StringWidth(row) > width || !strings.Contains(row, "✓") || strings.ContainsAny(row, "\n\x1b") {
-			t.Fatalf("width %d: compact row = %q", width, row)
+		header, result := b.toolLines(width)
+		for _, line := range []string{header, result} {
+			if ansi.StringWidth(line) > width || strings.ContainsAny(line, "\n\x1b") {
+				t.Fatalf("width %d: line = %q", width, line)
+			}
+		}
+		if !strings.Contains(header, "✓") {
+			t.Fatalf("width %d: header lost status: %q", width, header)
 		}
 	}
-	wide := b.compactToolRow(45)
-	if !strings.HasSuffix(wide, "exit 0") || ansi.StringWidth(wide) != 44 ||
-		!strings.Contains(wide, "🐈é echo \\x1b[31m") {
-		t.Fatalf("wide row lost alignment or text: %q", wide)
+	header, result := b.toolLines(45)
+	if header != "    ✓ bash  echo 🐈é echo \\x1b[31m" || result != "        └ exit 0 · 25 tok → @a1" {
+		t.Fatalf("wide tool lines = %q, %q", header, result)
 	}
-	if narrow := b.compactToolRow(20); strings.Contains(narrow, "exit 0") || !strings.Contains(narrow, "🐈é") {
-		t.Fatalf("narrow row lost the preview: %q", narrow)
-	}
-	b.result, b.status = "permission refused\nextra details", "✗"
-	if narrow := b.compactToolRow(18); strings.Contains(narrow, "echo") || !strings.HasSuffix(narrow, "permiss…") {
-		t.Fatalf("narrow row lost the informative outcome: %q", narrow)
+	header, result = b.toolLines(20)
+	if !strings.Contains(header, "echo") || !strings.Contains(result, "exit 0") {
+		t.Fatalf("narrow tool lines = %q, %q", header, result)
 	}
 }
 
-func TestCompactToolViewportOffsets(t *testing.T) {
+func TestToolViewportOffsets(t *testing.T) {
 	t.Parallel()
 	tr := transcript{width: 36}
 	tr.addUser("prompt")
@@ -148,8 +152,8 @@ func TestCompactToolViewportOffsets(t *testing.T) {
 		}
 	}
 	check()
-	if tr.total != 7 || tr.blocks[3].offset != tr.blocks[2].offset+1 {
-		t.Fatalf("unexpected compact offsets: %v", tr.visibleRows(tr.total))
+	if tr.total != 9 || tr.blocks[3].offset != tr.blocks[2].offset+2 {
+		t.Fatalf("unexpected tool offsets: %v", tr.visibleRows(tr.total))
 	}
 	tr.expandApproval(call, "echo first\necho last")
 	tr.showPreview = false
@@ -159,7 +163,7 @@ func TestCompactToolViewportOffsets(t *testing.T) {
 	tr.recordResult(agent.ToolDone{CallID: call.ID, Summary: "exit 0"})
 	tr.follow = false
 	check()
-	if tr.blocks[3].offset != tr.blocks[2].offset+1 {
+	if tr.blocks[3].offset != tr.blocks[2].offset+2 {
 		t.Fatal("approval collapse did not restore adjacency")
 	}
 	tr.toggleGroup(tr.exchanges[0])

@@ -4,10 +4,9 @@ import (
 	"cmp"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"fmt"
 	"strconv"
 	"strings"
-
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/liguyon/mu/internal/core"
 )
@@ -46,49 +45,45 @@ func savedDenial(summary string) (bool, string) {
 	return false, ""
 }
 
-func (b *block) compactToolRow(width int) string {
-	status := cmp.Or(b.status, "…")
-	if width <= 2 {
-		return status
+func (b *block) toolLines(width int) (header, result string) {
+	header = cmp.Or(b.status, "…") + " " + terminalText(cmp.Or(b.toolName, "tool"))
+	if b.target != "" {
+		header += "  " + strings.ReplaceAll(terminalText(b.target), "\n", " ")
 	}
-
-	indent, padding := "", 0
 	if width >= 11 {
-		indent, padding = " ", 1
+		header = "    " + header
 	}
-	label := indent + status + " "
-	name := fitLine(terminalText(cmp.Or(b.toolName, "tool")), min(5, width-padding-ansi.StringWidth(label)))
-	label += name
-	remaining := width - padding - ansi.StringWidth(label)
-	columnPadding := 5 - ansi.StringWidth(name)
-	if remaining <= columnPadding+1 {
-		return label
+	result = b.toolResultLine()
+	switch {
+	case width >= 15:
+		result = "        └ " + result
+	case width >= 4:
+		result = "└ " + result
 	}
-	label += strings.Repeat(" ", columnPadding)
-	remaining -= columnPadding
+	if width == 1 {
+		header = cmp.Or(b.status, "…")
+	}
+	return fitLine(header, width), fitLine(result, width)
+}
 
-	target := strings.ReplaceAll(terminalText(b.target), "\n", " ")
-	outcome, _, _ := strings.Cut(b.result, "\n")
-	outcome = terminalText(strings.TrimSuffix(outcome, "\r"))
-	if b.status == "⊘" {
-		outcome = "denied"
+func (b *block) toolResultLine() string {
+	if b.status == "" {
+		return "…"
 	}
-	outcomeWidth := ansi.StringWidth(outcome)
-	if outcome == "exit 0" && target != "" && ansi.StringWidth(target)+outcomeWidth+2 > remaining {
-		outcome, outcomeWidth = "", 0
+	line, _, _ := strings.Cut(b.result, "\n")
+	line = strings.TrimSuffix(line, "\r")
+	if b.status == "⊘" && line == "" {
+		line = "denied"
 	}
-	if outcome == "" {
-		if target == "" {
-			return strings.TrimRight(label, " ")
+	if b.counted {
+		size := strconv.Itoa(b.retainedTokens)
+		if b.retainedTokens >= 1000 {
+			size = fmt.Sprintf("%.1fk", float64(b.retainedTokens)/1000)
 		}
-		return label + " " + fitLine(target, remaining-1)
+		line += " · " + size + " tok"
 	}
-
-	previewWidth := remaining - outcomeWidth - 2
-	if target != "" && previewWidth > 0 {
-		label += " " + fitLine(target, previewWidth)
+	if b.artifact != "" {
+		line += " → @" + b.artifact
 	}
-	outcome = fitLine(outcome, remaining-1)
-	gap := width - padding - ansi.StringWidth(label) - ansi.StringWidth(outcome)
-	return label + strings.Repeat(" ", gap) + outcome
+	return terminalText(line)
 }
