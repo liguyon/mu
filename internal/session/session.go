@@ -47,7 +47,11 @@ func Create(workspace string) (*Session, error) {
 	if err = os.MkdirAll(root, 0o700); err != nil {
 		return nil, err
 	}
-	dir, err := os.MkdirTemp(root, time.Now().UTC().Format("20060102T150405Z-"))
+	return create(root, time.Now().UTC())
+}
+
+func create(root string, startedAt time.Time) (*Session, error) {
+	dir, err := os.MkdirTemp(root, startedAt.Format("20060102T150405Z-"))
 	if err != nil {
 		return nil, err
 	}
@@ -83,6 +87,9 @@ func OpenForResume(workspace, id string) (*Session, error) {
 func openByID(workspace, id string, repair bool) (*Session, error) {
 	if id == "" || id == "." || id == ".." || filepath.IsAbs(id) || strings.ContainsAny(id, "/\\\x00") {
 		return nil, fmt.Errorf("invalid session ID %q", id)
+	}
+	if id == forkStagingDir {
+		return nil, fmt.Errorf("session %q: %w", id, ErrNotFound)
 	}
 	dir := filepath.Join(workspace, ".mu", "sessions", id)
 	entry, err := os.Lstat(dir)

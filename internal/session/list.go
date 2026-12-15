@@ -37,7 +37,7 @@ func List(workspace string) ([]Info, error) {
 
 	infos := make([]Info, 0, len(entries))
 	for _, entry := range entries {
-		if !entry.IsDir() {
+		if !entry.IsDir() || entry.Name() == forkStagingDir {
 			continue
 		}
 		dir := filepath.Join(root, entry.Name())
