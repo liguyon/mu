@@ -23,7 +23,7 @@ func TestTranscriptLiveAndReplayAgree(t *testing.T) {
 	live.project(agent.ToolCall{CallID: "one", Description: "read sample.go"})
 	live.project(agent.ToolCall{CallID: "two", Description: "bash echo first echo last"})
 	live.project(agent.ToolDone{CallID: "two", Summary: "file missing", IsError: true})
-	live.project(agent.ToolDone{CallID: "one", Summary: "3 lines", Counted: true, OriginalTokens: 24, ArtifactID: "a1"})
+	live.project(agent.ToolDone{CallID: "one", Summary: "3 lines", Counted: true, RetainedTokens: 24, ArtifactID: "a1"})
 	live.project(agent.Trace{Kind: "info", Text: "done"})
 
 	replay := transcript{width: 28, follow: true}
@@ -76,5 +76,42 @@ func TestTranscriptViewPaintsOnlyViewport(t *testing.T) {
 	m.scroll(1)
 	if m.View().Content != view {
 		t.Fatal("paging down did not restore the viewport")
+	}
+}
+
+func TestTranscriptGroupsToolResultNotices(t *testing.T) {
+	t.Parallel()
+	cut := `call "search" · 2914 tok to 2023 tok · @a2 lines 52-81 · /session/artifacts/a2`
+	overwrite := `call "write" · overwrote "note.txt"`
+	calls := []core.ToolCall{
+		{ID: "search", Name: "grep", Arguments: `{"pattern":"Fold","path":"internal"}`},
+		{ID: "write", Name: "write", Arguments: `{"path":"note.txt","content":"new"}`},
+	}
+	live := transcript{width: 100}
+	live.project(agent.ToolCall{CallID: "search", Description: "grep Fold internal"})
+	live.project(agent.ToolCall{CallID: "write", Description: "write note.txt"})
+	live.project(agent.ToolDone{CallID: "search", Summary: "capped", Counted: true, RetainedTokens: 2023, ArtifactID: "a2"})
+	live.project(agent.Trace{Kind: "cut", Text: cut})
+	live.project(agent.Trace{Kind: "warn", Text: overwrite})
+	live.project(agent.ToolDone{CallID: "write", Summary: "result metering unavailable", IsError: true})
+	live.project(agent.Trace{Kind: "cut", Text: "output cut off at 100 tokens"})
+
+	var replay transcript
+	replay.width = 100
+	replay.replaceSession([]core.Event{
+		&core.Assistant{ToolCalls: calls},
+		&core.ToolResult{CallID: "search", Summary: "@a2 · 100 matches · 2914 tok · cut", Truncation: "[30 lines elided]", ArtifactID: "a2"},
+		&core.Trace{Kind: "cut", Text: cut},
+		&core.Trace{Kind: "warn", Text: overwrite},
+		&core.ToolResult{CallID: "write", Summary: "result metering unavailable", IsError: true},
+		&core.Trace{Kind: "cut", Text: "output cut off at 100 tokens"},
+	}, "")
+	if got := replay.visibleRows(100); !slices.Equal(got, live.visibleRows(100)) {
+		t.Fatalf("replayed rows = %v, live rows = %v", got, live.visibleRows(100))
+	}
+	if len(live.blocks) != 3 || live.blocks[0].result != "capped · 2.0k tok → @a2" ||
+		live.blocks[1].result != "overwrote file · result metering unavailable" ||
+		live.blocks[2].text != "cut: output cut off at 100 tokens" {
+		t.Fatalf("unexpected transcript rows: %v", live.visibleRows(100))
 	}
 }

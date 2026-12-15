@@ -82,6 +82,7 @@ func newModel(ctx context.Context, a Agent, info FooterInfo, skills SkillSource)
 func (m *model) attachAgent(a Agent, info FooterInfo, skills SkillSource) {
 	m.agent, m.events, m.skills = a, a.Events(), skills
 	m.footer.info = info
+	m.transcript.workspace = info.Workspace
 	m.footer.startup = info.PromptCap > 0
 	m.footer.metrics = agent.Metrics{PromptCap: info.PromptCap, FoldTrigger: info.FoldTrigger}
 	m.transcript.reportTools(info.ToolNames)

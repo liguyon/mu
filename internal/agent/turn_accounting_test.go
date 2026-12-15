@@ -140,13 +140,16 @@ func numberedFixture(lines int) string {
 
 func checkCutResult(t *testing.T, f fixture, result *core.ToolResult, live agent.Event, raw, retrieval string, firstLine int) {
 	t.Helper()
-	summary, _, _ := strings.Cut(result.Summary, " · ")
+	summary := "partial read"
 	if result.ArtifactID != "" {
-		summary = "exit 0"
+		summary = "exit 0 · capped"
 	}
 	want := agent.ToolDone{
 		CallID: result.CallID, Summary: summary, ArtifactID: result.ArtifactID,
-		Counted: true, OriginalTokens: len(raw),
+		Counted: true, RetainedTokens: len(result.Text),
+	}
+	if result.Display != summary || result.RetainedTokens == nil || *result.RetainedTokens != want.RetainedTokens {
+		t.Errorf("saved result display = %q (%v), want %q (%d tokens)", result.Display, result.RetainedTokens, summary, want.RetainedTokens)
 	}
 	if live != want {
 		t.Errorf("live result = %#v, want outcome and metadata %#v", live, want)

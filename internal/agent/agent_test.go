@@ -307,7 +307,7 @@ func checkToolTranscript(t *testing.T, f fixture, calls []core.ToolCall, transcr
 		done, ok := transcript.tools[2*i+1].(agent.ToolDone)
 		wantDone := agent.ToolDone{
 			CallID: call.ID, Summary: done.Summary, ArtifactID: result.ArtifactID,
-			Counted: true, OriginalTokens: len(result.Text),
+			Counted: true, RetainedTokens: len(result.Text),
 		}
 		if result.CallID != call.ID || result.IsError || result.Summary == "" ||
 			transcript.tools[2*i] != wantCall || !ok || done != wantDone {

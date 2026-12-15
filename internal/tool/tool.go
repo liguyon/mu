@@ -70,6 +70,11 @@ func NewSelected(root string, resolver Resolver, selection Selection) *Runner {
 
 // Describe returns a one-line transcript label without executing the call.
 func (r *Runner) Describe(call core.ToolCall) string {
+	return Describe(r.root, call)
+}
+
+// Describe formats the key arguments for a transcript call row.
+func Describe(root string, call core.ToolCall) string {
 	name := oneLine(call.Name)
 	if name == "" {
 		return "unknown tool"
@@ -86,7 +91,7 @@ func (r *Runner) Describe(call core.ToolCall) string {
 		return oneLine(name + " " + command)
 	}
 	if name == grepTool || name == globTool {
-		return r.describeSearch(name, args)
+		return describeSearch(root, name, args)
 	}
 	if name != readTool && name != editTool && name != writeTool {
 		return name
@@ -96,7 +101,7 @@ func (r *Runner) Describe(call core.ToolCall) string {
 		return name
 	}
 	label := name + " " + filepath.Clean(path)
-	if relative, err := workspacePath(r.root, path); err == nil {
+	if relative, err := workspacePath(root, path); err == nil {
 		label = name + " " + filepath.Clean(relative)
 	}
 	if name == readTool {

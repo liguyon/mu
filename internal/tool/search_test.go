@@ -74,7 +74,11 @@ func TestGrepCap(t *testing.T) {
 			putFile(t, filepath.Join(root, "many.txt"), strings.Repeat("hit\n", count))
 			args := call(t, grepTool, map[string]any{patternArg: "hit"})
 			got := tool.New(root, nil).Run(t.Context(), args)
-			checkSuccess(t, got, core.ToolOutputOther, "100 matches")
+			summary := "100 matches"
+			if count > 100 {
+				summary += " · more available"
+			}
+			checkSuccess(t, got, core.ToolOutputOther, summary)
 			lines := strings.Split(strings.TrimSuffix(got.Raw, "\n"), "\n")
 			wantLines := min(count, 100)
 			if count > 100 {

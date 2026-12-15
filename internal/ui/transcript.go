@@ -1,8 +1,8 @@
 package ui
 
 import (
-	"encoding/json/v2"
 	"fmt"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -34,10 +34,12 @@ type block struct {
 	rows                    []transcriptRow
 	index, offset           int
 	wrappedBytes, fixedRows int
+	overwrote               bool
 }
 
 type transcript struct {
 	calls                            map[string]*block
+	workspace                        string
 	blocks                           []*block
 	reasoningBlock, approvalBlock    *block
 	reasoningText                    strings.Builder
@@ -126,12 +128,23 @@ func (t *transcript) project(event agent.Event) {
 }
 
 func (t *transcript) replay(events []core.Event) {
+	retained := make(map[string]int)
 	for _, event := range events {
-		t.replayEvent(event)
+		if trace, ok := event.(*core.Trace); ok && trace != nil && trace.Kind == "cut" {
+			if match := toolCutTrace.FindStringSubmatch(trace.Text); match != nil {
+				id, _ := strconv.Unquote(match[1])
+				if count, err := strconv.Atoi(match[2]); err == nil {
+					retained[id] = count
+				}
+			}
+		}
+	}
+	for _, event := range events {
+		t.replayEvent(event, retained)
 	}
 }
 
-func (t *transcript) replayEvent(event core.Event) {
+func (t *transcript) replayEvent(event core.Event, retained map[string]int) {
 	switch event := event.(type) {
 	case *core.User:
 		if event != nil {
@@ -145,12 +158,12 @@ func (t *transcript) replayEvent(event core.Event) {
 		if event != nil {
 			t.appendProse(event.Content, false)
 			for _, call := range event.ToolCalls {
-				t.recordCall(call.ID, replayCallDescription(call))
+				t.recordCall(call.ID, agent.DescribeToolCall(t.workspace, call))
 			}
 		}
 	case *core.ToolResult:
 		if event != nil {
-			t.replayResult(event)
+			t.replayResult(event, retained)
 		}
 	case *core.Trace:
 		if event != nil {
@@ -159,15 +172,52 @@ func (t *transcript) replayEvent(event core.Event) {
 	}
 }
 
-func (t *transcript) replayResult(result *core.ToolResult) {
-	summary := result.Summary
-	if result.ArtifactID != "" {
-		summary = strings.TrimPrefix(summary, "@"+result.ArtifactID+" · ")
+// Older sessions keep the original count in the summary and the retained
+// count in a separate trace. New results carry their transcript fields.
+func (t *transcript) replayResult(result *core.ToolResult, retained map[string]int) {
+	event := agent.ToolDone{Summary: result.Display, ArtifactID: result.ArtifactID}
+	if result.RetainedTokens != nil {
+		event.Counted, event.RetainedTokens = true, *result.RetainedTokens
 	}
-	if summary == "" {
-		summary = "tool result"
+	if event.Summary == "" {
+		event.Summary, event.RetainedTokens, event.Counted = legacyResult(result, retained)
 	}
-	t.recordResult(result.CallID, toolSummary(agent.ToolDone{Summary: summary, ArtifactID: result.ArtifactID}), result.IsError)
+	if event.Summary == "" {
+		event.Summary = "tool result"
+	}
+	t.recordResult(result.CallID, toolSummary(event), result.IsError)
+}
+
+func legacyResult(result *core.ToolResult, retained map[string]int) (summary string, tokens int, counted bool) {
+	summary = strings.TrimPrefix(result.Summary, "@"+result.ArtifactID+" · ")
+	var size string
+	switch {
+	case result.IsError:
+		if match := legacyErrorSize.FindStringSubmatch(summary); match != nil {
+			size, summary = match[1], match[2]
+		}
+	default:
+		if match := legacyResultSize.FindStringSubmatch(summary); match != nil {
+			summary, size = match[1], match[2]
+		}
+	}
+	if result.Truncation == "" {
+		count, err := strconv.Atoi(size)
+		return summary, count, err == nil
+	}
+	tokens, counted = retained[result.CallID]
+	switch {
+	case strings.HasSuffix(summary, " · outline"):
+		summary = "outline"
+	case result.ArtifactID == "":
+		summary = "partial read"
+	case strings.HasPrefix(summary, "exit ") || result.IsError:
+		summary, _, _ = strings.Cut(summary, " · ")
+		summary += " · capped"
+	default:
+		summary = "capped"
+	}
+	return summary, tokens, counted
 }
 
 func (t *transcript) discardRejectedProse() {
@@ -207,6 +257,9 @@ func (t *transcript) recordResult(id, summary string, failed bool) {
 		return
 	}
 	t.collapseApproval(id)
+	if b.overwrote && failed {
+		summary = "overwrote file · " + summary
+	}
 	b.result, b.status = summary, "✓"
 	if failed {
 		b.status = "✗"
@@ -237,15 +290,10 @@ func (t *transcript) collapseApproval(id string) {
 func toolSummary(event agent.ToolDone) string {
 	line, _, _ := strings.Cut(event.Summary, "\n")
 	line = strings.TrimSuffix(line, "\r")
-	if event.Denied {
-		line = "denied by you"
-		if event.DenialReason != "" {
-			line += ": " + strconv.Quote(event.DenialReason)
-		}
-	} else if event.Counted {
-		size := strconv.Itoa(event.OriginalTokens)
-		if event.OriginalTokens >= 1000 {
-			size = fmt.Sprintf("%.1fk", float64(event.OriginalTokens)/1000)
+	if event.Counted {
+		size := strconv.Itoa(event.RetainedTokens)
+		if event.RetainedTokens >= 1000 {
+			size = fmt.Sprintf("%.1fk", float64(event.RetainedTokens)/1000)
 		}
 		line += " · " + size + " tok"
 	}
@@ -451,22 +499,6 @@ func (t *transcript) page(direction, rows int) {
 	t.showPreview = false
 }
 
-func replayCallDescription(call core.ToolCall) string {
-	var args struct {
-		Path    string `json:"path"`
-		Command string `json:"command"`
-	}
-	if json.Unmarshal([]byte(call.Arguments), &args) == nil {
-		switch {
-		case args.Path != "":
-			return call.Name + " " + args.Path
-		case args.Command != "":
-			return strings.Join(strings.Fields(call.Name+" "+args.Command), " ")
-		}
-	}
-	return call.Name
-}
-
 func (t *transcript) startTurn(input string, skillInvocation bool) {
 	if skillInvocation {
 		t.resetReasoning()
@@ -489,7 +521,27 @@ func (t *transcript) toggleReasoning() {
 	}
 }
 
+var (
+	toolCutTrace     = regexp.MustCompile(`^call ("(?:[^"\\]|\\.)*") · [0-9]+ tok to ([0-9]+) tok · `)
+	overwriteTrace   = regexp.MustCompile(`^call ("(?:[^"\\]|\\.)*") · overwrote "`)
+	argumentCutTrace = regexp.MustCompile(`^output cut off at [0-9]+ tokens · call "(?:[^"\\]|\\.)*" · raw arguments @`)
+	legacyResultSize = regexp.MustCompile(`^(.*) · ([0-9]+) tok(?: · cut(?: · .*)?)?$`)
+	legacyErrorSize  = regexp.MustCompile(`^([0-9]+) tok · (?:cut · )?(.*)$`)
+)
+
 func (t *transcript) recordTrace(kind, text string) {
+	if kind == "cut" && (toolCutTrace.MatchString(text) || argumentCutTrace.MatchString(text)) {
+		return
+	}
+	if kind == "warn" {
+		if match := overwriteTrace.FindStringSubmatch(text); match != nil {
+			id, _ := strconv.Unquote(match[1])
+			if b := t.calls[id]; b != nil {
+				b.overwrote = true
+				return
+			}
+		}
+	}
 	style := traceKind
 	if kind == "stats" {
 		style = kind
@@ -509,7 +561,7 @@ func (t *transcript) warn(err error) {
 }
 
 func (t *transcript) replaceSession(events []core.Event, headReport string) {
-	*t = transcript{follow: true, width: t.width}
+	*t = transcript{follow: true, width: t.width, workspace: t.workspace}
 	if headReport != "" {
 		t.addTrace("info", headReport)
 	}

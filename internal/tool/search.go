@@ -16,14 +16,14 @@ import (
 
 const grepLimit = 100
 
-func (r *Runner) describeSearch(name string, args arguments) string {
+func describeSearch(root, name string, args arguments) string {
 	if _, ok := args[patternArg]; ok {
 		if pattern, err := args.text(patternArg); err == nil {
 			name += " " + pattern
 		}
 	}
 	if path, err := args.text(pathArg); err == nil && path != "" {
-		if relative, err := workspacePath(r.root, path); err == nil {
+		if relative, err := workspacePath(root, path); err == nil {
 			path = relative
 		}
 		name += " " + filepath.Clean(path)
@@ -177,7 +177,9 @@ func grepFiles(ctx context.Context, root *os.Root, files []string, expression *r
 		}
 		if more {
 			output.WriteString("[More matches exist. Narrow the pattern or path.]\n")
-			break
+			result := searchOutput(&output, count, "match", "matches")
+			result.Summary += " · more available"
+			return result, nil
 		}
 	}
 	return searchOutput(&output, count, "match", "matches"), nil

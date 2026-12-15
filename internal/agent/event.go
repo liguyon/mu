@@ -30,7 +30,7 @@ type ToolDone struct {
 	Summary        string
 	DenialReason   string
 	ArtifactID     string
-	OriginalTokens int
+	RetainedTokens int
 	Counted        bool
 	Denied         bool
 	IsError        bool

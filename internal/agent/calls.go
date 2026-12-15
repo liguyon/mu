@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/liguyon/mu/internal/core"
 	"github.com/liguyon/mu/internal/ctxmgr"
+	"github.com/liguyon/mu/internal/tool"
 )
 
 type preparedCall struct {
@@ -234,14 +236,11 @@ func (a *Agent) prepareOutput(ctx context.Context, id string, output core.ToolOu
 	if output.IsError {
 		summary = size + " · " + outcome
 	}
-	eventSummary := outcome
-	if output.Kind == core.ToolOutputCommand && output.ExitCode >= 0 {
-		eventSummary = fmt.Sprintf("exit %d", output.ExitCode)
-	}
+
 	result := callResult{record: core.ToolResult{
 		CallID: id, Text: preview.Text, Truncation: preview.Marker, ArtifactID: artifactID,
 		Summary: summary, IsError: output.IsError,
-	}, event: ToolDone{Summary: eventSummary, Counted: true, OriginalTokens: preview.OriginalTokens}}
+	}, event: ToolDone{Summary: displayOutcome(output, preview), Counted: true, RetainedTokens: preview.RetainedTokens}}
 	if preview.Marker == "" {
 		return result, "", turnStop{}
 	}
@@ -251,6 +250,28 @@ func (a *Agent) prepareOutput(ctx context.Context, id string, output core.ToolOu
 	}
 	cut := fmt.Sprintf("call %q · %d tok to %d tok · %s", id, preview.OriginalTokens, preview.RetainedTokens, retrieval)
 	return result, cut, turnStop{}
+}
+
+func displayOutcome(output core.ToolOutput, preview ctxmgr.Preview) string {
+	switch {
+	case preview.Outlined:
+		return "outline"
+	case output.Kind == core.ToolOutputFileRead && preview.Marker != "":
+		return "partial read"
+	case output.Kind == core.ToolOutputCommand || output.IsError || output.OverwritePath != "":
+		outcome := strings.Join(strings.Fields(output.Summary), " ")
+		if output.OverwritePath != "" {
+			outcome = strings.Replace(outcome, "Overwrite file", "Overwrote file", 1)
+		}
+		if preview.Marker != "" {
+			outcome += " · capped"
+		}
+		return outcome
+	case preview.Marker != "":
+		return "capped"
+	default:
+		return summarizeOutcome(output)
+	}
 }
 
 func summarizeOutcome(output core.ToolOutput) string {
@@ -316,6 +337,16 @@ func (a *Agent) recordResult(result *core.ToolResult, event ToolDone) turnStop {
 	if !event.Counted {
 		event.Summary = result.Summary
 	}
+	if event.Denied {
+		event.Summary = "denied by you"
+		if event.DenialReason != "" {
+			event.Summary += ": " + strconv.Quote(event.DenialReason)
+		}
+	}
+	if event.Counted {
+		result.Display = event.Summary
+		result.RetainedTokens = &event.RetainedTokens
+	}
 	if result.ArtifactID != "" {
 		result.Summary = "@" + result.ArtifactID + " · " + result.Summary
 	}
@@ -324,4 +355,9 @@ func (a *Agent) recordResult(result *core.ToolResult, event ToolDone) turnStop {
 	}
 	a.events <- event
 	return turnStop{}
+}
+
+// DescribeToolCall formats saved calls with the same labels used during a turn.
+func DescribeToolCall(workspace string, call core.ToolCall) string {
+	return tool.Describe(workspace, call)
 }
