@@ -2,7 +2,6 @@ package ui
 
 import (
 	"cmp"
-	"fmt"
 	"regexp"
 	"slices"
 	"sort"
@@ -30,13 +29,16 @@ type transcriptRow struct {
 type block struct {
 	prose                   strings.Builder
 	kind, text, result      string
-	callID                  string
+	callID, toolName        string
+	target, argumentText    string
+	denialReason, artifact  string
 	approvalHeader, preview string
-	status                  string
+	status, overwrite       string
 	rows                    []transcriptRow
 	index, offset           int
 	wrappedBytes, fixedRows int
-	overwrote               bool
+	retainedTokens          int
+	counted                 bool
 }
 
 type exchange struct {
@@ -118,9 +120,9 @@ func (t *transcript) project(event agent.Event) {
 	case agent.TextDelta:
 		t.appendProse(event.Text, true)
 	case agent.ToolCall:
-		t.recordCall(event.CallID, event.Description)
+		t.recordCall(event.Call, event.Description)
 	case agent.ToolDone:
-		t.recordResult(event.CallID, toolSummary(event), event.IsError || event.Denied)
+		t.recordResult(event)
 	case agent.Trace:
 		t.recordTrace(event.Kind, event.Text)
 	case agent.ReasoningProgress:
@@ -163,7 +165,7 @@ func (t *transcript) replayEvent(event core.Event, retained map[string]int) {
 		if event != nil {
 			t.appendProse(event.Content, false)
 			for _, call := range event.ToolCalls {
-				t.recordCall(call.ID, agent.DescribeToolCall(t.workspace, call))
+				t.recordCall(call, agent.DescribeToolCall(t.workspace, call))
 			}
 		}
 	case *core.ToolResult:
@@ -180,7 +182,9 @@ func (t *transcript) replayEvent(event core.Event, retained map[string]int) {
 // Older sessions keep the original count in the summary and the retained
 // count in a separate trace. New results carry their transcript fields.
 func (t *transcript) replayResult(result *core.ToolResult, retained map[string]int) {
-	event := agent.ToolDone{Summary: result.Display, ArtifactID: result.ArtifactID}
+	event := agent.ToolDone{
+		CallID: result.CallID, Summary: result.Display, ArtifactID: result.ArtifactID, IsError: result.IsError,
+	}
 	if result.RetainedTokens != nil {
 		event.Counted, event.RetainedTokens = true, *result.RetainedTokens
 	}
@@ -190,7 +194,10 @@ func (t *transcript) replayResult(result *core.ToolResult, retained map[string]i
 	if event.Summary == "" {
 		event.Summary = "tool result"
 	}
-	t.recordResult(result.CallID, toolSummary(event), result.IsError)
+	if result.IsError {
+		event.Denied, event.DenialReason = savedDenial(event.Summary)
+	}
+	t.recordResult(event)
 }
 
 func legacyResult(result *core.ToolResult, retained map[string]int) (summary string, tokens int, counted bool) {
@@ -256,33 +263,36 @@ func (t *transcript) callBlock(id string) *block {
 	return b
 }
 
-func (t *transcript) recordCall(id, description string) {
-	b := t.callBlock(id)
-	b.text = description
+func (t *transcript) recordCall(call core.ToolCall, description string) {
+	b := t.callBlock(call.ID)
+	b.projectCall(call, description)
 	t.prepare(b)
 }
 
-func (t *transcript) recordResult(id, summary string, failed bool) {
-	b := t.calls[id]
+func (t *transcript) recordResult(event agent.ToolDone) {
+	b := t.calls[event.CallID]
 	if b == nil {
 		return
 	}
-	t.collapseApproval(id)
-	if b.overwrote && failed {
-		summary = "overwrote file · " + summary
-	}
-	b.result, b.status = summary, "✓"
-	if failed {
+	t.collapseApproval(event.CallID)
+	b.result, b.denialReason, b.artifact = event.Summary, event.DenialReason, event.ArtifactID
+	b.retainedTokens, b.counted = event.RetainedTokens, event.Counted
+	switch {
+	case event.Denied:
+		b.status = "⊘"
+	case event.IsError:
 		b.status = "✗"
+	default:
+		b.status = "✓"
 	}
 	t.prepare(b)
-	delete(t.calls, id)
+	delete(t.calls, event.CallID)
 }
 
 func (t *transcript) expandApproval(call core.ToolCall, preview string) {
 	b := t.callBlock(call.ID)
-	if b.text == "" {
-		b.text = call.Name
+	if b.toolName == "" {
+		b.projectCall(call, agent.DescribeToolCall(t.workspace, call))
 	}
 	b.approvalHeader = call.Name + " · needs approval"
 	b.preview = preview
@@ -296,22 +306,6 @@ func (t *transcript) collapseApproval(id string) {
 		b.approvalHeader, b.preview = "", ""
 		t.prepare(b)
 	}
-}
-
-func toolSummary(event agent.ToolDone) string {
-	line, _, _ := strings.Cut(event.Summary, "\n")
-	line = strings.TrimSuffix(line, "\r")
-	if event.Counted {
-		size := strconv.Itoa(event.RetainedTokens)
-		if event.RetainedTokens >= 1000 {
-			size = fmt.Sprintf("%.1fk", float64(event.RetainedTokens)/1000)
-		}
-		line += " · " + size + " tok"
-	}
-	if event.ArtifactID != "" {
-		line += " → @" + event.ArtifactID
-	}
-	return line
 }
 
 func (t *transcript) resize(width int) {
@@ -335,22 +329,37 @@ func (t *transcript) prepare(b *block) {
 	}
 }
 
+func (t *transcript) gapBefore(index int) int {
+	if index == 0 {
+		return 0
+	}
+	if t.blocks[index-1].kind == toolKind && t.blocks[index].kind == toolKind {
+		return 0
+	}
+	return 1
+}
+
 // reindex updates only the offsets that can have changed.
 func (t *transcript) reindex(start int) {
 	offset := 0
 	if start > 0 {
 		prev := t.blocks[start-1]
-		offset = prev.offset + len(prev.rows) + 1
+		offset = prev.offset + len(prev.rows)
 	}
 	for i := start; i < len(t.blocks); i++ {
 		b := t.blocks[i]
+		offset += t.gapBefore(i)
 		b.index, b.offset = i, offset
-		offset += len(b.rows) + 1
+		offset += len(b.rows)
 	}
-	t.total = max(0, offset-1)
+	t.total = offset
 }
 
 func (t *transcript) wrap(b *block) {
+	if b.kind == toolKind && b.approvalHeader == "" {
+		b.rows = append(b.rows[:0], transcriptRow{text: b.compactToolRow(t.width), kind: toolKind})
+		return
+	}
 	gutter := 0
 	if t.width >= 3 {
 		gutter = 2
@@ -427,18 +436,7 @@ func (b *block) renderContent(width int) (marker string, rows []string) {
 		if width > ansi.StringWidth(treePrefix) {
 			prefix = treePrefix
 		}
-		if b.approvalHeader != "" {
-			return "?", renderApproval(b.approvalHeader, b.preview, prefix, width)
-		}
-		name, args, hasArgs := strings.Cut(text, " ")
-		if hasArgs {
-			name += "  " + args
-		}
-		result := terminalText(b.result)
-		if b.status == "" {
-			result = "…"
-		}
-		return b.status, []string{fitLine(name, width), fitLine(prefix+result, width)}
+		return "?", renderApproval(b.approvalHeader, b.preview, prefix, width)
 	case traceKind:
 		return "~", []string{fitLine(text, width)}
 	case "stats":
@@ -483,17 +481,19 @@ func (t *transcript) visibleRows(rows int) []transcriptRow {
 	}
 	i := sort.Search(len(t.blocks), func(i int) bool {
 		b := t.blocks[i]
-		return b.offset+len(b.rows) >= top
+		return b.offset+len(b.rows) > top
 	})
 	visible := make([]transcriptRow, 0, bottom-top)
 	for ; i < len(t.blocks) && top < bottom; i++ {
 		b := t.blocks[i]
 		end := b.offset + len(b.rows)
-		visible = append(visible, b.rows[top-b.offset:min(bottom, end)-b.offset]...)
-		top = min(bottom, end)
-		if top < bottom {
+		if top < b.offset {
 			visible = append(visible, transcriptRow{})
 			top++
+		}
+		if top < bottom {
+			visible = append(visible, b.rows[top-b.offset:min(bottom, end)-b.offset]...)
+			top = min(bottom, end)
 		}
 	}
 	return visible
@@ -544,7 +544,7 @@ func (t *transcript) recordTrace(kind, text string) {
 		if match := overwriteTrace.FindStringSubmatch(text); match != nil {
 			id, _ := strconv.Unquote(match[1])
 			if b := t.calls[id]; b != nil {
-				b.overwrote = true
+				_, b.overwrite, _ = strings.Cut(text, " · ")
 				return
 			}
 		}

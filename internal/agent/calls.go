@@ -328,7 +328,7 @@ func (a *Agent) announceCall(prepared preparedCall) turnStop {
 			stop = failed(PersistenceError, fmt.Errorf("append repair trace for %q: %w", call.ID, err))
 		}
 	}
-	a.events <- ToolCall{CallID: call.ID, Description: a.tools.Describe(call)}
+	a.events <- ToolCall{Call: call, Description: a.tools.Describe(call)}
 	return stop
 }
 

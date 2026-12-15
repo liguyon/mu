@@ -9,6 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/liguyon/mu/internal/agent"
+	"github.com/liguyon/mu/internal/core"
 )
 
 type rejectingAgent struct{ reject bool }
@@ -48,7 +49,7 @@ func TestReasoningOverrunRemovesEveryRejectedProseBlock(t *testing.T) {
 	tr.project(agent.TextDelta{Text: "Rejected first"})
 	tr.project(agent.ReasoningProgress{Text: "private", Tokens: 6, Budget: 4})
 	tr.project(agent.TextDelta{Text: "Rejected second"})
-	tr.project(agent.ToolCall{CallID: "ok", Description: "accepted tool"})
+	tr.project(agent.ToolCall{Call: core.ToolCall{ID: "ok", Name: "read"}, Description: "read accepted tool"})
 	tr.project(agent.Trace{Kind: "stop", Text: "reasoning overrun"})
 	tr.project(agent.Done{Reason: agent.ReasoningOverrun})
 	tr.project(agent.ToolDone{CallID: "ok", Summary: "kept result"})
@@ -63,7 +64,7 @@ func TestReasoningOverrunRemovesEveryRejectedProseBlock(t *testing.T) {
 			t.Errorf("overrun transcript retained %q: %s", rejected, text)
 		}
 	}
-	for _, kept := range []string{"Earlier accepted prose", "✓ accepted  tool", "kept result", "stop: reasoning overrun"} {
+	for _, kept := range []string{"Earlier accepted prose", "✓ read  accepted tool", "kept result", "stop: reasoning overrun"} {
 		if !strings.Contains(text, kept) {
 			t.Errorf("overrun transcript lost %q: %s", kept, text)
 		}

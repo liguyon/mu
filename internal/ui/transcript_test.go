@@ -20,8 +20,8 @@ func TestTranscriptLiveAndReplayAgree(t *testing.T) {
 	for _, delta := range []string{"Checking this sample.", "\nSecond line with a", " long word.", "\n"} {
 		live.project(agent.TextDelta{Text: delta})
 	}
-	live.project(agent.ToolCall{CallID: "one", Description: "read sample.go"})
-	live.project(agent.ToolCall{CallID: "two", Description: "bash echo first echo last"})
+	live.project(agent.ToolCall{Call: core.ToolCall{ID: "one", Name: "read"}, Description: "read sample.go"})
+	live.project(agent.ToolCall{Call: core.ToolCall{ID: "two", Name: "bash", Arguments: `{"command":"echo first\necho last"}`}, Description: "bash echo first echo last"})
 	live.project(agent.ToolDone{CallID: "two", Summary: "file missing", IsError: true})
 	live.project(agent.ToolDone{CallID: "one", Summary: "3 lines", Counted: true, RetainedTokens: 24, ArtifactID: "a1"})
 	live.project(agent.Trace{Kind: "info", Text: "done"})
@@ -88,8 +88,8 @@ func TestTranscriptGroupsToolResultNotices(t *testing.T) {
 		{ID: "write", Name: "write", Arguments: `{"path":"note.txt","content":"new"}`},
 	}
 	live := transcript{width: 100}
-	live.project(agent.ToolCall{CallID: "search", Description: "grep Fold internal"})
-	live.project(agent.ToolCall{CallID: "write", Description: "write note.txt"})
+	live.project(agent.ToolCall{Call: core.ToolCall{ID: "search", Name: "grep"}, Description: "grep Fold internal"})
+	live.project(agent.ToolCall{Call: core.ToolCall{ID: "write", Name: "write"}, Description: "write note.txt"})
 	live.project(agent.ToolDone{CallID: "search", Summary: "capped", Counted: true, RetainedTokens: 2023, ArtifactID: "a2"})
 	live.project(agent.Trace{Kind: "cut", Text: cut})
 	live.project(agent.Trace{Kind: "warn", Text: overwrite})
@@ -109,8 +109,9 @@ func TestTranscriptGroupsToolResultNotices(t *testing.T) {
 	if got := replay.visibleRows(100); !slices.Equal(got, live.visibleRows(100)) {
 		t.Fatalf("replayed rows = %v, live rows = %v", got, live.visibleRows(100))
 	}
-	if len(live.blocks) != 3 || live.blocks[0].result != "capped · 2.0k tok → @a2" ||
-		live.blocks[1].result != "overwrote file · result metering unavailable" ||
+	if len(live.blocks) != 3 || live.blocks[0].result != "capped" || !live.blocks[0].counted ||
+		live.blocks[0].retainedTokens != 2023 || live.blocks[0].artifact != "a2" ||
+		live.blocks[1].result != "result metering unavailable" || live.blocks[1].overwrite != `overwrote "note.txt"` ||
 		live.blocks[2].text != "cut: output cut off at 100 tokens" {
 		t.Fatalf("unexpected transcript rows: %v", live.visibleRows(100))
 	}
@@ -120,17 +121,17 @@ func TestTranscriptExchanges(t *testing.T) {
 	t.Parallel()
 	live := transcript{width: 80}
 	for _, event := range []agent.Event{
-		agent.ToolCall{CallID: "legacy"},
+		agent.ToolCall{Call: core.ToolCall{ID: "legacy"}},
 		agent.UserRecorded{Display: "first"},
 		agent.TextDelta{Text: "first batch"},
-		agent.ToolCall{CallID: "one"},
+		agent.ToolCall{Call: core.ToolCall{ID: "one"}},
 		agent.Trace{Kind: "info", Text: "executing first call"},
-		agent.ToolCall{CallID: "two"},
+		agent.ToolCall{Call: core.ToolCall{ID: "two"}},
 		agent.ToolDone{CallID: "two", Summary: "second result"},
 		agent.ToolDone{CallID: "one", Summary: "first result"},
 		agent.Trace{Kind: "info", Text: "between batches"},
 		agent.TextDelta{Text: "second batch"},
-		agent.ToolCall{CallID: "pending"},
+		agent.ToolCall{Call: core.ToolCall{ID: "pending"}},
 	} {
 		live.project(event)
 	}
@@ -139,7 +140,7 @@ func TestTranscriptExchanges(t *testing.T) {
 		t.Fatal("completion retained the pending lookup")
 	}
 	live.project(agent.UserRecorded{Display: "second"})
-	live.project(agent.ToolCall{CallID: "pending"})
+	live.project(agent.ToolCall{Call: core.ToolCall{ID: "pending"}})
 	live.project(agent.ToolDone{CallID: "pending", Summary: "reused ID"})
 	live.project(agent.UserRecorded{Display: "third"})
 	live.project(agent.TextDelta{Text: "prose only"})
@@ -168,9 +169,9 @@ func TestTranscriptExchanges(t *testing.T) {
 		[]string{toolKind, userKind, assistantKind, toolKind, toolKind, traceKind, traceKind,
 			assistantKind, toolKind, userKind, toolKind, userKind, assistantKind})
 
-	live.recordCall("old session", "read old.txt")
+	live.recordCall(core.ToolCall{ID: "old session", Name: "read"}, "read old.txt")
 	live.replaceSession([]core.Event{&core.User{Text: "replacement"}}, "")
-	live.recordResult("old session", "stale result", false)
+	live.recordResult(agent.ToolDone{CallID: "old session", Summary: "stale result"})
 	if len(live.exchanges) != 1 || len(live.exchanges[0].calls) != 0 || len(live.calls) != 0 ||
 		len(live.blocks) != 1 || live.blocks[0].text != "replacement" {
 		t.Fatal("session replacement retained the previous projection")
@@ -214,13 +215,59 @@ func TestTranscriptApprovalUsesExchangeCall(t *testing.T) {
 	tr.reasoning(agent.ReasoningProgress{Text: "thinking"})
 	tr.expandApproval(core.ToolCall{ID: "one", Name: "bash"}, "echo hello")
 	preview := tr.approvalBlock
-	tr.recordCall("one", "bash echo hello")
-	tr.recordResult("one", "exit code 0", false)
+	tr.recordCall(core.ToolCall{ID: "one", Name: "bash"}, "bash echo hello")
+	tr.recordResult(agent.ToolDone{CallID: "one", Summary: "exit code 0"})
 	tr.addUser("second")
 	tr.resize(80)
 	if len(tr.exchanges[0].calls) != 1 || tr.exchanges[0].calls[0] != preview ||
 		preview != tr.blocks[1] || preview.index != 1 || preview.callID != "one" ||
 		preview.approvalHeader != "" || preview.result != "exit code 0" {
 		t.Fatal("preview and result did not share the same call block")
+	}
+}
+
+func TestToolProjectionDenialsAndMalformedCalls(t *testing.T) {
+	t.Parallel()
+	live := transcript{width: 80}
+	pending := core.ToolCall{ID: "pending", Name: "bash", Arguments: `{"command":`}
+	denied := core.ToolCall{ID: "denied", Name: "write", Arguments: `{"path":"note","content":"new"}`}
+	failed := core.ToolCall{ID: "failed", Name: "read", Arguments: `{"path":"missing"}`}
+	note := "between batches"
+	reason := "keep the old \"note\"\nfor now"
+	denial := `denied by you: "keep the old \"note\"\nfor now"`
+	failure := "denied by you: invalid quotation\nfull failure"
+	for _, event := range []agent.Event{
+		agent.TextDelta{Text: "first batch"},
+		agent.ToolCall{Call: pending, Description: "bash"},
+		agent.ToolCall{Call: denied, Description: "write note"},
+		agent.ToolDone{CallID: denied.ID, Summary: denial, Denied: true, IsError: true, DenialReason: reason},
+		agent.Trace{Kind: "info", Text: note},
+		agent.TextDelta{Text: "second batch"},
+		agent.ToolCall{Call: failed, Description: "read missing"},
+		agent.ToolDone{CallID: failed.ID, Summary: failure, IsError: true},
+	} {
+		live.project(event)
+	}
+	replay := transcript{width: 80}
+	replay.replaceSession([]core.Event{
+		&core.Assistant{Content: "first batch", ToolCalls: []core.ToolCall{pending, denied}},
+		&core.ToolResult{CallID: denied.ID, IsError: true, Display: denial},
+		&core.Trace{Kind: "info", Text: note},
+		&core.Assistant{Content: "second batch", ToolCalls: []core.ToolCall{failed}},
+		&core.ToolResult{CallID: failed.ID, IsError: true, Display: failure},
+	}, "")
+	if !slices.Equal(live.visibleRows(80), replay.visibleRows(80)) {
+		t.Fatal("live and replay rows differ")
+	}
+	calls := replay.exchanges[0].calls
+	for i, want := range []struct{ status, detail string }{
+		{"", pending.Arguments + "\n\npending"},
+		{"⊘", "note\n\ndenied by you\n\n" + reason},
+		{"✗", "missing\n\n" + failure},
+	} {
+		if got := calls[i]; got.status != want.status || got.toolDetails() != want.detail ||
+			got.toolDetails() != live.exchanges[0].calls[i].toolDetails() {
+			t.Errorf("call %d has status %q and details %q", i, got.status, got.toolDetails())
+		}
 	}
 }

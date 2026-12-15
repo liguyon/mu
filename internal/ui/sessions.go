@@ -327,6 +327,7 @@ func (m *model) applySession(view agent.SessionView, headReport string, reload b
 	if reload {
 		m.transcript.recordReload(view.Events)
 	} else {
+		m.inspection = inspection{}
 		m.transcript.replaceSession(view.Events, headReport)
 	}
 	m.transcript.reportTools(view.ToolNames)

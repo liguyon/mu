@@ -165,7 +165,7 @@ func (m *model) prompt(width, height int) ([]string, *tea.Cursor) {
 		return a.panel(width, height)
 	}
 	rows, cursor := m.input.view("› ", width, height)
-	if !m.canEditPrompt() {
+	if !m.canEditPrompt() || m.inspection.selected != nil {
 		cursor = nil
 	}
 	return rows, cursor
@@ -179,10 +179,19 @@ func styleInputRows(rows []string, width int, style lipgloss.Style) {
 }
 
 func (m *model) View() tea.View {
+	if m.inspection.open {
+		return m.toolDetailView()
+	}
 	g := m.geometry()
 	rows := make([]string, 0, m.height)
 	if g.transcriptRows > 0 {
 		rows = append(rows, paintTranscript(m.transcript.visibleRows(g.transcriptRows), m.width, m.theme)...)
+		if b := m.inspection.selected; b != nil {
+			top, _ := m.transcript.viewport(g.transcriptRows)
+			if i := b.offset - top; i >= 0 && i < len(rows) {
+				rows[i] = m.theme.selected.Width(m.width).Render(rows[i])
+			}
+		}
 		rows = append(rows, make([]string, g.transcriptRows-len(rows))...)
 	}
 	if g.stateRows > 0 {

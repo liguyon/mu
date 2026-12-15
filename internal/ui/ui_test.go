@@ -30,17 +30,17 @@ func TestTurnTranscript(t *testing.T) {
 	d.shows("generating")
 	d.event(agent.TextDelta{Text: "Found "})
 	d.event(agent.TextDelta{Text: "the cause."})
-	d.event(agent.ToolCall{CallID: "one", Description: "read sample.go 1-3"})
-	d.event(agent.ToolDone{CallID: "one", Summary: "3 lines · 24 tok · cut · sample.go lines 3-3"})
-	d.event(agent.ToolCall{CallID: "two", Description: "read missing.go"})
+	d.event(agent.ToolCall{Call: core.ToolCall{ID: "one", Name: "read"}, Description: "read sample.go 1-3"})
+	d.event(agent.ToolDone{CallID: "one", Summary: "3 lines · capped", Counted: true, RetainedTokens: 24})
+	d.event(agent.ToolCall{Call: core.ToolCall{ID: "two", Name: "read"}, Description: "read missing.go"})
 	d.event(agent.ToolDone{CallID: "two", Summary: "file missing\nraw output", IsError: true})
 	d.event(agent.Trace{Kind: "cut", Text: "read one · 24 tok → 20 tok"})
 	d.event(agent.Trace{Kind: "warn", Text: "write overwrote notes.txt"})
 	d.event(agent.Trace{Kind: "stop", Text: "model finished"})
 	d.shows("inspect", "two lines", "Found the cause.", "cut: read one", "warn: write overwrote notes.txt", "stop: model finished")
 	d.hides("raw output", "queued")
-	d.toolPair("✓ read  sample.go 1-3", "3 lines · 24 tok · cut · sample.go lines 3-3")
-	d.toolPair("✗ read  missing.go", "file missing")
+	d.toolRow("✓ read  sample.go 1-3", "3 lines · capped")
+	d.toolRow("✗ read  missing.go", "file missing")
 
 	d.event(agent.State{Activity: "idle"})
 	d.typeText("still busy")
@@ -66,7 +66,8 @@ func TestApproval(t *testing.T) {
 		d.shows("approval", `printf '%s\n' first`, `printf '%s\n' last`)
 		d.typeText("y")
 		d.typeText("y")
-		d.hides(`printf '%s\n' last`)
+		d.hides("needs approval", "Allow tool call?")
+		d.shows(`first printf '%s\n' last`)
 		checkReply(t, reply, agent.Answer{Allow: true})
 	})
 	t.Run("edit diff and denial reason", func(t *testing.T) {
@@ -212,7 +213,8 @@ func TestInterruptAndQuit(t *testing.T) {
 	d.event(agent.Trace{Kind: "stop", Text: "user interrupt"})
 	d.event(agent.State{Activity: "idle"})
 	d.event(agent.Done{Reason: agent.UserInterrupt})
-	d.hides("echo unfinished")
+	d.hides("needs approval", "Allow tool call?")
+	d.shows("… bash  echo unfinished")
 	select {
 	case answer := <-reply:
 		t.Errorf("interrupt sent an approval answer: %+v", answer)
@@ -398,4 +400,14 @@ func runCommand(t *testing.T, cmd tea.Cmd) tea.Msg {
 		t.Fatal("UI command did not return")
 		return nil
 	}
+}
+
+func (d *uiDriver) toolRow(call, result string) {
+	d.t.Helper()
+	for row := range strings.SplitSeq(d.model.View().Content, "\n") {
+		if strings.Contains(row, call) && strings.HasSuffix(strings.TrimSpace(row), result) {
+			return
+		}
+	}
+	d.t.Errorf("view %q does not show %q and %q on the same row", d.model.View().Content, call, result)
 }

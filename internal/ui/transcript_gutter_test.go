@@ -42,8 +42,8 @@ func TestTranscriptGutterAlignsToolStates(t *testing.T) {
 	d := openUI(t)
 	d.typeText("run a tool")
 	d.key(tea.KeyEnter, 0)
-	d.event(agent.ToolCall{CallID: "one", Description: "bash echo first"})
-	checkTranscriptRows(t, d, "  bash  echo first", "    └ …")
+	d.event(agent.ToolCall{Call: core.ToolCall{ID: "one", Name: "bash", Arguments: `{"command":"echo first\necho last"}`}, Description: "bash echo first"})
+	checkTranscriptRows(t, d, " … bash  echo first echo last")
 
 	reply := make(chan agent.Answer, 1)
 	d.event(agent.Ask{
@@ -55,9 +55,13 @@ func TestTranscriptGutterAlignsToolStates(t *testing.T) {
 	checkReply(t, reply, agent.Answer{Allow: true})
 
 	d.event(agent.ToolDone{CallID: "one", Summary: "exit 0"})
-	d.event(agent.ToolCall{CallID: "two", Description: "read missing.go"})
+	d.event(agent.ToolCall{Call: core.ToolCall{ID: "two", Name: "read"}, Description: "read missing.go"})
 	d.event(agent.ToolDone{CallID: "two", Summary: "file missing", IsError: true})
-	checkTranscriptRows(t, d, "✓ bash  echo first", "    └ exit 0", "", "✗ read  missing.go", "    └ file missing")
+	bash, read := " ✓ bash  echo first echo last", " ✗ read  missing.go"
+	checkTranscriptRows(t, d,
+		bash+strings.Repeat(" ", 99-ansi.StringWidth(bash)-6)+"exit 0",
+		read+strings.Repeat(" ", 99-ansi.StringWidth(read)-12)+"file missing",
+	)
 }
 
 func checkTranscriptRows(t *testing.T, d *uiDriver, want ...string) {

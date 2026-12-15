@@ -6,6 +6,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/liguyon/mu/internal/agent"
+	"github.com/liguyon/mu/internal/core"
 )
 
 func TestReasoningBlock(t *testing.T) {
@@ -49,7 +50,7 @@ func TestReasoningOverrunRemovesOnlyRejectedProse(t *testing.T) {
 	d.key(tea.KeyEnter, 0)
 	d.event(agent.State{Activity: "generating"})
 	d.event(agent.TextDelta{Text: "Earlier accepted prose"})
-	d.event(agent.ToolCall{CallID: "one", Description: "read sample.go"})
+	d.event(agent.ToolCall{Call: core.ToolCall{ID: "one", Name: "read"}, Description: "read sample.go"})
 	d.event(agent.ToolDone{CallID: "one", Summary: "1 line"})
 	d.event(agent.State{Activity: "generating"})
 	d.event(agent.TextDelta{Text: "Rejected prose"})

@@ -18,9 +18,9 @@ type ReasoningProgress struct {
 	Budget int
 }
 
-// ToolCall carries a call ID and the tool's transcript description.
+// ToolCall carries the prepared call and the tool's transcript description.
 type ToolCall struct {
-	CallID      string
+	Call        core.ToolCall
 	Description string
 }
 

@@ -15,7 +15,7 @@ func TestToolTranscriptApprovalExpandsAndCollapses(t *testing.T) {
 	d.typeText("run a tool")
 	d.key(tea.KeyEnter, 0)
 	d.event(agent.UserRecorded{Display: "run a tool"})
-	d.event(agent.ToolCall{CallID: "one", Description: "bash echo first echo last"})
+	d.event(agent.ToolCall{Call: core.ToolCall{ID: "one", Name: "bash", Arguments: `{"command":"echo first\necho last"}`}, Description: "bash echo first echo last"})
 	reply := make(chan agent.Answer, 1)
 	d.event(agent.Ask{
 		Kind: agent.Approval, Reply: reply,
@@ -41,10 +41,27 @@ func TestToolTranscriptApprovalExpandsAndCollapses(t *testing.T) {
 func TestToolTranscriptCompletedRead(t *testing.T) {
 	t.Parallel()
 	d := openUI(t)
-	d.event(agent.ToolCall{CallID: "ok", Description: "read sample.go"})
-	d.event(agent.ToolDone{CallID: "ok", Summary: "3 lines · 24 tok"})
-	d.event(agent.ToolCall{CallID: "bad", Description: "read missing.go"})
+	d.event(agent.ToolCall{Call: core.ToolCall{ID: "ok", Name: "read"}, Description: "read sample.go"})
+	d.event(agent.ToolDone{CallID: "ok", Summary: "3 lines", Counted: true, RetainedTokens: 24})
+	d.event(agent.ToolCall{Call: core.ToolCall{ID: "bad", Name: "read"}, Description: "read missing.go"})
 	d.event(agent.ToolDone{CallID: "bad", Summary: "file missing", IsError: true})
-	d.toolPair("✓ read  sample.go", "└ 3 lines · 24 tok")
-	d.toolPair("✗ read  missing.go", "└ file missing")
+	d.toolRow("✓ read  sample.go", "3 lines")
+	d.toolRow("✗ read  missing.go", "file missing")
+}
+
+func TestTranscriptFocusLeavesTabCompletionWithPrompt(t *testing.T) {
+	t.Parallel()
+	d := openUI(t)
+	d.event(agent.ToolCall{Call: core.ToolCall{ID: "one", Name: "read"}, Description: "read sample.go"})
+	d.event(agent.ToolCall{Call: core.ToolCall{ID: "two", Name: "read"}, Description: "read notes.md"})
+	d.typeText("/sta")
+	d.key(tea.KeyF6, 0)
+	d.key(tea.KeyTab, 0)
+	d.key(tea.KeyEnter, 0)
+	d.shows("notes.md", "pending")
+	d.hides("/sta", "sample.go")
+	d.key(tea.KeyEsc, 0)
+	d.key(tea.KeyEsc, 0)
+	d.key(tea.KeyTab, 0)
+	d.shows("› /stats ")
 }

@@ -4,7 +4,6 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"slices"
-	"strconv"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -66,23 +65,7 @@ func (a *approval) compactPanel(width, height int) ([]string, *tea.Cursor) {
 }
 
 func (a *approval) previewRows(width int) []string {
-	text := terminalText(a.preview)
-	if width == 1 {
-		// Spell out wide graphemes when the terminal cannot display them.
-		var narrow strings.Builder
-		for text != "" {
-			cluster, cells := ansi.FirstGraphemeCluster(text, ansi.GraphemeWidth)
-			if cells > width {
-				quoted := strconv.QuoteToASCII(cluster)
-				narrow.WriteString(quoted[1 : len(quoted)-1])
-			} else {
-				narrow.WriteString(cluster)
-			}
-			text = text[len(cluster):]
-		}
-		text = narrow.String()
-	}
-	return strings.Split(ansi.Hardwrap(text, width, true), "\n")
+	return wrapPreview(a.preview, width)
 }
 
 func (a *approval) previewRow(width int) string {
@@ -179,6 +162,7 @@ func (m *model) offerApproval(event agent.Ask) {
 	if !ok || turn.canceled || turn.approval != nil {
 		return
 	}
+	m.inspection = inspection{}
 	preview := approvalPreview(event.Call)
 	if strings.TrimSpace(preview) == "" {
 		preview = event.Call.Name + " " + event.Call.Arguments

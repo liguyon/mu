@@ -38,6 +38,7 @@ type model struct {
 	completion     completion
 	history        promptHistory
 	transcript     transcript
+	inspection     inspection
 	footer         footer
 	branchRevision int
 	width, height  int
@@ -124,6 +125,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	cmd := m.update(msg)
+	m.keepSelectionVisible()
 	if m.activityLabel() == "idle" {
 		m.activityClock = nil
 	} else if m.activityClock == nil {
@@ -241,6 +243,9 @@ func (m *model) onKey(key tea.KeyPressMsg) tea.Cmd {
 	if lookup, ok := m.interaction.(*modelCatalogLookup); ok && key.Keystroke() == "esc" {
 		m.dismissModelCatalog(lookup)
 		return m.refreshCompletion()
+	}
+	if m.onInspectionKey(key.Keystroke()) {
+		return nil
 	}
 	switch key.Keystroke() {
 	case "pgup":

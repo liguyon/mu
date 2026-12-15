@@ -149,7 +149,7 @@ func checkDelegatedBatch(t *testing.T, events []agent.Event, saved []*core.ToolR
 	for _, event := range events {
 		switch event := event.(type) {
 		case agent.ToolCall:
-			calls = append(calls, event.CallID)
+			calls = append(calls, event.Call.ID)
 		case agent.ToolDone:
 			completed = append(completed, event)
 		}

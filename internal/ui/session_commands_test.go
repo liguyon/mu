@@ -161,7 +161,7 @@ func TestSessionCommandResume(t *testing.T) {
 	d.shows("saved user message", "saved assistant reply", "warn: model changed",
 		"resume:", "resumed-model", "Wq 24.0K", "Tools: glob, read")
 	d.hides("current conversation", "old-model", "private raw output", "/resume")
-	d.toolPair("✗ read  note.txt", "interrupted before completion")
+	d.toolRow("✗ read  note.txt", "interrupted before completion")
 	if got := a.CurrentSession().ID; got != "second" {
 		t.Errorf("current session after accepting = %q, want second", got)
 	}

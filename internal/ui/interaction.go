@@ -93,6 +93,9 @@ func (m *model) interruptInteraction() {
 }
 
 func (m *model) routeInput(msg tea.Msg) tea.Cmd {
+	if m.inspection.selected != nil {
+		return nil
+	}
 	key, isKey := msg.(tea.KeyPressMsg)
 	paste, isPaste := msg.(tea.PasteMsg)
 	switch state := m.interaction.(type) {

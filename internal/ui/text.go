@@ -48,3 +48,23 @@ func actionChoices(width int, actions ...promptAction) string {
 	}
 	return keys.String()
 }
+
+func wrapPreview(text string, width int) []string {
+	text = terminalText(text)
+	if width == 1 {
+		// Spell out wide graphemes when the terminal cannot display them.
+		var narrow strings.Builder
+		for text != "" {
+			cluster, cells := ansi.FirstGraphemeCluster(text, ansi.GraphemeWidth)
+			if cells > width {
+				quoted := strconv.QuoteToASCII(cluster)
+				narrow.WriteString(quoted[1 : len(quoted)-1])
+			} else {
+				narrow.WriteString(cluster)
+			}
+			text = text[len(cluster):]
+		}
+		text = narrow.String()
+	}
+	return strings.Split(ansi.Hardwrap(text, width, true), "\n")
+}
