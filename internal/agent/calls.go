@@ -259,7 +259,10 @@ func displayOutcome(output core.ToolOutput, preview ctxmgr.Preview) string {
 	case output.Kind == core.ToolOutputFileRead && preview.Marker != "":
 		return "partial read"
 	case output.Kind == core.ToolOutputCommand || output.IsError || output.OverwritePath != "":
-		outcome := strings.Join(strings.Fields(output.Summary), " ")
+		outcome := output.Display
+		if outcome == "" {
+			outcome = strings.Join(strings.Fields(output.Summary), " ")
+		}
 		if output.OverwritePath != "" {
 			outcome = strings.Replace(outcome, "Overwrite file", "Overwrote file", 1)
 		}

@@ -25,15 +25,17 @@ func (r *Runner) runFile(name, requestedPath string, args arguments) core.ToolOu
 	path := requestedPath
 	if name == readTool && isArtifact(path) {
 		if r.resolver == nil {
-			return failure(label + " failed because artifact lookup is disabled. Use a workspace path.")
+			return fileCallFailure(label, "artifact lookup is disabled. Use a workspace path.")
 		}
 		path = r.resolver.ArtifactPath(path[1:])
 		if path == "" {
-			return failure(label + " failed because the artifact could not be resolved. Use an existing artifact.")
+			return fileCallFailure(label, "the artifact could not be resolved. Use an existing artifact.")
 		}
 	}
 	if r.rootErr != nil {
-		return failure(fmt.Sprintf("%s failed because the workspace path is invalid (%v). Set a valid workspace root.", label, r.rootErr))
+		output := fileCallFailure(label, fmt.Sprintf("the workspace path is invalid (%v). Set a valid workspace root.", r.rootErr))
+		output.Display = "the workspace path is invalid. Set a valid workspace root."
+		return output
 	}
 	relative, err := workspacePath(r.root, path)
 	if err != nil {
@@ -41,7 +43,9 @@ func (r *Runner) runFile(name, requestedPath string, args arguments) core.ToolOu
 	}
 	root, err := os.OpenRoot(r.root)
 	if err != nil {
-		return failure(fmt.Sprintf("%s failed because the workspace could not be opened (%v). Check the workspace root.", label, err))
+		output := fileCallFailure(label, fmt.Sprintf("the workspace could not be opened (%v). Check the workspace root.", err))
+		output.Display = "the workspace could not be opened. Check the workspace root."
+		return output
 	}
 	defer root.Close() //nolint:errcheck // Root.Close always returns nil.
 
@@ -73,26 +77,30 @@ func (r *Runner) runFile(name, requestedPath string, args arguments) core.ToolOu
 func (r *Runner) runSkillAlias(toolName, alias string, args arguments) core.ToolOutput {
 	label := toolName + " " + alias
 	if toolName != readTool {
-		return argumentFailure(label, readOnlySkillAlias(alias))
+		output := argumentFailure(label, readOnlySkillAlias(alias))
+		output.Display = "skill alias is read-only. Use a workspace file path to change a skill."
+		return output
 	}
 	name, resource, hasResource := strings.Cut(strings.TrimPrefix(alias, skillPrefix), "/")
 	if name == "." || !filepath.IsLocal(name) || strings.ContainsAny(name, "/\\\x00") {
-		return failure(label + " failed because the skill name is invalid. Use skill:<name> or skill:<name>/<path>.")
+		return fileCallFailure(label, "the skill name is invalid. Use skill:<name> or skill:<name>/<path>.")
 	}
 	if hasResource && resource == "" {
-		return argumentFailure(label, errors.New("skill resource path is empty. Use skill:<name>/<path>"))
+		return fileCallFailure(label, "skill resource path is empty. Use skill:<name>/<path>.")
 	}
 	resolver, ok := r.resolver.(skillResolver)
 	if !ok {
-		return failure(label + " failed because skill lookup is disabled. Use a workspace path.")
+		return fileCallFailure(label, "skill lookup is disabled. Use a workspace path.")
 	}
 	start, end, err := readBounds(args)
 	if err != nil {
-		return argumentFailure(label, err)
+		return fileCallFailure(label, fmt.Sprintf("%v.", err))
 	}
 	directory, body, err := resolver.ReadSkill(name, resource)
 	if err != nil {
-		return failure(fmt.Sprintf("%s failed because %v. Check the skill name and its SKILL.md.", label, err))
+		output := fileCallFailure(label, fmt.Sprintf("%v. Check the skill name and its SKILL.md.", err))
+		output.Display = "the skill could not be read. Check the skill name and its SKILL.md."
+		return output
 	}
 	var header string
 	if !hasResource {
@@ -255,6 +263,12 @@ var (
 	errDirectory     = errors.New("path is a directory")
 )
 
+func fileCallFailure(label, reason string) core.ToolOutput {
+	output := failure(label + " failed because " + reason)
+	output.Display = oneLine(reason)
+	return output
+}
+
 func fileFailure(label string, err error) core.ToolOutput {
 	var reason, next string
 	switch {
@@ -269,15 +283,20 @@ func fileFailure(label string, err error) core.ToolOutput {
 	case errors.Is(err, errLinkLoop):
 		reason, next = errLinkLoop.Error(), "Use a direct path to the file"
 	default:
-		reason, next = err.Error(), "Check the path and its permissions inside the workspace"
+		next = "Check the path and its permissions inside the workspace"
+		output := fileCallFailure(label, err.Error()+". "+next+".")
+		if pathErr, ok := errors.AsType[*os.PathError](err); ok {
+			output.Display = oneLine(fmt.Sprintf("%s: %v. %s.", pathErr.Op, pathErr.Err, next))
+		}
+		return output
 	}
-	return failure(fmt.Sprintf("%s failed because %s. %s.", label, reason, next))
+	return fileCallFailure(label, reason+". "+next+".")
 }
 
 func readFile(root *os.Root, label, relative, resolved string, args arguments, workspace bool) core.ToolOutput {
 	start, end, err := readBounds(args)
 	if err != nil {
-		return argumentFailure(label, err)
+		return fileCallFailure(label, fmt.Sprintf("%v.", err))
 	}
 	content, err := root.ReadFile(resolved)
 	if err != nil {
@@ -326,7 +345,7 @@ func renderRead(label, relative, header, content string, start, end int64) core.
 		if header != "" {
 			source = "the skill body"
 		}
-		return failure(fmt.Sprintf("%s failed because %s has %s. Choose a start_line within %s, or omit it.", label, source, lineCount(line), source))
+		return fileCallFailure(label, fmt.Sprintf("%s has %s. Choose a start_line within %s, or omit it.", source, lineCount(line), source))
 	}
 	// Clipped skill reads are retrieved from the stored result.
 	if relative == "" {
@@ -348,14 +367,14 @@ func lineCount(count int) string {
 func editFile(root *os.Root, label, path string, mode os.FileMode, args arguments) core.ToolOutput {
 	old, err := args.text(oldStringArg)
 	if err != nil {
-		return argumentFailure(label, err)
+		return fileCallFailure(label, fmt.Sprintf("%v.", err))
 	}
 	if old == "" {
-		return failure(label + " failed because old_string is empty. Provide a nonempty old_string.")
+		return fileCallFailure(label, "old_string is empty. Provide a nonempty old_string.")
 	}
 	replacement, err := args.text(newStringArg)
 	if err != nil {
-		return argumentFailure(label, err)
+		return fileCallFailure(label, fmt.Sprintf("%v.", err))
 	}
 	data, err := root.ReadFile(path)
 	if err != nil {
@@ -374,14 +393,16 @@ func editFile(root *os.Root, label, path string, mode os.FileMode, args argument
 	}
 	switch len(lines) {
 	case 0:
-		return failure(label + " failed because old_string does not match. Copy the exact text from the file.")
+		return fileCallFailure(label, "old_string does not match. Copy the exact text from the file.")
 	case 1:
 		updated := content[:first] + replacement + content[end:]
 		if err := replaceFile(root, path, updated, mode.Perm()); err != nil {
 			return fileFailure(label, err)
 		}
 	default:
-		return failure(fmt.Sprintf("%s failed because old_string matches %d places (lines %s). Add surrounding lines to make it unique.", label, len(lines), strings.Join(lines, ", ")))
+		output := fileCallFailure(label, fmt.Sprintf("old_string matches %d places (lines %s). Add surrounding lines to make it unique.", len(lines), strings.Join(lines, ", ")))
+		output.Display = fmt.Sprintf("old_string matches %d places. Add surrounding lines to make it unique.", len(lines))
+		return output
 	}
 	added, removed := 0, 0
 	for range strings.Lines(replacement) {
@@ -422,7 +443,7 @@ func matchLines(content, old string) (int, []string) {
 func writeFile(root *os.Root, label, path string, info os.FileInfo, args arguments) core.ToolOutput {
 	content, err := args.text(contentArg)
 	if err != nil {
-		return argumentFailure(label, err)
+		return fileCallFailure(label, fmt.Sprintf("%v.", err))
 	}
 	mode := os.FileMode(0o600)
 	action := "Created"

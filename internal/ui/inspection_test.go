@@ -172,3 +172,28 @@ func TestToolViewportOffsets(t *testing.T) {
 		t.Fatalf("hidden calls added rows or gaps: %v", tr.visibleRows(tr.total))
 	}
 }
+
+func TestLongToolTargetKeepsFailureVisible(t *testing.T) {
+	t.Parallel()
+	const width = 52
+	path := "missing-" + strings.Repeat("a", 160)
+	call := core.ToolCall{ID: "read", Name: "read"}
+	const summary = "the file does not exist."
+	tokens := 25
+	live := transcript{width: width}
+	live.recordCall(call, "read "+path)
+	liveCall := live.calls[call.ID]
+	live.recordResult(agent.ToolDone{CallID: call.ID, Summary: summary, IsError: true, Counted: true, RetainedTokens: tokens, ArtifactID: "a1"})
+	saved := transcript{width: width}
+	saved.recordCall(call, "read "+path)
+	savedCall := saved.calls[call.ID]
+	saved.replayResult(&core.ToolResult{CallID: call.ID, Display: summary, IsError: true, RetainedTokens: &tokens, ArtifactID: "a1"}, nil)
+
+	for _, row := range []*block{liveCall, savedCall} {
+		header, result := row.toolLines(width)
+		if !strings.HasPrefix(header, "    ✗ read  missing-") || !strings.HasSuffix(header, "…") ||
+			result != "        └ the file does not exist. · 25 tok → @a1" {
+			t.Errorf("tool rows = %q, %q", header, result)
+		}
+	}
+}

@@ -17,6 +17,7 @@ type ToolOutput struct {
 	Raw           string
 	Kind          ToolOutputKind
 	Summary       string
+	Display       string // Optional transcript summary when it differs from Summary.
 	FilePath      string // Workspace-relative retrieval path for a file read.
 	OverwritePath string // Destination of a successful write that replaced a file.
 	FirstLine     int    // One-based source line for a file read.

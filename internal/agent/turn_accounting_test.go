@@ -287,3 +287,41 @@ func checkReplayedTraces(t *testing.T, log *session.Session, kind string, live [
 		t.Errorf("replayed %s traces = %v, want live traces %v", kind, replayed, live)
 	}
 }
+
+func TestLongFileFailureDisplay(t *testing.T) {
+	t.Parallel()
+	directory := strings.Repeat("missing-", 22)
+	path := directory + "/note.txt"
+	calls := []core.ToolCall{
+		{ID: "read", Name: "read", Arguments: fmt.Sprintf(`{"path":%q}`, path)},
+		{ID: "edit", Name: "edit", Arguments: fmt.Sprintf(`{"path":%q,"old_string":"before","new_string":"after"}`, path)},
+		{ID: "write", Name: "write", Arguments: fmt.Sprintf(`{"path":%q,"content":"after"}`, path)},
+	}
+	model := &scriptedModel{steps: []modelStep{reply("", calls...), reply("Done")}}
+	f := newFixture(t, model, 2)
+	submit(t, f.agent, agent.Input{Text: "Try the missing paths"})
+	transcript := collectTurn(t, f, calls...)
+	checkStop(t, f, transcript.done, agent.ModelFinished, "model finished")
+	saved := results(reopenSession(t, f.log))
+	if len(saved) != len(calls) || len(transcript.tools) != 2*len(calls) {
+		t.Fatalf("got %d saved results and %d live tool events", len(saved), len(transcript.tools))
+	}
+
+	for i, want := range []string{
+		"the file does not exist. Check the path.",
+		"the file does not exist. Check the path.",
+		"parent directory does not exist. Create the directory first.",
+	} {
+		result := saved[i]
+		done, ok := transcript.tools[2*i+1].(agent.ToolDone)
+		if !ok || !done.IsError || done.Summary != want || done.ArtifactID == "" || !done.Counted {
+			t.Errorf("%s live result = %#v, want %q with error metadata", calls[i].Name, transcript.tools[2*i+1], want)
+		}
+		if result.Display != want || result.ArtifactID != done.ArtifactID || result.RetainedTokens == nil ||
+			*result.RetainedTokens != done.RetainedTokens {
+			t.Errorf("%s saved result = %#v, want live display and metadata", calls[i].Name, result)
+		}
+		checkSummaryParts(t, result.Text, path, want)
+		checkSummaryParts(t, result.Summary, path, want)
+	}
+}
