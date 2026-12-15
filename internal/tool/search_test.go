@@ -35,6 +35,7 @@ func TestGlob(t *testing.T) {
 	}{
 		{name: "default", args: map[string]any{}, raw: "docs/a.md\ndocs/sub/b.txt\ndocs/z.txt\ntop.txt\n", summary: "4 files"},
 		{name: "directory", args: map[string]any{pathArg: "./docs"}, raw: "docs/a.md\ndocs/sub/b.txt\ndocs/z.txt\n", summary: "3 files"},
+		{name: "root pattern", args: map[string]any{patternArg: "*.txt"}, raw: "top.txt\n", summary: "1 file"},
 		{name: "pattern", args: map[string]any{patternArg: "docs/*.txt"}, raw: "docs/z.txt\n", summary: "1 file"},
 		{
 			name: "pattern relative to absolute directory",
@@ -48,6 +49,39 @@ func TestGlob(t *testing.T) {
 			checkSearchResult(t, tool.New(root, nil), globTool, tc.args, tc.raw, tc.summary)
 		})
 	}
+}
+
+func TestGlobRecursive(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	putSearchFiles(t, root, map[string]string{
+		"SKILL.md": "", "internal/SKILL.md": "", "internal/sub/deep/SKILL.md": "",
+		"internal/sub/file-extra.md": "", "file.md": "", "file*.md": "",
+	})
+	runner := tool.New(root, nil)
+	allSkills := "SKILL.md\ninternal/SKILL.md\ninternal/sub/deep/SKILL.md\n"
+	internalFiles := "internal/SKILL.md\ninternal/sub/deep/SKILL.md\ninternal/sub/file-extra.md\n"
+	checkSearchResult(t, runner, globTool, map[string]any{patternArg: "**/SKILL.md"}, allSkills, "3 files")
+	checkSearchResult(t, runner, globTool, map[string]any{patternArg: "**/**/SKILL.md"}, allSkills, "3 files")
+	checkSearchResult(t, runner, globTool, map[string]any{patternArg: "**/internal/**"}, internalFiles, "3 files")
+	checkSearchResult(t, runner, globTool, map[string]any{patternArg: "**/SKILL.md", pathArg: "internal"},
+		"internal/SKILL.md\ninternal/sub/deep/SKILL.md\n", "2 files")
+	checkSearchResult(t, runner, globTool, map[string]any{patternArg: "**"},
+		"SKILL.md\nfile*.md\nfile.md\n"+internalFiles, "6 files")
+	checkSearchResult(t, runner, globTool, map[string]any{patternArg: "internal/**"}, internalFiles, "3 files")
+	checkSearchResult(t, runner, globTool, map[string]any{patternArg: "file**.md"}, "file*.md\nfile.md\n", "2 files")
+	checkSearchResult(t, runner, globTool, map[string]any{patternArg: `file\*.md`}, "file*.md\n", "1 file")
+	checkSearchResult(t, runner, globTool, map[string]any{patternArg: `**/file\*.md`}, "file*.md\n", "1 file")
+	checkSearchResult(t, runner, globTool, map[string]any{patternArg: `[x/**/S]KILL.md`}, "SKILL.md\n", "1 file")
+	checkSearchResult(t, runner, globTool, map[string]any{patternArg: `**/[/S]KILL.md`}, allSkills, "3 files")
+
+	for _, pattern := range []string{"**/[", "**/file*[", "file*[/x]/**/bad*["} {
+		checkSearchError(t, runner, globTool, map[string]any{patternArg: pattern}, "pattern is invalid", "provide")
+	}
+
+	fileRoot := t.TempDir()
+	putFile(t, filepath.Join(fileRoot, "internal"), "")
+	checkSearchResult(t, tool.New(fileRoot, nil), globTool, map[string]any{patternArg: "internal/**"}, "", "0 files")
 }
 
 func TestGrep(t *testing.T) {

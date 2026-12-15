@@ -35,7 +35,7 @@ func (r *Runner) runSearch(ctx context.Context, name string, args arguments) cor
 	if ctx.Err() != nil {
 		return searchFailure(name, ctx.Err())
 	}
-	pattern, expression, err := searchPattern(name, args)
+	match, expression, err := searchPattern(name, args)
 	if err != nil {
 		return argumentFailure(name, err)
 	}
@@ -43,7 +43,7 @@ func (r *Runner) runSearch(ctx context.Context, name string, args arguments) cor
 	if err != nil {
 		return argumentFailure(name, err)
 	}
-	output, err := r.searchWorkspace(ctx, path, pattern, expression)
+	output, err := r.searchWorkspace(ctx, path, match, expression)
 	if ctx.Err() != nil {
 		err = ctx.Err()
 	}
@@ -53,28 +53,29 @@ func (r *Runner) runSearch(ctx context.Context, name string, args arguments) cor
 	return output
 }
 
-func searchPattern(name string, args arguments) (string, *regexp.Regexp, error) {
+func searchPattern(name string, args arguments) (globMatcher, *regexp.Regexp, error) {
 	if _, ok := args[patternArg]; !ok && name == globTool {
-		return "", nil, nil
+		return nil, nil, nil
 	}
 	pattern, err := args.text(patternArg)
 	if err != nil {
-		return "", nil, err
+		return nil, nil, err
 	}
 	if pattern == "" {
-		return "", nil, errors.New("pattern is empty. Provide a nonempty pattern")
+		return nil, nil, errors.New("pattern is empty. Provide a nonempty pattern")
 	}
 	if name == grepTool {
-		expression, err := regexp.Compile(pattern)
-		if err != nil {
-			return "", nil, errors.New("pattern is invalid. Provide a valid Go regular expression")
+		expression, compileErr := regexp.Compile(pattern)
+		if compileErr != nil {
+			return nil, nil, errors.New("pattern is invalid. Provide a valid Go regular expression")
 		}
-		return pattern, expression, nil
+		return nil, expression, nil
 	}
-	if _, err := filepath.Match(pattern, ""); err != nil {
-		return "", nil, errors.New("pattern is invalid. Provide a valid Go filepath.Match pattern")
+	match, err := prepareGlob(pattern)
+	if err != nil {
+		return nil, nil, errors.New("pattern is invalid. Provide a valid Go filepath.Match pattern")
 	}
-	return pattern, nil, nil
+	return match, nil, nil
 }
 
 func searchDirectoryArg(args arguments) (string, error) {
@@ -88,7 +89,7 @@ func searchDirectoryArg(args arguments) (string, error) {
 	return path, err
 }
 
-func (r *Runner) searchWorkspace(ctx context.Context, path, pattern string, expression *regexp.Regexp) (core.ToolOutput, error) {
+func (r *Runner) searchWorkspace(ctx context.Context, path string, match globMatcher, expression *regexp.Regexp) (core.ToolOutput, error) {
 	if r.rootErr != nil {
 		return core.ToolOutput{}, r.rootErr
 	}
@@ -113,7 +114,7 @@ func (r *Runner) searchWorkspace(ctx context.Context, path, pattern string, expr
 	if expression != nil {
 		return grepFiles(ctx, root, files, expression)
 	}
-	return globFiles(ctx, directory, files, pattern)
+	return globFiles(ctx, directory, files, match)
 }
 
 func searchFailure(name string, err error) core.ToolOutput {
@@ -137,19 +138,19 @@ func searchFailure(name string, err error) core.ToolOutput {
 	return failure(fmt.Sprintf("%s failed because %s. %s.", name, reason, next))
 }
 
-func globFiles(ctx context.Context, directory string, files []string, pattern string) (core.ToolOutput, error) {
+func globFiles(ctx context.Context, directory string, files []string, match globMatcher) (core.ToolOutput, error) {
 	var output strings.Builder
 	count := 0
 	for _, path := range files {
 		if err := ctx.Err(); err != nil {
 			return core.ToolOutput{}, err
 		}
-		if pattern != "" {
+		if match != nil {
 			relative := path
 			if directory != "." {
 				relative = strings.TrimPrefix(path, directory+string(filepath.Separator))
 			}
-			matches, err := filepath.Match(pattern, relative)
+			matches, err := match(relative)
 			if err != nil {
 				return core.ToolOutput{}, err
 			}

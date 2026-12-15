@@ -45,7 +45,7 @@ func builtins() []catalogEntry {
 			pathArg:    directory,
 		}), handler: (*Runner).runSearch},
 		{schema: schema(globTool, "List workspace files. Omit pattern to list files at any depth.", []string{}, map[string]property{
-			patternArg: {jsonString, "Go filepath.Match pattern relative to the selected directory. * and ** both stay within one path segment."},
+			patternArg: {jsonString, "Pattern relative to the selected directory. A whole ** segment matches across directories. Use **/SKILL.md to find SKILL.md at any depth or internal/** to list files under internal. Other segments use Go filepath.Match syntax."},
 			pathArg:    directory,
 		}), handler: (*Runner).runSearch},
 	}
