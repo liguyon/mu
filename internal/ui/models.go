@@ -190,7 +190,7 @@ func (m *model) finishModelSwitch(result modelSwitchResult) {
 	result.owner.cancel()
 	m.interaction, m.modelStatus = editing{}, ""
 	if result.outcome.Committed {
-		m.applySession(newSession, result.outcome.View, result.outcome.HeadReport)
+		m.applySession(result.outcome.View, result.outcome.HeadReport, false)
 	}
 	switch {
 	case !result.outcome.Committed && (result.owner.canceled || errors.Is(result.err, context.Canceled)):

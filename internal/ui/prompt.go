@@ -111,6 +111,12 @@ func (m *model) submitReady(input, trimmed string) tea.Cmd {
 		return m.startNewSession(args)
 	case "fold":
 		return m.startFold(args)
+	case "fork":
+		if args != "" {
+			m.transcript.warn(errors.New("usage: /fork"))
+			return nil
+		}
+		return m.startForkPicker()
 	}
 	if name, args, ok := splitSkillInvocation(input); ok {
 		return m.loadSkill(&skillInvocation{input: input, name: name, args: args})

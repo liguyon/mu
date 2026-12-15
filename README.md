@@ -41,7 +41,12 @@ workspace. Run it without arguments for the terminal UI, or use
 line. See `mu run --help` for the output and approval behavior.
 
 In the terminal UI, use `/new` to start fresh or `/resume` to open an
-existing session.
+existing session. While idle, use `/fork` to select a user message and
+start a new session containing only the history before that message.
+The fork opens with an empty composer. Use `/resume` to return to the
+original session with its full history. The fork uses the current
+workspace and leaves prior file changes, Git changes, and external
+effects in place.
 
 Unbounded Go file reads that exceed the per-result token cap return a
 declaration outline with source line ranges. Set `start_line` and `end_line`

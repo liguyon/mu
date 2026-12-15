@@ -70,6 +70,9 @@ func (m *model) promptHeight(width, limit int) int {
 	if p, ok := m.interaction.(*sessionPicker); ok {
 		return p.height(limit)
 	}
+	if p, ok := m.interaction.(*forkPicker); ok {
+		return min(len(p.messages)+1, limit)
+	}
 	if m.activeApproval() != nil {
 		return min(3, limit)
 	}
@@ -150,6 +153,9 @@ func (m *model) prompt(width, height int) ([]string, *tea.Cursor) {
 		return c.rows(width, height), nil
 	}
 	if p, ok := m.interaction.(*sessionPicker); ok {
+		return p.rows(width, height), nil
+	}
+	if p, ok := m.interaction.(*forkPicker); ok {
 		return p.rows(width, height), nil
 	}
 	if a := m.activeApproval(); a != nil {

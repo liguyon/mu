@@ -373,14 +373,31 @@ func TestLifecycleFork(t *testing.T) {
 	original := lifecycleLog(t, sourceDir)
 	drainLifecycleRequests(requests)
 
-	fork, err := a.Fork(t.Context(), sourceID, 4)
-	if err != nil || !fork.Committed {
-		t.Fatalf("fork = %+v, %v", fork, err)
+	m, _ := ui.New(a, ui.FooterInfo{}, nil).Update(tea.WindowSizeMsg{Width: 160, Height: 40})
+	driver := slashSkillFixture{t: t, a: a, m: m}
+	driver.submit("/fork")
+	if view := driver.m.View().Content; !strings.Contains(view, "› Turn 2 · second request") ||
+		!strings.Contains(view, "Turn 1 · first request") {
+		t.Fatalf("fork picker lost the recorded prompts: %q", view)
 	}
-	forkDir := filepath.Join(filepath.Dir(sourceDir), fork.View.ID)
+	cmd := driver.key(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if cmd == nil {
+		t.Fatal("fork picker did not schedule a fork")
+	}
+	driver.applyCommand(runSlashCommand(cmd))
+	fork := a.CurrentSession()
+	if fork.ID == sourceID {
+		t.Fatalf("/fork kept the source active: %q", driver.m.View().Content)
+	}
+	forkDir := filepath.Join(filepath.Dir(sourceDir), fork.ID)
+	provenance := "Forked from session " + sourceID + " before turn 2"
 	checkLifecycleLock(t, sourceDir, false)
 	checkLifecycleLock(t, forkDir, true)
-	checkForkTrace(t, fork.View.Events, 4, "Forked from session "+sourceID+" before turn 2")
+	checkForkTrace(t, fork.Events, 4, provenance)
+	checkLifecycleForkView(t, &driver, provenance)
+	if len(requests) != 0 || lifecycleLog(t, sourceDir) != original || len(lifecycleSessions(t, workspace)) != 2 {
+		t.Fatal("fork contacted the model, modified the source, or published the wrong number of sessions")
+	}
 	if resolved := runtime.resolver.ArtifactPath(artifact); resolved != filepath.Join(forkDir, "artifacts", artifact) {
 		t.Fatalf("artifact resolves to %q outside fork %q", resolved, forkDir)
 	}
@@ -391,29 +408,46 @@ func TestLifecycleFork(t *testing.T) {
 		t.Fatalf("read @%s in fork = %+v", artifact, read)
 	}
 
-	nested, err := a.Fork(t.Context(), fork.View.ID, 2)
+	resumeLifecycleSession(t, &driver, sourceID)
+	checkLifecycleLock(t, forkDir, false)
+	checkLifecycleLock(t, sourceDir, true)
+	if resumed := lifecycleLog(t, sourceDir); !strings.HasPrefix(resumed, original) || a.CurrentSession().ID != sourceID {
+		t.Fatal("original session did not resume with its full log")
+	}
+	for _, text := range []string{"first request", "first answer", "second request", "second answer"} {
+		if !strings.Contains(driver.m.View().Content, text) {
+			t.Errorf("resumed source transcript is missing %q", text)
+		}
+	}
+	resumeLifecycleSession(t, &driver, fork.ID)
+	if a.CurrentSession().ID != fork.ID {
+		t.Fatal("could not reopen the fork through /resume")
+	}
+	checkLifecycleForkView(t, &driver, provenance)
+	drainLifecycleRequests(requests)
+
+	nested, err := a.Fork(t.Context(), fork.ID, 2)
 	if err != nil || !nested.Committed {
 		t.Fatalf("nested fork = %+v, %v", nested, err)
 	}
-	checkForkTrace(t, nested.View.Events, 2, "Forked from session "+fork.View.ID+" before turn 1")
+	checkForkTrace(t, nested.View.Events, 2, "Forked from session "+fork.ID+" before turn 1")
 	if !reflect.DeepEqual(nested.View.Events[1], &core.Trace{Kind: "setup", Text: "record before the first prompt"}) {
 		t.Fatalf("nested fork setup = %#v", nested.View.Events[1])
 	}
 	nestedDir := filepath.Join(filepath.Dir(sourceDir), nested.View.ID)
 	checkLifecycleLock(t, forkDir, false)
 	checkLifecycleLock(t, nestedDir, true)
-	if len(requests) != 0 || lifecycleLog(t, sourceDir) != original || len(lifecycleSessions(t, workspace)) != 3 {
-		t.Fatal("fork contacted the model, modified the source, or published the wrong number of sessions")
+	if len(requests) != 0 || len(lifecycleSessions(t, workspace)) != 3 {
+		t.Fatal("nested fork contacted the model or published the wrong number of sessions")
 	}
+}
 
-	ask, result := beginLifecycleConfirmation(t, a, func() (agent.SessionOutcome, error) {
-		return a.Resume(t.Context(), sourceID)
-	})
-	endLifecycleConfirmation(t, a, ask, result, true)
-	checkLifecycleLock(t, nestedDir, false)
-	checkLifecycleLock(t, sourceDir, true)
-	if resumed := lifecycleLog(t, sourceDir); !strings.HasPrefix(resumed, original) || a.CurrentSession().ID != sourceID {
-		t.Fatal("original session did not resume with its full log")
+func checkLifecycleForkView(t *testing.T, driver *slashSkillFixture, provenance string) {
+	t.Helper()
+	view := driver.m.View().Content
+	if !strings.Contains(view, "first request") || !strings.Contains(view, "first answer") ||
+		!strings.Contains(view, provenance) || strings.Contains(view, "second request") || strings.Contains(view, "second answer") {
+		t.Fatalf("fork transcript does not match the retained prefix: %q", view)
 	}
 }
 

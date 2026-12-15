@@ -192,6 +192,8 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 		return m.routeInput(msg)
 	case sessionPickerResult:
 		m.finishSessionPicker(msg)
+	case forkPickerResult:
+		m.finishForkPicker(msg)
 	case sessionCommandResult:
 		m.finishSession(msg)
 	case statsCommandResult:

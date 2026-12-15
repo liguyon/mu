@@ -74,7 +74,7 @@ func (m *model) interruptInteraction() {
 	case *turnAdmission:
 		state.cancel()
 		m.interaction = editing{}
-	case *sessionPicker:
+	case *sessionPicker, *forkPicker:
 		m.interaction = editing{}
 	case *runningTurn:
 		if !state.canceled {
@@ -97,19 +97,7 @@ func (m *model) routeInput(msg tea.Msg) tea.Cmd {
 	paste, isPaste := msg.(tea.PasteMsg)
 	switch state := m.interaction.(type) {
 	case editing, *modelCatalogLookup, *modelSwitch, *turnAdmission:
-		var cmd tea.Cmd
-		if isKey {
-			cmd = m.onInputKey(key)
-		} else if isPaste {
-			m.pastePrompt(paste.Content)
-		}
-		if op, ok := state.(*turnAdmission); ok {
-			op.observeDraft(m.input.text)
-		}
-		if cmd == nil && m.isEditing() {
-			return m.refreshCompletion()
-		}
-		return cmd
+		return m.routeEditingInput(msg)
 	case *runningTurn:
 		if a := state.approval; a != nil {
 			if isKey {
@@ -122,10 +110,32 @@ func (m *model) routeInput(msg tea.Msg) tea.Cmd {
 		if isKey {
 			return m.onPickerKey(state, key)
 		}
+	case *forkPicker:
+		if isKey {
+			return m.onForkPickerKey(state, key)
+		}
 	case *runningOperation:
 		if isKey {
 			state.onKey(key)
 		}
 	}
 	return nil
+}
+
+func (m *model) routeEditingInput(msg tea.Msg) tea.Cmd {
+	admission, admitting := m.interaction.(*turnAdmission)
+	var cmd tea.Cmd
+	switch msg := msg.(type) {
+	case tea.KeyPressMsg:
+		cmd = m.onInputKey(msg)
+	case tea.PasteMsg:
+		m.pastePrompt(msg.Content)
+	}
+	if admitting {
+		admission.observeDraft(m.input.text)
+	}
+	if cmd == nil && m.isEditing() {
+		return m.refreshCompletion()
+	}
+	return cmd
 }

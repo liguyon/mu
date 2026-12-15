@@ -203,6 +203,151 @@ func TestSessionPickerEscapesPersistedText(t *testing.T) {
 	d.shows(`preview\t\r…`)
 }
 
+func TestForkPicker(t *testing.T) {
+	t.Parallel()
+	d, a := openSessionUI(t)
+	a.current.Events = []core.Event{
+		&core.SessionStart{},
+		&core.User{Text: "duplicate"},
+		&core.Assistant{Content: "answer"},
+		(*core.User)(nil),
+		&core.User{Text: "duplicate"},
+		&core.Trace{Kind: "info", Text: "trace"},
+		&core.User{Display: "/guide\t\x1b[2J\u009b漢漢漢\nsecond line", Text: "expanded skill body"},
+	}
+	d.openForkPicker()
+	d.shows("Fork before this message", `› Turn 3 · /guide\t\x1b[2J\u009b漢漢漢`, "Turn 2 · duplicate", "Turn 1 · duplicate")
+	d.hides("second line", "expanded skill body", "\x1b[2J")
+	view := d.model.View().Content
+	if strings.Index(view, "Turn 3") >= strings.Index(view, "Turn 2") ||
+		strings.Index(view, "Turn 2") >= strings.Index(view, "Turn 1") {
+		t.Errorf("fork rows are out of order in %q", view)
+	}
+
+	d.model, _ = d.model.Update(tea.WindowSizeMsg{Width: 20, Height: 1})
+	d.shows("› Turn 3 · /guide…")
+	d.hides("Fork before", "Turn 2")
+	d.key(tea.KeyUp, 0)
+	d.shows("› Turn 3")
+	d.key(tea.KeyDown, 0)
+	d.shows("› Turn 2 · duplic…")
+	d.key(tea.KeyDown, 0)
+	d.key(tea.KeyDown, 0)
+	d.shows("› Turn 1 · duplic…")
+	d.key(tea.KeyUp, 0)
+	d.model, _ = d.model.Update(tea.WindowSizeMsg{Width: 100, Height: 4})
+	d.shows("Fork before this message", "› Turn 2 · duplicate")
+
+	a.current.ID = "changed after snapshot"
+	a.fork = func(_ context.Context, id string, index int) (agent.SessionOutcome, error) {
+		if id != "original" || index != 4 {
+			t.Errorf("Fork(%q, %d), want Fork(original, 4)", id, index)
+		}
+		return agent.SessionOutcome{}, nil
+	}
+	d.runSessionCommand(d.key(tea.KeyEnter, 0))
+	d.hides("Fork before this message")
+}
+
+func TestForkCommandDismissal(t *testing.T) {
+	t.Parallel()
+	d, a := openSessionUI(t)
+	d.typeText("/fork extra")
+	if cmd := d.key(tea.KeyEnter, 0); cmd != nil {
+		t.Fatal("fork with an argument scheduled a command")
+	}
+	d.shows("warn: usage: /fork")
+	d.key('c', tea.ModCtrl)
+	d.openForkPicker()
+	d.shows("No user messages to fork before.")
+	d.hides("Fork before this message")
+
+	a.current.Events = []core.Event{&core.User{Text: "fork candidate"}}
+	for _, key := range []tea.KeyPressMsg{{Code: tea.KeyEscape}, {Code: 'c', Mod: tea.ModCtrl}} {
+		d.openForkPicker()
+		d.shows("fork candidate")
+		d.key(key.Code, key.Mod)
+		d.hides("fork candidate")
+		if d.model.View().Cursor == nil || d.agent.interrupts != 0 {
+			t.Fatal("dismissing the picker did not restore editing or interrupted the agent")
+		}
+	}
+	d.typeText("start a turn")
+	d.key(tea.KeyEnter, 0)
+	d.typeText("/fork")
+	if cmd := d.key(tea.KeyEnter, 0); cmd != nil || len(a.inputs) != 1 {
+		t.Fatal("fork was processed during a turn")
+	}
+	d.hides("fork candidate")
+}
+
+func TestForkSessionOutcome(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		err                                 error
+		name                                string
+		committed, cancelBefore, cancelLate bool
+	}{
+		{name: "committed", committed: true},
+		{name: "failed", err: errors.New("publication failed")},
+		{name: "cleanup error", committed: true, err: errors.New("closing source failed")},
+		{name: "canceled before publication", err: context.Canceled, cancelBefore: true},
+		{name: "canceled after publication", committed: true, cancelLate: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			d, a := openSessionUI(t)
+			d.typeText("source transcript")
+			d.key(tea.KeyEnter, 0)
+			d.event(agent.Done{Reason: agent.ModelFinished})
+			a.current.Events = []core.Event{&core.User{Text: "retained"}, &core.User{Text: "source transcript"}}
+			const provenance = "Forked from session original before turn 2"
+			a.fork = func(ctx context.Context, id string, index int) (agent.SessionOutcome, error) {
+				if id != "original" || index != 1 {
+					t.Errorf("default selection forked before %q event %d", id, index)
+				}
+				if tc.cancelBefore {
+					return agent.SessionOutcome{}, ctx.Err()
+				}
+				if !tc.committed {
+					return agent.SessionOutcome{}, tc.err
+				}
+				a.current = agent.SessionView{ID: "forked", Model: "fork-model", Wq: 32768, ToolNames: []string{"read"},
+					Events: []core.Event{a.current.Events[0], &core.Trace{Kind: "fork", Text: provenance}}}
+				return agent.SessionOutcome{Committed: true, View: a.current}, tc.err
+			}
+			d.openForkPicker()
+			cmd := d.key(tea.KeyEnter, 0)
+			if tc.cancelBefore {
+				d.key('c', tea.ModCtrl)
+			}
+			result := runCommand(t, cmd)
+			if tc.cancelLate {
+				d.key('c', tea.ModCtrl)
+			}
+			d.model, _ = d.model.Update(result)
+			if tc.err != nil {
+				d.shows("warn: " + tc.err.Error())
+			}
+			if !tc.committed {
+				d.shows("source transcript", "old-model", "Tools: edit")
+				d.hides(provenance, "fork-model")
+				return
+			}
+			d.shows("retained", "fork: "+provenance, "fork-model", "Wq 32.0K", "Tools: read")
+			d.hides("source transcript", "old-model", "/fork", "[y] yes")
+			if d.model.View().Cursor == nil {
+				t.Fatal("fork left the composer unfocused")
+			}
+			d.typeText("next prompt")
+			d.key(tea.KeyEnter, 0)
+			if len(a.inputs) != 2 || a.inputs[1].Text != "next prompt" {
+				t.Errorf("submitted inputs = %+v, want the next prompt from an empty composer", a.inputs)
+			}
+		})
+	}
+}
+
 func TestSessionCommandReload(t *testing.T) {
 	t.Parallel()
 	d, a := openSessionUI(t)
@@ -238,6 +383,7 @@ type sessionUIAgent struct {
 	asks       chan sessionUIAsk
 	sessions   []agent.SessionInfo
 	cleanupErr error
+	fork       func(context.Context, string, int) (agent.SessionOutcome, error)
 	current    agent.SessionView
 	newCalls   int
 }
@@ -256,7 +402,7 @@ func openSessionUI(t *testing.T) (*uiDriver, *sessionUIAgent) {
 		asks:      make(chan sessionUIAsk, 1),
 	}
 	m := ui.New(a, ui.FooterInfo{Model: "old-model", Wq: 16384, ToolNames: a.current.ToolNames}, testSkills{
-		entries: func() ([]skill.Entry, error) { return []skill.Entry{{Name: "new"}}, nil },
+		entries: func() ([]skill.Entry, error) { return []skill.Entry{{Name: "new"}, {Name: "fork"}}, nil },
 		body: func(string) (string, string, error) {
 			t.Error("session command reached skill lookup")
 			return "", "", errors.New("unexpected skill lookup")
@@ -324,6 +470,10 @@ func (a *sessionUIAgent) Reload(ctx context.Context) (agent.SessionOutcome, erro
 
 func (a *sessionUIAgent) CurrentSession() agent.SessionView { return a.current }
 
+func (a *sessionUIAgent) Fork(ctx context.Context, id string, index int) (agent.SessionOutcome, error) {
+	return a.fork(ctx, id, index)
+}
+
 func (a *sessionUIAgent) Close() error { return nil }
 
 func (a *sessionUIAgent) confirm(ctx context.Context, operation, label string) bool {
@@ -347,6 +497,12 @@ func (d *uiDriver) openSessionPicker() {
 	d.key(tea.KeyEnter, 0)
 	d.runSessionCommand(d.key(tea.KeyEnter, 0))
 	d.shows("2026", "first-model", "first session preview", "913", "second-model", "second session preview", "827")
+}
+
+func (d *uiDriver) openForkPicker() {
+	d.t.Helper()
+	d.typeText("/fork")
+	d.runSessionCommand(d.key(tea.KeyEnter, 0))
 }
 
 func (d *uiDriver) runSessionCommand(cmd tea.Cmd) {

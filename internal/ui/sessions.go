@@ -3,13 +3,16 @@ package ui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"iter"
+	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/liguyon/mu/internal/agent"
+	"github.com/liguyon/mu/internal/core"
 )
 
 type sessionAgent interface {
@@ -18,6 +21,11 @@ type sessionAgent interface {
 	Sessions(context.Context) ([]agent.SessionInfo, error)
 	Resume(context.Context, string) (agent.SessionOutcome, error)
 	Reload(context.Context) (agent.SessionOutcome, error)
+}
+
+type forkAgent interface {
+	CurrentSession() agent.SessionView
+	Fork(context.Context, string, int) (agent.SessionOutcome, error)
 }
 
 type sessionAction uint8
@@ -41,11 +49,30 @@ type sessionPickerResult struct {
 	sessions []agent.SessionInfo
 }
 
+type forkPicker struct {
+	agent    forkAgent
+	sourceID string
+	messages []forkMessage
+	index    int
+}
+
+func (*forkPicker) interactionState() {}
+
+type forkMessage struct {
+	preview          string
+	turn, eventIndex int
+}
+
+type forkPickerResult struct {
+	owner  *runningOperation
+	picker *forkPicker
+}
+
 type sessionCommandResult struct {
 	err     error
 	owner   *runningOperation
 	outcome agent.SessionOutcome
-	action  sessionAction
+	reload  bool
 }
 
 type confirmation struct {
@@ -134,6 +161,85 @@ func (p *sessionPicker) rows(width, maxRows int) []string {
 	return rows[:min(len(rows), maxRows)]
 }
 
+func (m *model) startForkPicker() tea.Cmd {
+	fa, ok := m.agent.(forkAgent)
+	if !ok {
+		m.transcript.warn(errors.New("session commands are unavailable"))
+		return nil
+	}
+	return m.startOperation("", false, func(ctx context.Context, op *runningOperation) tea.Msg {
+		result := forkPickerResult{owner: op}
+		if ctx.Err() != nil {
+			return result
+		}
+		view := fa.CurrentSession()
+		picker := &forkPicker{agent: fa, sourceID: view.ID}
+		for i, event := range view.Events {
+			user, ok := event.(*core.User)
+			if !ok || user == nil {
+				continue
+			}
+			preview := user.Display
+			if preview == "" {
+				preview = user.Text
+			}
+			preview, _, _ = strings.Cut(preview, "\n")
+			picker.messages = append(picker.messages, forkMessage{
+				preview: terminalText(preview), turn: len(picker.messages) + 1, eventIndex: i,
+			})
+		}
+		slices.Reverse(picker.messages)
+		result.picker = picker
+		return result
+	})
+}
+
+func (m *model) finishForkPicker(result forkPickerResult) {
+	if !m.finishOperation(result.owner) || result.owner.canceled || result.picker == nil {
+		return
+	}
+	if len(result.picker.messages) == 0 {
+		m.transcript.addTrace("info", "No user messages to fork before.")
+		return
+	}
+	m.interaction = result.picker
+}
+
+func (m *model) onForkPickerKey(p *forkPicker, key tea.KeyPressMsg) tea.Cmd {
+	switch key.Keystroke() {
+	case "esc":
+		m.interaction = editing{}
+	case "up":
+		p.index = max(0, p.index-1)
+	case "down":
+		p.index = min(len(p.messages)-1, p.index+1)
+	case "enter":
+		eventIndex := p.messages[p.index].eventIndex
+		return m.startOperation("", false, func(ctx context.Context, op *runningOperation) tea.Msg {
+			outcome, err := p.agent.Fork(ctx, p.sourceID, eventIndex)
+			return sessionCommandResult{owner: op, outcome: outcome, err: err}
+		})
+	}
+	return nil
+}
+
+func (p *forkPicker) rows(width, height int) []string {
+	rows := make([]string, 0, height)
+	if height > 1 {
+		rows = append(rows, fitLine("Fork before this message", width))
+	}
+	visible := height - len(rows)
+	start := max(0, p.index-visible+1)
+	for i, message := range p.messages[start:min(len(p.messages), start+visible)] {
+		marker := "  "
+		if start+i == p.index {
+			marker = "› "
+		}
+		rows = append(rows, fitLine(fmt.Sprintf("%sTurn %d · %s", marker, message.turn, message.preview), width))
+	}
+	return rows
+}
+
 func (m *model) startNewSession(args string) tea.Cmd {
 	if args == "" {
 		return m.startSessionOperation(newSession, "", nil)
@@ -162,7 +268,7 @@ func (m *model) startSessionOperation(action sessionAction, id string, selection
 		return nil
 	}
 	return m.startOperation("", action != newSession, func(ctx context.Context, op *runningOperation) tea.Msg {
-		result := sessionCommandResult{owner: op, action: action}
+		result := sessionCommandResult{owner: op, reload: action == reloadSession}
 		switch action {
 		case newSession:
 			if selection == nil {
@@ -211,14 +317,14 @@ func (m *model) finishSession(result sessionCommandResult) {
 		return
 	}
 	if result.outcome.Committed {
-		m.applySession(result.action, result.outcome.View, result.outcome.HeadReport)
+		m.applySession(result.outcome.View, result.outcome.HeadReport, result.reload)
 	}
 	m.transcript.warn(result.err)
 }
 
-func (m *model) applySession(action sessionAction, view agent.SessionView, headReport string) {
+func (m *model) applySession(view agent.SessionView, headReport string, reload bool) {
 	m.completion = completion{}
-	if action == reloadSession {
+	if reload {
 		m.transcript.recordReload(view.Events)
 	} else {
 		m.transcript.replaceSession(view.Events, headReport)

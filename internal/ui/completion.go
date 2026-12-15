@@ -104,8 +104,15 @@ func (m *model) finishCompletion(result completionResult) {
 
 func (m *model) useCompletion(key string) bool {
 	menu := &m.completion
-	if key == "enter" && !menu.navigated && (menu.prefix == "/model" || menu.prefix == "/fold" || (m.startup != nil && menu.prefix == "/quit")) {
-		return false
+	if key == "enter" && !menu.navigated {
+		switch menu.prefix {
+		case "/model", "/fold", "/fork":
+			return false
+		case "/quit":
+			if m.startup != nil {
+				return false
+			}
+		}
 	}
 	return m.isEditing() && m.onCompletionKey(key)
 }

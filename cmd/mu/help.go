@@ -11,8 +11,10 @@ Usage
   mu -h, --help                     Show this help
 
 Launch mu from the intended workspace directory. Mu uses that directory
-for files, instructions, and sessions. In the terminal UI, /resume opens
-the session picker, /fold folds eligible history while idle, and /quit exits.
+for files, instructions, and sessions. In the terminal UI, /fold folds
+eligible history while idle. While idle, use /fork to start a new session
+with the history before the selected user message. Use /resume to return
+to the original session, or /quit to exit.
 Set fold_mode = "manual" in ~/.mu/config.toml to fold only on demand.
 
 A fresh session reads AGENTS.md from ~/.mu/ and the workspace

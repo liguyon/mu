@@ -34,7 +34,7 @@ func TestCompletionMatchesWhileLookupIsPending(t *testing.T) {
 	d.model, _ = d.model.Update(runCommand(t, lookup))
 	d.shows("› /fold")
 	d.hides("Skills", "/alpha", "/beta")
-	for range 7 {
+	for range 8 {
 		d.key(tea.KeyDown, 0)
 	}
 	d.shows("Skills", "› /alpha")
@@ -57,7 +57,7 @@ func TestCompletionMatchesWhileLookupIsPending(t *testing.T) {
 	narrowerResult := runCommand(t, lookup)
 	entries = []skill.Entry{{Name: "alpha"}, {Name: "bravo"}}
 	d.model, _ = d.model.Update(runCommand(t, broaderLookup))
-	for range 8 {
+	for range 9 {
 		d.key(tea.KeyDown, 0)
 	}
 	d.shows("/alpha", "› /bravo")
@@ -88,7 +88,7 @@ func TestCompletionRefreshPreservesSelection(t *testing.T) {
 	lookupErr = errors.New("skill lookup failed")
 	entries = nil
 	lookup = d.key(tea.KeyBackspace, 0)
-	for range 8 {
+	for range 9 {
 		d.key(tea.KeyDown, 0)
 	}
 	d.shows("› /alpha")
@@ -146,7 +146,7 @@ func TestCompletionDescriptionsAlign(t *testing.T) {
 	d.hides(widest)
 	column := ansi.StringWidth(widest) + 3
 	checkRow("/new", column, "Start a new session")
-	for range 8 {
+	for range 9 {
 		d.key(tea.KeyDown, 0)
 	}
 	checkRow("/alpha", column, "Project guide")
@@ -173,7 +173,7 @@ func TestCompletionSelectionSurvivesResize(t *testing.T) {
 	if got := d.model.View().Cursor.Y; got != initial {
 		t.Errorf("cursor row with menu = %d, want %d", got, initial)
 	}
-	for range 9 {
+	for range 10 {
 		d.key(tea.KeyDown, 0)
 	}
 	var menu []string
@@ -220,6 +220,28 @@ func TestCompletionDismissalSurvivesCursorMovement(t *testing.T) {
 	d.typeText("X")
 	d.shows("› /resX", "second line")
 	d.hides("/resume")
+}
+
+func TestForkCompletion(t *testing.T) {
+	t.Parallel()
+	d, a := openSessionUI(t)
+	d.typeText("/fo")
+	d.shows("/fold", "/fork", "Fork before a user message")
+	d.typeText("rk")
+	d.hides("/fold")
+	if got := strings.Count(d.model.View().Content, "/fork"); got != 2 {
+		t.Errorf("exact draft and one completion should show /fork twice, got %d", got)
+	}
+	d.key(tea.KeyDown, 0)
+	if cmd := d.key(tea.KeyEnter, 0); cmd != nil {
+		t.Fatal("Enter on a navigated completion submitted it")
+	}
+	d.shows("› /fork ")
+	d.runSessionCommand(d.key(tea.KeyEnter, 0))
+	d.shows("No user messages to fork before.")
+	if len(a.inputs) != 0 {
+		t.Fatalf("fork was sent to the model: %+v", a.inputs)
+	}
 }
 
 func TestLateCompletionKeepsCurrentMenu(t *testing.T) {
