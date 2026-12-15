@@ -17,9 +17,13 @@ import (
 	"github.com/liguyon/mu/internal/skill"
 )
 
-const codingPrompt = "Use plain text for every reply unless the user requests Markdown. " +
-	"Use short paragraphs with no backticks, bullets, headings, or emphasis. " +
-	"For changes, state the outcome and actual check results."
+const headIntro = `Use plain text for every reply unless the user requests Markdown. Short paragraphs, no backticks, bullets, headings, or emphasis.
+
+You are an agent running inside mu, a coding harness, working on the user's repository with the tools provided.
+
+Skills (load when relevant):`
+
+const headNotesIntro = "The notes below were written by the user and the project. They are reference, not a description of you. Workspace notes override user notes; the user's requests override both."
 
 type sessionHead struct {
 	skills     *skill.Registry
@@ -94,24 +98,13 @@ func buildHead(ctx context.Context, client *server.Client, workspace string, req
 }
 
 func assembleHead(workspace, userDir string, registry *skill.Registry, diagnostics io.Writer) (string, []skill.Entry, error) {
-	var system strings.Builder
-	system.WriteString(codingPrompt)
-	for _, file := range []struct {
-		dir   string
-		label string
-	}{
-		{userDir, "User"},
-		{workspace, "Workspace"},
-	} {
-		path := filepath.Join(file.dir, "AGENTS.md")
-		data, err := readHeadInstructions(path)
-		if err != nil {
-			return "", nil, fmt.Errorf("read instructions at %s: %w", path, err)
-		}
-		if data != nil {
-			system.WriteString("\n\n# " + file.label + " AGENTS.md\n\n")
-			system.Write(data)
-		}
+	userNotes, err := loadHeadNotes(userDir)
+	if err != nil {
+		return "", nil, err
+	}
+	workspaceNotes, err := loadHeadNotes(workspace)
+	if err != nil {
+		return "", nil, err
 	}
 
 	entries, collisions, scanErr := registry.Scan()
@@ -123,13 +116,43 @@ func assembleHead(workspace, userDir string, registry *skill.Registry, diagnosti
 	if scanErr != nil {
 		return "", nil, scanErr
 	}
-	if len(entries) > 0 {
-		system.WriteString("\n\n# Skills\n")
-		for _, entry := range entries {
-			system.WriteString("\n" + entry.Name + ": " + entry.Description)
-		}
+	return formatHead(entries, userNotes, workspaceNotes), entries, nil
+}
+
+func formatHead(entries []skill.Entry, userNotes, workspaceNotes []byte) string {
+	var system strings.Builder
+	system.WriteString(headIntro)
+	for _, entry := range entries {
+		system.WriteString("\n" + entry.Name + ": " + entry.Description)
 	}
-	return system.String(), entries, nil
+	system.WriteString("\n\n" + headNotesIntro + "\n\n")
+	for i, notes := range []struct {
+		tag  string
+		body []byte
+	}{
+		{"user_notes", userNotes},
+		{"workspace_notes", workspaceNotes},
+	} {
+		if i > 0 {
+			system.WriteByte('\n')
+		}
+		system.WriteString("<" + notes.tag + ">\n")
+		system.Write(notes.body)
+		if len(notes.body) > 0 && notes.body[len(notes.body)-1] != '\n' {
+			system.WriteByte('\n')
+		}
+		system.WriteString("</" + notes.tag + ">")
+	}
+	return system.String()
+}
+
+func loadHeadNotes(dir string) ([]byte, error) {
+	path := filepath.Join(dir, "AGENTS.md")
+	data, err := readHeadInstructions(path)
+	if err != nil {
+		return nil, fmt.Errorf("read instructions at %s: %w", path, err)
+	}
+	return data, nil
 }
 
 func readHeadInstructions(path string) ([]byte, error) {
@@ -149,7 +172,7 @@ func readHeadInstructions(path string) ([]byte, error) {
 }
 
 func measureHead(ctx context.Context, client *server.Client, req core.Request, system string) (headTokens, error) {
-	req.Messages = []core.Message{{Role: core.RoleSystem, Content: codingPrompt}}
+	req.Messages = []core.Message{{Role: core.RoleSystem, Content: formatHead(nil, nil, nil)}}
 	coreOnly := req
 	coreOnly.Tools = nil
 	coreCount, err := countHead(ctx, client, coreOnly, "core")

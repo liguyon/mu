@@ -28,7 +28,7 @@ const (
 
 func TestStartupAssemblesFrozenHead(t *testing.T) {
 	const userInstructions = "Keep user preferences.\n\nUse the configured formatter.\n"
-	const workspaceInstructions = "Keep workspace examples intact.\n"
+	const workspaceInstructions = "Keep workspace examples intact."
 	renderedHead := make(chan headRequest, 1)
 	firstTurn := make(chan headRequest, 1)
 	server := serveHeadStartup(t, func(req headRequest) int {
@@ -51,7 +51,10 @@ func TestStartupAssemblesFrozenHead(t *testing.T) {
 		t.Fatal(err)
 	}
 	snapshot := readSessionStart(t, workspace)
-	checkHeadOrder(t, snapshot.Head, userInstructions, workspaceInstructions)
+	want := fmt.Sprintf(expectedHead, "\nalpha: User guide\nzulu: Workspace guide", userInstructions, workspaceInstructions+"\n")
+	if snapshot.Head != want {
+		t.Errorf("frozen head = %q, want %q", snapshot.Head, want)
+	}
 	if snapshot.ToolSchemaHash == "" {
 		t.Error("session start does not identify its tool schemas")
 	}
@@ -79,21 +82,22 @@ func writeHeadSkills(t *testing.T, userDir, workspace string) string {
 	return putStartupSkill(t, projectSkills, "zulu", "---\ndescription: Workspace guide\n---\nPrivate workspace skill body.\n")
 }
 
-func checkHeadOrder(t *testing.T, head, user, workspace string) {
-	t.Helper()
-	remaining := head
-	for _, part := range []string{codingPrompt, user, workspace, "alpha: User guide", "zulu: Workspace guide"} {
-		_, after, found := strings.Cut(remaining, part)
-		if !found {
-			t.Errorf("expected %q in that order in the frozen head %q", part, head)
-			continue
-		}
-		remaining = after
-	}
-	for _, part := range []string{"Shadowed guide", "Hidden guide", "Reserved guide", "Private user skill body", "Private workspace skill body"} {
-		if strings.Contains(head, part) {
-			t.Errorf("frozen head contains excluded skill material %q", part)
-		}
+const expectedHead = `Use plain text for every reply unless the user requests Markdown. Short paragraphs, no backticks, bullets, headings, or emphasis.
+
+You are an agent running inside mu, a coding harness, working on the user's repository with the tools provided.
+
+Skills (load when relevant):%s
+
+The notes below were written by the user and the project. They are reference, not a description of you. Workspace notes override user notes; the user's requests override both.
+
+<user_notes>
+%s</user_notes>
+<workspace_notes>
+%s</workspace_notes>`
+
+func TestFormatEmptyHead(t *testing.T) {
+	if got, want := formatHead(nil, nil, nil), fmt.Sprintf(expectedHead, "", "", ""); got != want {
+		t.Errorf("empty head = %q, want %q", got, want)
 	}
 }
 
