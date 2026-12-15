@@ -340,6 +340,93 @@ func TestLifecycleResume(t *testing.T) {
 	}
 }
 
+func TestLifecycleFork(t *testing.T) {
+	server, requests := serveStartupRequests(t, "", 32768, http.StatusOK, probeFinish)
+	setStartupRequestConfig(t, server.URL, "", 32768, nil)
+	workspace := t.TempDir()
+	runtime, err := startRuntime(t.Context(), workspace, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { checkRuntimeClose(t, runtime) })
+	a, log := runtime.agent, runtime.resolver.log
+	sourceID, sourceDir := a.CurrentSession().ID, log.Directory()
+	artifact, err := log.ReserveArtifact()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const artifactText = "retained artifact"
+	if writeErr := log.WriteArtifact(artifact, []byte(artifactText+"\n")); writeErr != nil {
+		t.Fatal(writeErr)
+	}
+	for _, event := range []core.Event{
+		&core.Trace{Kind: "setup", Text: "record before the first prompt"},
+		&core.User{Text: "first request", ArtifactID: artifact},
+		&core.Assistant{Content: "first answer"},
+		&core.User{Text: "second request"},
+		&core.Assistant{Content: "second answer"},
+	} {
+		if appendErr := log.Append(event); appendErr != nil {
+			t.Fatal(appendErr)
+		}
+	}
+	original := lifecycleLog(t, sourceDir)
+	drainLifecycleRequests(requests)
+
+	fork, err := a.Fork(t.Context(), sourceID, 4)
+	if err != nil || !fork.Committed {
+		t.Fatalf("fork = %+v, %v", fork, err)
+	}
+	forkDir := filepath.Join(filepath.Dir(sourceDir), fork.View.ID)
+	checkLifecycleLock(t, sourceDir, false)
+	checkLifecycleLock(t, forkDir, true)
+	checkForkTrace(t, fork.View.Events, 4, "Forked from session "+sourceID+" before turn 2")
+	if resolved := runtime.resolver.ArtifactPath(artifact); resolved != filepath.Join(forkDir, "artifacts", artifact) {
+		t.Fatalf("artifact resolves to %q outside fork %q", resolved, forkDir)
+	}
+	read := tool.New(workspace, runtime.resolver).Run(t.Context(), core.ToolCall{
+		Name: "read", Arguments: fmt.Sprintf(`{"path":"@%s"}`, artifact),
+	})
+	if read.IsError || !strings.Contains(read.Raw, artifactText) {
+		t.Fatalf("read @%s in fork = %+v", artifact, read)
+	}
+
+	nested, err := a.Fork(t.Context(), fork.View.ID, 2)
+	if err != nil || !nested.Committed {
+		t.Fatalf("nested fork = %+v, %v", nested, err)
+	}
+	checkForkTrace(t, nested.View.Events, 2, "Forked from session "+fork.View.ID+" before turn 1")
+	if !reflect.DeepEqual(nested.View.Events[1], &core.Trace{Kind: "setup", Text: "record before the first prompt"}) {
+		t.Fatalf("nested fork setup = %#v", nested.View.Events[1])
+	}
+	nestedDir := filepath.Join(filepath.Dir(sourceDir), nested.View.ID)
+	checkLifecycleLock(t, forkDir, false)
+	checkLifecycleLock(t, nestedDir, true)
+	if len(requests) != 0 || lifecycleLog(t, sourceDir) != original || len(lifecycleSessions(t, workspace)) != 3 {
+		t.Fatal("fork contacted the model, modified the source, or published the wrong number of sessions")
+	}
+
+	ask, result := beginLifecycleConfirmation(t, a, func() (agent.SessionOutcome, error) {
+		return a.Resume(t.Context(), sourceID)
+	})
+	endLifecycleConfirmation(t, a, ask, result, true)
+	checkLifecycleLock(t, nestedDir, false)
+	checkLifecycleLock(t, sourceDir, true)
+	if resumed := lifecycleLog(t, sourceDir); !strings.HasPrefix(resumed, original) || a.CurrentSession().ID != sourceID {
+		t.Fatal("original session did not resume with its full log")
+	}
+}
+
+func checkForkTrace(t *testing.T, events []core.Event, index int, text string) {
+	t.Helper()
+	if len(events) != index+1 {
+		t.Fatalf("fork retained %d records, want %d", len(events), index+1)
+	}
+	if trace, ok := events[index].(*core.Trace); !ok || *trace != (core.Trace{Kind: "fork", Text: text}) {
+		t.Fatalf("fork trace = %#v, want %q", events[index], text)
+	}
+}
+
 func TestStartResumedRuntimeLookup(t *testing.T) {
 	f := startLifecycle(t)
 	initial := f.a.CurrentSession().ID
@@ -535,6 +622,8 @@ func TestLifecycleRejectsActiveTurn(t *testing.T) {
 				outcome, err = f.a.Resume(t.Context(), "irrelevant")
 				checkLifecycleFailure(t, outcome, err, "busy")
 				outcome, err = f.a.Reload(t.Context())
+				checkLifecycleFailure(t, outcome, err, "busy")
+				outcome, err = f.a.Fork(t.Context(), f.a.CurrentSession().ID, 1)
 				checkLifecycleFailure(t, outcome, err, "busy")
 				f.a.Interrupt()
 				break

@@ -99,6 +99,17 @@ func (s workspaceSessionStore) Open(id string) (agent.SessionHandle, error) {
 	}
 	return &workspaceLog{Session: log, id: id}, nil
 }
+func (workspaceSessionStore) Fork(ctx context.Context, source agent.SessionHandle, cutoff int, tail ...core.Event) (agent.SessionHandle, error) {
+	log, ok := source.(*workspaceLog)
+	if !ok {
+		return nil, errors.New("fork source is not a workspace log")
+	}
+	fork, err := log.Fork(ctx, cutoff, tail...)
+	if err != nil {
+		return nil, err
+	}
+	return &workspaceLog{Session: fork, id: filepath.Base(logDir(fork))}, nil
+}
 func (s workspaceSessionStore) List() ([]agent.SessionInfo, error) {
 	list, err := session.List(s.workspace)
 	if err != nil {

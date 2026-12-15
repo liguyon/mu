@@ -51,10 +51,12 @@ type SessionHandle interface {
 	ID() string
 }
 
-// SessionStore owns workspace session discovery and writer opening.
+// SessionStore owns workspace session discovery and writer creation.
 type SessionStore interface {
 	Create() (SessionHandle, error)
 	Open(id string) (SessionHandle, error)
+	// Fork returns the published writer on success. The caller retains the source.
+	Fork(ctx context.Context, source SessionHandle, cutoff int, tail ...core.Event) (SessionHandle, error)
 	List() ([]SessionInfo, error)
 }
 
@@ -272,45 +274,26 @@ func (a *Agent) resume(parent context.Context, id string, confirm bool) (_ Sessi
 			result = errors.Join(result, target.Close())
 		}
 	}()
-	events := target.Events()
-	start, ok := firstStart(events)
-	if !ok {
-		return SessionOutcome{}, errors.New("session has no start record")
-	}
-	if start.Model == "" {
-		return SessionOutcome{}, errors.New("session has no recorded model ID")
-	}
-	wq := recordedWq(events, start)
-	compiled, results := prepareResume(events)
-	selection, err := selectionForSchemas(compiled.Tools)
+	recorded, err := prepareRecordedSession(target.Events(), l.Bind)
 	if err != nil {
 		return SessionOutcome{}, err
 	}
-	runner, schemas, err := l.Bind(selection)
-	if err != nil {
-		return SessionOutcome{}, err
-	}
-	if compiled.Tools == nil {
-		compiled.Tools = schemas
-	}
-	if compiled.MaxTokens <= 0 {
-		compiled.MaxTokens = config.R(wq)
-	}
-	model, modelAlias, quant, serverWindow, err := l.Probe(ctx, start.Model)
+	modelID := recorded.start.Model
+	model, modelAlias, quant, serverWindow, err := l.Probe(ctx, modelID)
 	if err != nil {
 		return SessionOutcome{}, err
 	}
 	if ctx.Err() != nil {
 		return SessionOutcome{}, ctx.Err()
 	}
-	if windowErr := validateSessionWindow(serverWindow, wq, compiled.Params.ReasoningBudget); windowErr != nil {
-		return SessionOutcome{}, fmt.Errorf("validate resume window for model %q: %w", start.Model, windowErr)
+	if windowErr := validateSessionWindow(serverWindow, recorded.wq, recorded.request.Params.ReasoningBudget); windowErr != nil {
+		return SessionOutcome{}, fmt.Errorf("validate resume window for model %q: %w", modelID, windowErr)
 	}
 	estimateCtx, cancelEstimate := context.WithTimeout(ctx, 30*time.Second)
-	estimate, err := a.estimate(estimateCtx, start.Model, model, nil, compiled)
+	estimate, err := a.estimate(estimateCtx, modelID, model, nil, recorded.request)
 	cancelEstimate()
 	if err != nil {
-		return SessionOutcome{}, fmt.Errorf("estimate resume prefill for model %q: %w", start.Model, err)
+		return SessionOutcome{}, fmt.Errorf("estimate resume prefill for model %q: %w", modelID, err)
 	}
 	message := estimateMessage("Resume", estimate)
 	if confirm && !awaitConfirm(ctx, a.events, message) {
@@ -322,8 +305,8 @@ func (a *Agent) resume(parent context.Context, id string, confirm bool) (_ Sessi
 	if !confirm {
 		message = fmt.Sprintf("Activated session by ID · %d prefill tokens", estimate.Tokens)
 	}
-	for i := range results {
-		if err := target.Append(&results[i]); err != nil {
+	for i := range recorded.results {
+		if err := target.Append(&recorded.results[i]); err != nil {
 			return SessionOutcome{}, err
 		}
 	}
@@ -333,16 +316,121 @@ func (a *Agent) resume(parent context.Context, id string, confirm bool) (_ Sessi
 	a.mu.Lock()
 	options := a.options
 	a.mu.Unlock()
-	options.Params, options.Budget, options.MaxTokens = compiled.Params, ctxmgr.NewBudget(wq), compiled.MaxTokens
-	options.InitialPrefillRate = 0
-	build := LifecycleBuild{Start: start, Options: options, Model: model, ModelAlias: modelAlias, Quant: quant, Runner: runner, Schemas: compiled.Tools}
-	a.activate(target, build, wq)
+	a.activate(target, recorded.build(options, model, modelAlias, quant), recorded.wq)
 	keep = true
 	outcome := SessionOutcome{Committed: true, View: a.CurrentSession()}
 	if active != nil && active.ID() != id {
 		return outcome, active.Close()
 	}
 	return outcome, nil
+}
+
+// Fork activates a copy of the active session before the selected user event.
+// eventIndex is the zero-based position in the raw log.
+func (a *Agent) Fork(parent context.Context, sourceID string, eventIndex int) (SessionOutcome, error) {
+	ctx, finish, err := a.beginLifecycle(parent)
+	if err != nil {
+		return SessionOutcome{}, err
+	}
+	defer finish()
+	l := a.lifecycleConfig()
+	if l.Store == nil || l.Bind == nil {
+		return SessionOutcome{}, errors.New("session lifecycle is unavailable")
+	}
+	active, _ := a.snapshotState()
+	if active == nil || active.ID() != sourceID {
+		return SessionOutcome{}, errors.New("fork source is no longer the active session")
+	}
+	events := active.Events()
+	turn, err := forkTurn(events, eventIndex)
+	if err != nil {
+		return SessionOutcome{}, err
+	}
+	recorded, err := prepareRecordedSession(events[:eventIndex], l.Bind)
+	if err != nil {
+		return SessionOutcome{}, err
+	}
+	tail := make([]core.Event, 0, len(recorded.results)+1)
+	for i := range recorded.results {
+		tail = append(tail, &recorded.results[i])
+	}
+	tail = append(tail, &core.Trace{Kind: "fork", Text: fmt.Sprintf("Forked from session %s before turn %d", sourceID, turn)})
+	a.mu.Lock()
+	build := recorded.build(a.options, a.model, a.activeModelAlias, a.activeQuant)
+	a.mu.Unlock()
+	if ctx.Err() != nil {
+		return SessionOutcome{}, ctx.Err()
+	}
+	fork, err := l.Store.Fork(ctx, active, eventIndex, tail...)
+	if err != nil {
+		return SessionOutcome{}, err
+	}
+	// Storage has published the fork. Finish activation even if ctx was canceled.
+	a.activate(fork, build, recorded.wq)
+	outcome := SessionOutcome{Committed: true, View: a.CurrentSession()}
+	return outcome, active.Close()
+}
+
+func forkTurn(events []core.Event, index int) (int, error) {
+	if index < 0 || index >= len(events) {
+		return 0, fmt.Errorf("fork cutoff %d is out of range", index)
+	}
+	if user, ok := events[index].(*core.User); !ok || user == nil {
+		return 0, fmt.Errorf("fork cutoff %d does not identify a user event", index)
+	}
+	turn := 0
+	for _, event := range events[:index+1] {
+		if user, ok := event.(*core.User); ok && user != nil {
+			turn++
+		}
+	}
+	return turn, nil
+}
+
+type recordedSession struct {
+	start   *core.SessionStart
+	runner  Tools
+	results []core.ToolResult
+	request core.Request
+	wq      int
+}
+
+func prepareRecordedSession(events []core.Event, bind func(tool.Selection) (Tools, []core.ToolSchema, error)) (recordedSession, error) {
+	start, ok := firstStart(events)
+	if !ok {
+		return recordedSession{}, errors.New("session has no start record")
+	}
+	if start.Model == "" {
+		return recordedSession{}, errors.New("session has no recorded model ID")
+	}
+	wq := recordedWq(events, start)
+	request, results := prepareResume(events)
+	selection, err := selectionForSchemas(request.Tools)
+	if err != nil {
+		return recordedSession{}, err
+	}
+	runner, schemas, err := bind(selection)
+	if err != nil {
+		return recordedSession{}, err
+	}
+	if request.Tools == nil {
+		request.Tools = schemas
+	}
+	if request.MaxTokens <= 0 {
+		request.MaxTokens = config.R(wq)
+	}
+	return recordedSession{request: request, start: start, runner: runner, results: results, wq: wq}, nil
+}
+
+func (r recordedSession) build(options Options, model Model, modelAlias, quant string) LifecycleBuild {
+	options.Params = r.request.Params
+	options.Budget = ctxmgr.NewBudget(r.wq)
+	options.MaxTokens = r.request.MaxTokens
+	options.InitialPrefillRate = 0
+	return LifecycleBuild{
+		Start: r.start, Options: options, Model: model, ModelAlias: modelAlias, Quant: quant,
+		Runner: r.runner, Schemas: r.request.Tools,
+	}
 }
 
 func validateSessionWindow(serverWindow, workingWindow int, reasoningBudget *int) error {
