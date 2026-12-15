@@ -137,7 +137,7 @@ func TestSessionCommandResume(t *testing.T) {
 	d.openSessionPicker()
 	d.key(tea.KeyDown, 0)
 	result := d.beginSessionConfirmation(a, d.key(tea.KeyEnter, 0), "second")
-	d.shows("Re-prefill cost: 37 tok", "1.5s", "current conversation", "old-model")
+	d.shows("[y] yes · [n] no", "Re-prefill cost: 37 tok", "1.5s", "current conversation", "old-model")
 	d.hides("saved assistant reply", "resumed-model")
 	if cmd := d.key('d', tea.ModCtrl); cmd != nil {
 		t.Fatal("Ctrl+D during session confirmation returned a command")
@@ -214,7 +214,7 @@ func TestSessionCommandReload(t *testing.T) {
 	d.typeText("/reload")
 	d.key(tea.KeyEnter, 0)
 	result := d.beginSessionConfirmation(a, d.key(tea.KeyEnter, 0), "reload")
-	d.shows("Re-prefill cost: 37 tok", "old-model")
+	d.shows("[y] yes · [n] no", "Re-prefill cost: 37 tok", "old-model")
 	d.typeText("n")
 	d.finishSessionCommand(result)
 	d.shows("keep this conversation", "old-model", "Tools: edit")
@@ -407,4 +407,24 @@ func TestConfirmationIgnoresExpiredRequest(t *testing.T) {
 	d.typeText("yy")
 	d.finishSessionCommand(result)
 	d.shows("reloaded-model")
+}
+
+func TestConfirmationActionRow(t *testing.T) {
+	t.Parallel()
+	d, a := openSessionUI(t)
+	d.typeText("/reload ")
+	result := d.beginSessionConfirmation(a, d.key(tea.KeyEnter, 0), "reload")
+	for _, tt := range []struct {
+		want  string
+		width int
+	}{
+		{"[y] yes · [n] no", 22},
+		{"[y][n]", 8},
+		{"yn", 2},
+	} {
+		d.model, _ = d.model.Update(tea.WindowSizeMsg{Width: tt.width, Height: 1})
+		d.shows(tt.want)
+	}
+	d.typeText("n")
+	d.finishSessionCommand(result)
 }

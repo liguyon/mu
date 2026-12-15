@@ -96,7 +96,7 @@ func (c *confirmation) height(width, limit int) int {
 
 func (c *confirmation) rows(width, height int) []string {
 	rows := strings.Split(c.text(width), "\n")
-	return append(rows[:min(len(rows), height-1)], "y yes · n no")
+	return append(rows[:min(len(rows), height-1)], actionChoices(width, promptAction{"y", "yes"}, promptAction{"n", "no"}))
 }
 
 func (m *model) onPickerKey(p *sessionPicker, key tea.KeyPressMsg) tea.Cmd {

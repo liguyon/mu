@@ -26,3 +26,25 @@ func fitLine(text string, width int) string {
 	text, _, _ = strings.Cut(text, "\n")
 	return ansi.Truncate(text, width, "…")
 }
+
+type promptAction struct {
+	key, label string
+}
+
+func actionChoices(width int, actions ...promptAction) string {
+	labels := make([]string, 0, len(actions))
+	var compact, keys strings.Builder
+	for _, action := range actions {
+		shortcut := "[" + action.key + "]"
+		labels = append(labels, shortcut+" "+action.label)
+		compact.WriteString(shortcut)
+		keys.WriteString(action.key)
+	}
+	if full := strings.Join(labels, " · "); ansi.StringWidth(full) <= width {
+		return full
+	}
+	if compact.Len() <= width {
+		return compact.String()
+	}
+	return keys.String()
+}

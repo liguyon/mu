@@ -36,17 +36,11 @@ func (a *approval) panel(width, height int) ([]string, *tea.Cursor) {
 }
 
 func (a *approval) choices(width int) string {
-	choices, compact, keys := "[y] allow once · [n] deny", "[y][n]", "yn"
+	actions := []promptAction{{"y", "allow once"}, {"n", "deny"}}
 	if a.canAllowAlways {
-		choices, compact, keys = choices+" · [a] always", compact+"[a]", keys+"a"
+		actions = append(actions, promptAction{"a", "always"})
 	}
-	if ansi.StringWidth(choices) <= width {
-		return choices
-	}
-	if len(compact) <= width {
-		return compact
-	}
-	return keys
+	return actionChoices(width, actions...)
 }
 
 func (a *approval) compactPanel(width, height int) ([]string, *tea.Cursor) {
