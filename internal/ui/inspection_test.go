@@ -39,7 +39,6 @@ func TestInspectionKeyboardAndResize(t *testing.T) {
 		t.Fatal("Tab went past the last tool")
 	}
 	key(tea.KeyTab, tea.ModShift)
-	key(tea.KeyTab, tea.ModShift)
 	if m.inspection.selected != b {
 		t.Fatal("Shift+Tab did not stop at the first tool")
 	}
@@ -81,6 +80,7 @@ func TestInspectionApprovalAndSessionReplacement(t *testing.T) {
 	t.Parallel()
 	m := newModel(t.Context(), &rejectingAgent{}, FooterInfo{}, nil)
 	m.interaction = &runningTurn{}
+	m.Update(agent.UserRecorded{Display: "run a tool"})
 	call := core.ToolCall{ID: "one", Name: "bash", Arguments: `{"command":"echo first\necho second"}`}
 	m.Update(agent.ToolCall{Call: call, Description: agent.DescribeToolCall("", call)})
 	for _, key := range []rune{tea.KeyF6, tea.KeyEnter} {
@@ -148,7 +148,7 @@ func TestCompactToolViewportOffsets(t *testing.T) {
 		}
 	}
 	check()
-	if tr.total != 6 || tr.blocks[2].offset != tr.blocks[1].offset+1 {
+	if tr.total != 7 || tr.blocks[3].offset != tr.blocks[2].offset+1 {
 		t.Fatalf("unexpected compact offsets: %v", tr.visibleRows(tr.total))
 	}
 	tr.expandApproval(call, "echo first\necho last")
@@ -159,7 +159,12 @@ func TestCompactToolViewportOffsets(t *testing.T) {
 	tr.recordResult(agent.ToolDone{CallID: call.ID, Summary: "exit 0"})
 	tr.follow = false
 	check()
-	if tr.blocks[2].offset != tr.blocks[1].offset+1 {
+	if tr.blocks[3].offset != tr.blocks[2].offset+1 {
 		t.Fatal("approval collapse did not restore adjacency")
+	}
+	tr.toggleGroup(tr.exchanges[0])
+	check()
+	if tr.total != 5 || len(tr.blocks[2].rows) != 0 || len(tr.blocks[3].rows) != 0 {
+		t.Fatalf("hidden calls added rows or gaps: %v", tr.visibleRows(tr.total))
 	}
 }

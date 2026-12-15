@@ -16,6 +16,10 @@ type inspection struct {
 	screenY  int
 }
 
+func (b *block) actionable() bool {
+	return len(b.rows) > 0 && (b.kind == groupKind || b.kind == toolKind)
+}
+
 func (m *model) focusTranscript() {
 	switch m.interaction.(type) {
 	case editing, *runningTurn:
@@ -29,7 +33,7 @@ func (m *model) focusTranscript() {
 		if b.offset >= bottom {
 			break
 		}
-		if b.kind == toolKind {
+		if b.actionable() {
 			m.inspection.selected = b
 			t.top, t.follow = top, false
 			return
@@ -40,7 +44,14 @@ func (m *model) focusTranscript() {
 // Keep the selected row on screen after reflow or transcript updates.
 func (m *model) keepSelectionVisible() {
 	b := m.inspection.selected
-	if b == nil || m.inspection.open {
+	if b == nil {
+		return
+	}
+	if b.kind == toolKind && b.group.collapsed {
+		b = b.group.header
+		m.inspection = inspection{selected: b}
+	}
+	if m.inspection.open {
 		return
 	}
 	rows := m.geometry().transcriptRows
@@ -72,6 +83,8 @@ func (m *model) onInspectionKey(key string) bool {
 		return true
 	}
 	switch key {
+	case "f6":
+		m.focusTranscript()
 	case "esc":
 		m.inspection = inspection{}
 	case "tab", "shift+tab":
@@ -80,16 +93,32 @@ func (m *model) onInspectionKey(key string) bool {
 			step = -1
 		}
 		for i := in.selected.index + step; i >= 0 && i < len(m.transcript.blocks); i += step {
-			if b := m.transcript.blocks[i]; b.kind == toolKind {
+			if b := m.transcript.blocks[i]; b.actionable() {
 				in.selected = b
 				break
 			}
 		}
 	case "enter":
-		top, _ := m.transcript.viewport(m.geometry().transcriptRows)
-		in.open, in.bodyTop, in.screenY = true, 0, in.selected.offset-top
+		m.inspectSelection()
 	}
 	return true
+}
+
+func (m *model) inspectSelection() {
+	in := &m.inspection
+	t := &m.transcript
+	rows := m.geometry().transcriptRows
+	top, _ := t.viewport(rows)
+	screenY := in.selected.offset - top
+	if in.selected.kind == toolKind {
+		in.open, in.bodyTop, in.screenY = true, 0, screenY
+		return
+	}
+	if in.selected.group != t.runningExchange {
+		t.toggleGroup(in.selected.group)
+		t.top = min(max(0, t.total-rows), max(0, in.selected.offset-screenY))
+		t.follow = false
+	}
 }
 
 func (m *model) onToolDetailKey(key string) {

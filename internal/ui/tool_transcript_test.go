@@ -57,6 +57,7 @@ func TestTranscriptFocusLeavesTabCompletionWithPrompt(t *testing.T) {
 	d.typeText("/sta")
 	d.key(tea.KeyF6, 0)
 	d.key(tea.KeyTab, 0)
+	d.key(tea.KeyTab, 0)
 	d.key(tea.KeyEnter, 0)
 	d.shows("notes.md", "pending")
 	d.hides("/sta", "sample.go")

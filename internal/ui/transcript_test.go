@@ -109,10 +109,11 @@ func TestTranscriptGroupsToolResultNotices(t *testing.T) {
 	if got := replay.visibleRows(100); !slices.Equal(got, live.visibleRows(100)) {
 		t.Fatalf("replayed rows = %v, live rows = %v", got, live.visibleRows(100))
 	}
-	if len(live.blocks) != 3 || live.blocks[0].result != "capped" || !live.blocks[0].counted ||
-		live.blocks[0].retainedTokens != 2023 || live.blocks[0].artifact != "a2" ||
-		live.blocks[1].result != "result metering unavailable" || live.blocks[1].overwrite != `overwrote "note.txt"` ||
-		live.blocks[2].text != "cut: output cut off at 100 tokens" {
+	callsInGroup := live.exchanges[0].calls
+	if len(live.blocks) != 4 || callsInGroup[0].result != "capped" || !callsInGroup[0].counted ||
+		callsInGroup[0].retainedTokens != 2023 || callsInGroup[0].artifact != "a2" ||
+		callsInGroup[1].result != "result metering unavailable" || callsInGroup[1].overwrite != `overwrote "note.txt"` ||
+		live.blocks[3].text != "cut: output cut off at 100 tokens" {
 		t.Fatalf("unexpected transcript rows: %v", live.visibleRows(100))
 	}
 }
@@ -162,12 +163,15 @@ func TestTranscriptExchanges(t *testing.T) {
 		&core.Assistant{Content: "prose only"},
 	}, "")
 
-	checkExchanges(t, &live, []int{0, 3, 5, 8, 10},
-		[]string{toolKind, userKind, assistantKind, toolKind, traceKind, toolKind, traceKind,
-			assistantKind, toolKind, userKind, toolKind, userKind, assistantKind})
-	checkExchanges(t, &replay, []int{0, 3, 4, 8, 10},
-		[]string{toolKind, userKind, assistantKind, toolKind, toolKind, traceKind, traceKind,
-			assistantKind, toolKind, userKind, toolKind, userKind, assistantKind})
+	checkExchanges(t, &live, []int{1, 5, 7, 10, 13},
+		[]string{groupKind, toolKind, userKind, assistantKind, groupKind, toolKind, traceKind, toolKind, traceKind,
+			assistantKind, toolKind, userKind, groupKind, toolKind, userKind, assistantKind})
+	checkExchanges(t, &replay, []int{1, 5, 6, 10, 13},
+		[]string{groupKind, toolKind, userKind, assistantKind, groupKind, toolKind, toolKind, traceKind, traceKind,
+			assistantKind, toolKind, userKind, groupKind, toolKind, userKind, assistantKind})
+	if !slices.Equal(live.visibleRows(live.total), replay.visibleRows(replay.total)) {
+		t.Fatal("collapsed exchanges differ between live projection and replay")
+	}
 
 	live.recordCall(core.ToolCall{ID: "old session", Name: "read"}, "read old.txt")
 	live.replaceSession([]core.Event{&core.User{Text: "replacement"}}, "")
@@ -220,7 +224,7 @@ func TestTranscriptApprovalUsesExchangeCall(t *testing.T) {
 	tr.addUser("second")
 	tr.resize(80)
 	if len(tr.exchanges[0].calls) != 1 || tr.exchanges[0].calls[0] != preview ||
-		preview != tr.blocks[1] || preview.index != 1 || preview.callID != "one" ||
+		preview != tr.blocks[2] || preview.index != 2 || preview.callID != "one" ||
 		preview.approvalHeader != "" || preview.result != "exit code 0" {
 		t.Fatal("preview and result did not share the same call block")
 	}

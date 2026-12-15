@@ -17,6 +17,7 @@ import (
 const (
 	traceKind     = "trace"
 	toolKind      = "tool"
+	groupKind     = "tool group"
 	assistantKind = "assistant"
 	userKind      = "user"
 	reasoningKind = "reasoning"
@@ -28,6 +29,7 @@ type transcriptRow struct {
 
 type block struct {
 	prose                   strings.Builder
+	group                   *exchange
 	kind, text, result      string
 	callID, toolName        string
 	target, argumentText    string
@@ -42,11 +44,14 @@ type block struct {
 }
 
 type exchange struct {
-	calls []*block
+	header    *block
+	calls     []*block
+	collapsed bool
 }
 
 type transcript struct {
-	exchanges                        []exchange
+	exchanges                        []*exchange
+	runningExchange                  *exchange
 	calls                            map[string]*block
 	workspace                        string
 	blocks                           []*block
@@ -68,7 +73,13 @@ func (t *transcript) appendBlock(kind, text string) *block {
 func (t *transcript) addUser(text string) {
 	t.resetReasoning()
 	clear(t.calls)
-	t.exchanges = append(t.exchanges, exchange{})
+	if len(t.exchanges) > 0 {
+		prev := t.exchanges[len(t.exchanges)-1]
+		if prev.header != nil && !prev.collapsed {
+			t.toggleGroup(prev)
+		}
+	}
+	t.exchanges = append(t.exchanges, &exchange{})
 	t.prepare(t.appendBlock(userKind, text))
 	t.generationStart = len(t.blocks)
 }
@@ -117,6 +128,7 @@ func (t *transcript) project(event agent.Event) {
 	switch event := event.(type) {
 	case agent.UserRecorded:
 		t.addUser(event.Display)
+		t.runningExchange = t.exchanges[len(t.exchanges)-1]
 	case agent.TextDelta:
 		t.appendProse(event.Text, true)
 	case agent.ToolCall:
@@ -251,13 +263,17 @@ func (t *transcript) callBlock(id string) *block {
 		if t.calls == nil {
 			t.calls = make(map[string]*block)
 		}
-		b = t.appendBlock(toolKind, "")
-		b.callID = id
-		t.calls[id] = b
 		if len(t.exchanges) == 0 {
-			t.exchanges = append(t.exchanges, exchange{})
+			t.exchanges = append(t.exchanges, &exchange{})
 		}
-		current := &t.exchanges[len(t.exchanges)-1]
+		current := t.exchanges[len(t.exchanges)-1]
+		if current.header == nil {
+			current.header = t.appendBlock(groupKind, "")
+			current.header.group = current
+		}
+		b = t.appendBlock(toolKind, "")
+		b.callID, b.group = id, current
+		t.calls[id] = b
 		current.calls = append(current.calls, b)
 	}
 	return b
@@ -266,7 +282,7 @@ func (t *transcript) callBlock(id string) *block {
 func (t *transcript) recordCall(call core.ToolCall, description string) {
 	b := t.callBlock(call.ID)
 	b.projectCall(call, description)
-	t.prepare(b)
+	t.prepareCall(b)
 }
 
 func (t *transcript) recordResult(event agent.ToolDone) {
@@ -285,7 +301,7 @@ func (t *transcript) recordResult(event agent.ToolDone) {
 	default:
 		b.status = "✓"
 	}
-	t.prepare(b)
+	t.prepareCall(b)
 	delete(t.calls, event.CallID)
 }
 
@@ -297,7 +313,7 @@ func (t *transcript) expandApproval(call core.ToolCall, preview string) {
 	b.approvalHeader = call.Name + " · needs approval"
 	b.preview = preview
 	t.approvalBlock, t.showPreview = b, true
-	t.prepare(b)
+	t.prepareCall(b)
 }
 
 func (t *transcript) collapseApproval(id string) {
@@ -329,33 +345,54 @@ func (t *transcript) prepare(b *block) {
 	}
 }
 
-func (t *transcript) gapBefore(index int) int {
-	if index == 0 {
-		return 0
+func (t *transcript) prepareCall(b *block) {
+	t.prepare(b.group.header)
+	t.prepare(b)
+}
+
+func (t *transcript) toggleGroup(group *exchange) {
+	group.collapsed = !group.collapsed
+	t.wrap(group.header)
+	for _, call := range group.calls {
+		t.wrap(call)
 	}
-	if t.blocks[index-1].kind == toolKind && t.blocks[index].kind == toolKind {
-		return 0
-	}
-	return 1
+	t.reindex(group.header.index)
 }
 
 // reindex updates only the offsets that can have changed.
 func (t *transcript) reindex(start int) {
+	var prev *block
 	offset := 0
-	if start > 0 {
-		prev := t.blocks[start-1]
-		offset = prev.offset + len(prev.rows)
+	for i := start - 1; i >= 0; i-- {
+		if b := t.blocks[i]; len(b.rows) > 0 {
+			prev = b
+			offset = b.offset + len(b.rows)
+			break
+		}
 	}
 	for i := start; i < len(t.blocks); i++ {
 		b := t.blocks[i]
-		offset += t.gapBefore(i)
 		b.index, b.offset = i, offset
-		offset += len(b.rows)
+		if len(b.rows) == 0 {
+			continue
+		}
+		if prev != nil && (b.kind != toolKind || (prev.kind != toolKind && prev != b.group.header)) {
+			b.offset++
+		}
+		prev, offset = b, b.offset+len(b.rows)
 	}
 	t.total = offset
 }
 
 func (t *transcript) wrap(b *block) {
+	if b.kind == groupKind {
+		b.rows = append(b.rows[:0], transcriptRow{text: b.group.summary(t.width), kind: groupKind})
+		return
+	}
+	if b.kind == toolKind && b.group.collapsed {
+		b.rows = b.rows[:0]
+		return
+	}
 	if b.kind == toolKind && b.approvalHeader == "" {
 		b.rows = append(b.rows[:0], transcriptRow{text: b.compactToolRow(t.width), kind: toolKind})
 		return
@@ -486,6 +523,9 @@ func (t *transcript) visibleRows(rows int) []transcriptRow {
 	visible := make([]transcriptRow, 0, bottom-top)
 	for ; i < len(t.blocks) && top < bottom; i++ {
 		b := t.blocks[i]
+		if len(b.rows) == 0 {
+			continue
+		}
 		end := b.offset + len(b.rows)
 		if top < b.offset {
 			visible = append(visible, transcriptRow{})
@@ -517,6 +557,7 @@ func (t *transcript) startTurn() {
 }
 
 func (t *transcript) finishTurn() {
+	t.runningExchange = nil
 	clear(t.calls)
 	t.generationStart = len(t.blocks)
 }
