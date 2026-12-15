@@ -127,6 +127,7 @@ func TestSessionCommandResume(t *testing.T) {
 	d, a := openSessionUI(t)
 	d.typeText("current conversation")
 	d.key(tea.KeyEnter, 0)
+	d.event(agent.UserRecorded{Display: "current conversation"})
 	d.event(agent.Done{Reason: agent.ModelFinished})
 
 	d.openSessionPicker()
@@ -174,6 +175,7 @@ func TestSessionCommandResumeFailureKeepsActiveView(t *testing.T) {
 	d, a := openSessionUI(t)
 	d.typeText("current conversation")
 	d.key(tea.KeyEnter, 0)
+	d.event(agent.UserRecorded{Display: "current conversation"})
 	d.event(agent.Done{Reason: agent.ModelFinished})
 
 	d.openSessionPicker()
@@ -299,6 +301,7 @@ func TestForkSessionOutcome(t *testing.T) {
 			d, a := openSessionUI(t)
 			d.typeText("source transcript")
 			d.key(tea.KeyEnter, 0)
+			d.event(agent.UserRecorded{Display: "source transcript"})
 			d.event(agent.Done{Reason: agent.ModelFinished})
 			a.current.Events = []core.Event{&core.User{Text: "retained"}, &core.User{Text: "source transcript"}}
 			const provenance = "Forked from session original before turn 2"
@@ -353,6 +356,7 @@ func TestSessionCommandReload(t *testing.T) {
 	d, a := openSessionUI(t)
 	d.typeText("keep this conversation")
 	d.key(tea.KeyEnter, 0)
+	d.event(agent.UserRecorded{Display: "keep this conversation"})
 	d.event(agent.Done{Reason: agent.ModelFinished})
 	a.current.Events = []core.Event{&core.User{Text: "keep this conversation"}}
 

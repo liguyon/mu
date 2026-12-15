@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"cmp"
 	"fmt"
 	"regexp"
 	"slices"
@@ -29,6 +30,7 @@ type transcriptRow struct {
 type block struct {
 	prose                   strings.Builder
 	kind, text, result      string
+	callID                  string
 	approvalHeader, preview string
 	status                  string
 	rows                    []transcriptRow
@@ -37,7 +39,12 @@ type block struct {
 	overwrote               bool
 }
 
+type exchange struct {
+	calls []*block
+}
+
 type transcript struct {
+	exchanges                        []exchange
 	calls                            map[string]*block
 	workspace                        string
 	blocks                           []*block
@@ -58,6 +65,8 @@ func (t *transcript) appendBlock(kind, text string) *block {
 
 func (t *transcript) addUser(text string) {
 	t.resetReasoning()
+	clear(t.calls)
+	t.exchanges = append(t.exchanges, exchange{})
 	t.prepare(t.appendBlock(userKind, text))
 	t.generationStart = len(t.blocks)
 }
@@ -148,11 +157,7 @@ func (t *transcript) replayEvent(event core.Event, retained map[string]int) {
 	switch event := event.(type) {
 	case *core.User:
 		if event != nil {
-			text := event.Display
-			if text == "" {
-				text = event.Text
-			}
-			t.addUser(text)
+			t.addUser(cmp.Or(event.Display, event.Text))
 		}
 	case *core.Assistant:
 		if event != nil {
@@ -240,7 +245,13 @@ func (t *transcript) callBlock(id string) *block {
 			t.calls = make(map[string]*block)
 		}
 		b = t.appendBlock(toolKind, "")
+		b.callID = id
 		t.calls[id] = b
+		if len(t.exchanges) == 0 {
+			t.exchanges = append(t.exchanges, exchange{})
+		}
+		current := &t.exchanges[len(t.exchanges)-1]
+		current.calls = append(current.calls, b)
 	}
 	return b
 }
@@ -499,12 +510,8 @@ func (t *transcript) page(direction, rows int) {
 	t.showPreview = false
 }
 
-func (t *transcript) startTurn(input string, skillInvocation bool) {
-	if skillInvocation {
-		t.resetReasoning()
-	} else {
-		t.addUser(input)
-	}
+func (t *transcript) startTurn() {
+	t.resetReasoning()
 	t.generationStart = len(t.blocks)
 	t.follow = true
 }

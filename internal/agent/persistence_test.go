@@ -125,3 +125,32 @@ func TestTruncatedArtifactWriteFailureLeavesNoUnansweredCalls(t *testing.T) {
 			len(model.streamed), len(transcript.tools), len(results(f.log)))
 	}
 }
+
+type userAppendFailure struct {
+	agent.Log
+}
+
+func (log userAppendFailure) Append(event core.Event) error {
+	if _, ok := event.(*core.User); ok {
+		return errors.New("user storage unavailable")
+	}
+	return log.Log.Append(event)
+}
+
+func TestUserAppendFailureDoesNotPublishInput(t *testing.T) {
+	t.Parallel()
+	model := &scriptedModel{}
+	f := newFixture(t, model, 2)
+	f.agent = agent.New(model, userAppendFailure{f.log}, f.tools, agent.PromptPolicy{}, f.opts)
+
+	done, events := delegatedTurn(t, f.agent, "Summarize the note")
+	if done.Reason != agent.PersistenceError {
+		t.Fatalf("Done reason = %q, want persistence error", done.Reason)
+	}
+	for _, event := range events {
+		switch event.(type) {
+		case agent.UserRecorded, agent.TextDelta:
+			t.Errorf("failed append published %v", event)
+		}
+	}
+}

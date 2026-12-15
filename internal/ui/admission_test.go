@@ -51,11 +51,21 @@ func TestTurnAdmissionAcceptsDraft(t *testing.T) {
 			if a.checkCtx != nil || len(a.inputs) != 0 || len(m.history.entries) != 0 || string(m.input.text) != tc.draft {
 				t.Fatal("Enter while checking changed the draft or accepted the turn")
 			}
+			blocks := len(m.transcript.blocks)
 			result := cmd()
 			m.update(result)
 			m.update(result)
+			if len(m.transcript.exchanges) != 0 || len(m.transcript.blocks) != blocks {
+				t.Fatal("submission added a user row before persistence")
+			}
+			display := tc.draft
 			if tc.want.Invocation != "" {
-				m.onEvent(agent.UserRecorded{Display: tc.draft + " · 3 tok"})
+				display += " · 3 tok"
+			}
+			m.onEvent(agent.UserRecorded{Display: display})
+			if len(m.transcript.exchanges) != 1 || len(m.transcript.blocks) != blocks+1 ||
+				m.transcript.blocks[blocks].kind != userKind || m.transcript.blocks[blocks].text != display {
+				t.Fatal("recorded input did not create exactly one user row and exchange")
 			}
 			if !slices.Equal(a.inputs, []agent.Input{tc.want}) || !slices.Equal(m.history.entries, []string{tc.draft}) ||
 				len(m.input.text) != 0 || !strings.Contains(m.View().Content, tc.draft) {
@@ -122,7 +132,7 @@ func TestTurnAdmissionFailureRetainsDraft(t *testing.T) {
 	m.update(tea.PasteMsg{Content: "retry me"})
 	m.update(m.update(admissionEnter)())
 	if !m.isEditing() || string(m.input.text) != "retry me" || len(a.inputs) != 0 || len(m.history.entries) != 0 ||
-		!strings.Contains(m.View().Content, "router refused to load") {
+		len(m.transcript.exchanges) != 0 || !strings.Contains(m.View().Content, "router refused to load") {
 		t.Fatal("readiness failure did not leave an editable draft and diagnostic")
 	}
 	a.err = nil

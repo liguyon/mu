@@ -16,6 +16,7 @@ func TestTranscriptGutterAlignsMessages(t *testing.T) {
 	d := openUI(t)
 	d.typeText("inspect the project")
 	d.key(tea.KeyEnter, 0)
+	d.event(agent.UserRecorded{Display: "inspect the project"})
 	d.event(agent.ReasoningProgress{Tokens: 2, Budget: 10})
 	d.event(agent.TextDelta{Text: "first line"})
 	d.event(agent.TextDelta{Text: "\nsecond line"})

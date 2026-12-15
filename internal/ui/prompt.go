@@ -182,7 +182,7 @@ func (m *model) startTurn(agentInput agent.Input, start func(agent.Input) error)
 	if agentInput.Invocation != "" {
 		display = agentInput.Invocation
 	}
-	m.transcript.startTurn(display, agentInput.Invocation != "")
+	m.transcript.startTurn()
 	m.activity = "generating"
 	m.clearPrompt()
 	return m.history.accept(display)

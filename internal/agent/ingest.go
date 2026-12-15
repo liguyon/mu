@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"strings"
@@ -23,9 +24,7 @@ func (a *Agent) recordInput(ctx context.Context, input Input) turnStop {
 	if err := a.log.Append(user); err != nil {
 		return failed(PersistenceError, fmt.Errorf("append user input: %w", err))
 	}
-	if input.Invocation != "" {
-		a.events <- UserRecorded{Display: user.Display}
-	}
+	a.events <- UserRecorded{Display: cmp.Or(user.Display, user.Text)}
 	if preview.Marker != "" {
 		if err := a.recordTrace("cut", strings.TrimSpace(preview.Marker)); err != nil {
 			return failed(PersistenceError, fmt.Errorf("append input cut trace: %w", err))

@@ -87,10 +87,11 @@ func TestTurnIngestion(t *testing.T) {
 	input := strings.Repeat("input line for preview\n", f.opts.Budget.InputCap)
 	putFile(t, f.root, "note.txt", content)
 	submit(t, f.agent, agent.Input{Text: input})
+	recorded := awaitEvent[agent.UserRecorded](t, f.agent)
 	notice := awaitEvent[agent.Trace](t, f.agent)
 	answer(t, awaitEvent[agent.Ask](t, f.agent), bash, agent.Answer{Allow: true})
 	checkStop(t, f, awaitEvent[agent.Done](t, f.agent), agent.ModelFinished, "model finished")
-	checkInputPreview(t, f, model, input, notice)
+	checkInputPreview(t, f, model, input, recorded, notice)
 	checkToolPreviews(t, f, content)
 	checkToolPreviewMessages(t, model.streamed[1].Messages, results(f.log))
 }
@@ -144,7 +145,7 @@ func TestTurnReadOutline(t *testing.T) {
 	checkToolPreviewMessages(t, model.streamed[1].Messages, got[:1])
 }
 
-func checkInputPreview(t *testing.T, f fixture, model *scriptedModel, input string, notice agent.Trace) {
+func checkInputPreview(t *testing.T, f fixture, model *scriptedModel, input string, recorded agent.UserRecorded, notice agent.Trace) {
 	t.Helper()
 	events := f.log.Events()
 	if len(events) < 2 || len(model.streamed) != 2 {
@@ -153,6 +154,9 @@ func checkInputPreview(t *testing.T, f fixture, model *scriptedModel, input stri
 	user, ok := events[1].(*core.User)
 	if !ok || user.ArtifactID == "" || user.Truncation == "" {
 		t.Fatalf("first user record = %#v, want preview with artifact and marker", events[1])
+	}
+	if recorded.Display != user.Text {
+		t.Errorf("recorded display = %q, want saved text %q", recorded.Display, user.Text)
 	}
 	path := f.log.ArtifactPath(user.ArtifactID)
 	checkPreview(t, user.Text, user.Truncation, path, f.opts.Budget.InputCap)

@@ -22,6 +22,7 @@ func TestInputPaletteRefreshesCachedRows(t *testing.T) {
 	d.key(tea.KeyEnter, tea.ModAlt)
 	d.typeText("last")
 	d.key(tea.KeyEnter, 0)
+	d.event(agent.UserRecorded{Display: "12345界\n\nlast"})
 	d.event(agent.Done{Reason: agent.ModelFinished})
 
 	for _, theme := range []struct {
@@ -58,6 +59,7 @@ func TestPalettesPreserveLayout(t *testing.T) {
 	d := openUIWithFooter(t, ui.FooterInfo{Model: "test-model", PromptCap: 32768, FoldTrigger: 18432})
 	d.typeText("earlier prompt")
 	d.key(tea.KeyEnter, 0)
+	d.event(agent.UserRecorded{Display: "earlier prompt"})
 	d.event(agent.Trace{Kind: "info", Text: "earlier trace"})
 	d.event(agent.Done{Reason: agent.ModelFinished})
 	d.typeText("/re")

@@ -19,6 +19,7 @@ func TestTurnTranscript(t *testing.T) {
 	d.key(tea.KeyEnter, tea.ModAlt)
 	d.typeText("two lines")
 	d.key(tea.KeyEnter, 0)
+	d.event(agent.UserRecorded{Display: "inspect\ntwo lines"})
 	if len(d.agent.inputs) != 1 || d.agent.inputs[0].Text != "inspect\ntwo lines" {
 		t.Fatalf("submitted inputs = %+v, want one multiline input", d.agent.inputs)
 	}

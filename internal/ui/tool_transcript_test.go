@@ -14,6 +14,7 @@ func TestToolTranscriptApprovalExpandsAndCollapses(t *testing.T) {
 	d := openUI(t)
 	d.typeText("run a tool")
 	d.key(tea.KeyEnter, 0)
+	d.event(agent.UserRecorded{Display: "run a tool"})
 	d.event(agent.ToolCall{CallID: "one", Description: "bash echo first echo last"})
 	reply := make(chan agent.Answer, 1)
 	d.event(agent.Ask{

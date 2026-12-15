@@ -115,3 +115,112 @@ func TestTranscriptGroupsToolResultNotices(t *testing.T) {
 		t.Fatalf("unexpected transcript rows: %v", live.visibleRows(100))
 	}
 }
+
+func TestTranscriptExchanges(t *testing.T) {
+	t.Parallel()
+	live := transcript{width: 80}
+	for _, event := range []agent.Event{
+		agent.ToolCall{CallID: "legacy"},
+		agent.UserRecorded{Display: "first"},
+		agent.TextDelta{Text: "first batch"},
+		agent.ToolCall{CallID: "one"},
+		agent.Trace{Kind: "info", Text: "executing first call"},
+		agent.ToolCall{CallID: "two"},
+		agent.ToolDone{CallID: "two", Summary: "second result"},
+		agent.ToolDone{CallID: "one", Summary: "first result"},
+		agent.Trace{Kind: "info", Text: "between batches"},
+		agent.TextDelta{Text: "second batch"},
+		agent.ToolCall{CallID: "pending"},
+	} {
+		live.project(event)
+	}
+	live.finishTurn()
+	if len(live.calls) != 0 {
+		t.Fatal("completion retained the pending lookup")
+	}
+	live.project(agent.UserRecorded{Display: "second"})
+	live.project(agent.ToolCall{CallID: "pending"})
+	live.project(agent.ToolDone{CallID: "pending", Summary: "reused ID"})
+	live.project(agent.UserRecorded{Display: "third"})
+	live.project(agent.TextDelta{Text: "prose only"})
+
+	replay := transcript{width: 80}
+	replay.replaceSession([]core.Event{
+		&core.Assistant{ToolCalls: []core.ToolCall{{ID: "legacy"}}},
+		&core.User{Text: "first"},
+		&core.Assistant{Content: "first batch", ToolCalls: []core.ToolCall{{ID: "one"}, {ID: "two"}}},
+		&core.Trace{Kind: "info", Text: "executing first call"},
+		&core.ToolResult{CallID: "two", Display: "second result"},
+		&core.ToolResult{CallID: "one", Display: "first result"},
+		&core.Trace{Kind: "info", Text: "between batches"},
+		&core.Assistant{Content: "second batch", ToolCalls: []core.ToolCall{{ID: "pending"}}},
+		&core.User{Text: "second"},
+		&core.Assistant{ToolCalls: []core.ToolCall{{ID: "pending"}}},
+		&core.ToolResult{CallID: "pending", Display: "reused ID"},
+		&core.User{Text: "third"},
+		&core.Assistant{Content: "prose only"},
+	}, "")
+
+	checkExchanges(t, &live, []int{0, 3, 5, 8, 10},
+		[]string{toolKind, userKind, assistantKind, toolKind, traceKind, toolKind, traceKind,
+			assistantKind, toolKind, userKind, toolKind, userKind, assistantKind})
+	checkExchanges(t, &replay, []int{0, 3, 4, 8, 10},
+		[]string{toolKind, userKind, assistantKind, toolKind, toolKind, traceKind, traceKind,
+			assistantKind, toolKind, userKind, toolKind, userKind, assistantKind})
+
+	live.recordCall("old session", "read old.txt")
+	live.replaceSession([]core.Event{&core.User{Text: "replacement"}}, "")
+	live.recordResult("old session", "stale result", false)
+	if len(live.exchanges) != 1 || len(live.exchanges[0].calls) != 0 || len(live.calls) != 0 ||
+		len(live.blocks) != 1 || live.blocks[0].text != "replacement" {
+		t.Fatal("session replacement retained the previous projection")
+	}
+}
+
+func checkExchanges(t *testing.T, tr *transcript, positions []int, kinds []string) {
+	t.Helper()
+	gotKinds := make([]string, 0, len(tr.blocks))
+	for _, b := range tr.blocks {
+		gotKinds = append(gotKinds, b.kind)
+	}
+	if !slices.Equal(gotKinds, kinds) {
+		t.Fatalf("block order = %v, want %v", gotKinds, kinds)
+	}
+	wantIDs := [][]string{{"legacy"}, {"one", "two", "pending"}, {"pending"}, nil}
+	wantResults := []string{"", "first result", "second result", "", "reused ID"}
+	if len(tr.exchanges) != len(wantIDs) {
+		t.Fatalf("got %d exchanges, want %d", len(tr.exchanges), len(wantIDs))
+	}
+	position := 0
+	for i, exchange := range tr.exchanges {
+		if len(exchange.calls) != len(wantIDs[i]) {
+			t.Fatalf("exchange %d: got %d calls, want %v", i, len(exchange.calls), wantIDs[i])
+		}
+		for j, b := range exchange.calls {
+			index := positions[position]
+			if b != tr.blocks[index] || b.index != index || b.callID != wantIDs[i][j] ||
+				b.result != wantResults[position] || (b.status == "") != (b.result == "") {
+				t.Errorf("exchange %d call %d: block %d, ID %q, status %q, result %q", i, j, b.index, b.callID, b.status, b.result)
+			}
+			position++
+		}
+	}
+}
+
+func TestTranscriptApprovalUsesExchangeCall(t *testing.T) {
+	t.Parallel()
+	var tr transcript
+	tr.addUser("first")
+	tr.reasoning(agent.ReasoningProgress{Text: "thinking"})
+	tr.expandApproval(core.ToolCall{ID: "one", Name: "bash"}, "echo hello")
+	preview := tr.approvalBlock
+	tr.recordCall("one", "bash echo hello")
+	tr.recordResult("one", "exit code 0", false)
+	tr.addUser("second")
+	tr.resize(80)
+	if len(tr.exchanges[0].calls) != 1 || tr.exchanges[0].calls[0] != preview ||
+		preview != tr.blocks[1] || preview.index != 1 || preview.callID != "one" ||
+		preview.approvalHeader != "" || preview.result != "exit code 0" {
+		t.Fatal("preview and result did not share the same call block")
+	}
+}
