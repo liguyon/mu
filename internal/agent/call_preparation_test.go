@@ -55,7 +55,7 @@ func TestRepairBeforeApprovalAndExecution(t *testing.T) {
 	var loggedRepairs []agent.Trace
 	for _, event := range f.log.Events() {
 		if trace, ok := event.(*core.Trace); ok && trace.Kind == "repair" {
-			loggedRepairs = append(loggedRepairs, agent.Trace{Kind: trace.Kind, Text: trace.Text})
+			loggedRepairs = append(loggedRepairs, agent.Trace(*trace))
 		}
 	}
 	if len(transcript.repairs) != 1 || !slices.Equal(loggedRepairs, transcript.repairs) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -280,10 +281,10 @@ func checkReplayedTraces(t *testing.T, log *session.Session, kind string, live [
 	var replayed []agent.Trace
 	for _, event := range log.Events() {
 		if trace, ok := event.(*core.Trace); ok && trace.Kind == kind {
-			replayed = append(replayed, agent.Trace{Kind: trace.Kind, Text: trace.Text})
+			replayed = append(replayed, agent.Trace(*trace))
 		}
 	}
-	if !slices.Equal(replayed, live) {
+	if !reflect.DeepEqual(replayed, live) {
 		t.Errorf("replayed %s traces = %v, want live traces %v", kind, replayed, live)
 	}
 }
