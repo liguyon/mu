@@ -18,9 +18,12 @@ import (
 type sessionAgent interface {
 	New(context.Context) (agent.SessionOutcome, error)
 	NewWithSelection(context.Context, agent.ToolSelection) (agent.SessionOutcome, error)
-	Sessions(context.Context) ([]agent.SessionInfo, error)
 	Resume(context.Context, string) (agent.SessionOutcome, error)
 	Reload(context.Context) (agent.SessionOutcome, error)
+}
+
+type sessionLister interface {
+	Sessions(context.Context) ([]agent.SessionInfo, []agent.SessionFailure, error)
 }
 
 type forkAgent interface {
@@ -44,6 +47,7 @@ type sessionPicker struct {
 func (*sessionPicker) interactionState() {}
 
 type sessionPickerResult struct {
+	failures []agent.SessionFailure
 	err      error
 	owner    *runningOperation
 	sessions []agent.SessionInfo
@@ -64,8 +68,10 @@ type forkMessage struct {
 }
 
 type forkPickerResult struct {
-	owner  *runningOperation
-	picker *forkPicker
+	err      error
+	owner    *runningOperation
+	picker   *forkPicker
+	failures []agent.SessionFailure
 }
 
 type sessionCommandResult struct {
@@ -167,10 +173,14 @@ func (m *model) startForkPicker() tea.Cmd {
 		m.transcript.warn(errors.New("session commands are unavailable"))
 		return nil
 	}
+	lister, _ := m.agent.(sessionLister)
 	return m.startOperation("", false, func(ctx context.Context, op *runningOperation) tea.Msg {
 		result := forkPickerResult{owner: op}
 		if ctx.Err() != nil {
 			return result
+		}
+		if lister != nil {
+			_, result.failures, result.err = lister.Sessions(ctx)
 		}
 		view := fa.CurrentSession()
 		picker := &forkPicker{agent: fa, sourceID: view.ID}
@@ -198,6 +208,8 @@ func (m *model) finishForkPicker(result forkPickerResult) {
 	if !m.finishOperation(result.owner) || result.owner.canceled || result.picker == nil {
 		return
 	}
+	m.reportSessionFailures(result.failures)
+	m.transcript.warn(result.err)
 	if len(result.picker.messages) == 0 {
 		m.transcript.addTrace("info", "No user messages to fork before.")
 		return
@@ -286,29 +298,35 @@ func (m *model) startSessionOperation(action sessionAction, id string, selection
 }
 
 func (m *model) startSessionPicker() tea.Cmd {
-	sa, ok := m.agent.(sessionAgent)
+	sa, ok := m.agent.(sessionLister)
 	if !ok {
 		m.transcript.warn(errors.New("session commands are unavailable"))
 		return nil
 	}
 	return m.startOperation("", false, func(ctx context.Context, op *runningOperation) tea.Msg {
-		sessions, err := sa.Sessions(ctx)
-		return sessionPickerResult{owner: op, sessions: sessions, err: err}
+		sessions, failures, err := sa.Sessions(ctx)
+		return sessionPickerResult{owner: op, sessions: sessions, failures: failures, err: err}
 	})
 }
 
 func (m *model) finishSessionPicker(result sessionPickerResult) {
-	if !m.finishOperation(result.owner) {
+	if !m.finishOperation(result.owner) || result.owner.canceled {
 		return
 	}
+	m.reportSessionFailures(result.failures)
 	switch {
 	case result.err != nil:
 		m.transcript.warn(result.err)
-	case result.owner.canceled:
 	case len(result.sessions) == 0:
 		m.transcript.recordTrace("info", "no sessions found")
 	default:
 		m.interaction = &sessionPicker{sessions: result.sessions}
+	}
+}
+
+func (m *model) reportSessionFailures(failures []agent.SessionFailure) {
+	for _, failure := range failures {
+		m.transcript.warn(fmt.Errorf("session %q: %w", failure.ID, failure.Err))
 	}
 }
 

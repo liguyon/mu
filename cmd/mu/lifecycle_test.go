@@ -37,7 +37,7 @@ func TestLifecycleNew(t *testing.T) {
 	finishTurn(t, f.a)
 	putFile(t, filepath.Join(f.workspace, "AGENTS.md"), "new instructions")
 	checkNewHeadReport(t, f)
-	list, err := f.a.Sessions(t.Context())
+	list, _, err := f.a.Sessions(t.Context())
 	if err != nil || len(list) != 2 || list[1].ID != filepath.Base(initial.Dir) || list[1].FirstUserLine != "old history" ||
 		list[1].StartedAt.IsZero() || list[1].Model != fixtureModelID {
 		t.Fatalf("Sessions = (%+v, %v), want a new session and the original metadata", list, err)
@@ -370,6 +370,19 @@ func TestLifecycleFork(t *testing.T) {
 			t.Fatal(appendErr)
 		}
 	}
+	archive := filepath.Dir(sourceDir)
+	for id, contents := range map[string]string{
+		"broken-session": "{bad}\n",
+		"torn-session":   "{\"type\":\"session_start\",\"model\":\"torn-model\"}\n{",
+	} {
+		dir := filepath.Join(archive, id)
+		if mkdirErr := os.Mkdir(dir, 0o700); mkdirErr != nil {
+			t.Fatal(mkdirErr)
+		}
+		if writeErr := os.WriteFile(filepath.Join(dir, "events.jsonl"), []byte(contents), 0o600); writeErr != nil {
+			t.Fatal(writeErr)
+		}
+	}
 	original := lifecycleLog(t, sourceDir)
 	drainLifecycleRequests(requests)
 
@@ -377,7 +390,8 @@ func TestLifecycleFork(t *testing.T) {
 	driver := slashSkillFixture{t: t, a: a, m: m}
 	driver.submit("/fork")
 	if view := driver.m.View().Content; !strings.Contains(view, "› Turn 2 · second request") ||
-		!strings.Contains(view, "Turn 1 · first request") {
+		!strings.Contains(view, "Turn 1 · first request") || !strings.Contains(view, `warn: session "broken-session"`) ||
+		!strings.Contains(view, "events.jsonl:1:") {
 		t.Fatalf("fork picker lost the recorded prompts: %q", view)
 	}
 	cmd := driver.key(tea.KeyPressMsg{Code: tea.KeyEnter})
@@ -395,7 +409,7 @@ func TestLifecycleFork(t *testing.T) {
 	checkLifecycleLock(t, forkDir, true)
 	checkForkTrace(t, fork.Events, 4, provenance)
 	checkLifecycleForkView(t, &driver, provenance)
-	if len(requests) != 0 || lifecycleLog(t, sourceDir) != original || len(lifecycleSessions(t, workspace)) != 2 {
+	if len(requests) != 0 || lifecycleLog(t, sourceDir) != original || len(lifecycleSessions(t, workspace)) != 3 {
 		t.Fatal("fork contacted the model, modified the source, or published the wrong number of sessions")
 	}
 	if resolved := runtime.resolver.ArtifactPath(artifact); resolved != filepath.Join(forkDir, "artifacts", artifact) {
@@ -408,6 +422,13 @@ func TestLifecycleFork(t *testing.T) {
 		t.Fatalf("read @%s in fork = %+v", artifact, read)
 	}
 
+	driver.submit("/resume ")
+	if view := driver.m.View().Content; !strings.Contains(view, `warn: session "broken-session"`) ||
+		!strings.Contains(view, "events.jsonl:1:") || !strings.Contains(view, "torn-model") ||
+		!strings.Contains(view, "first request") {
+		t.Fatalf("resume picker omitted available sessions or the corrupt log warning: %q", view)
+	}
+	driver.key(tea.KeyPressMsg{Code: tea.KeyEscape})
 	resumeLifecycleSession(t, &driver, sourceID)
 	checkLifecycleLock(t, forkDir, false)
 	checkLifecycleLock(t, sourceDir, true)
@@ -437,7 +458,7 @@ func TestLifecycleFork(t *testing.T) {
 	nestedDir := filepath.Join(filepath.Dir(sourceDir), nested.View.ID)
 	checkLifecycleLock(t, forkDir, false)
 	checkLifecycleLock(t, nestedDir, true)
-	if len(requests) != 0 || len(lifecycleSessions(t, workspace)) != 3 {
+	if len(requests) != 0 || len(lifecycleSessions(t, workspace)) != 4 {
 		t.Fatal("nested fork contacted the model or published the wrong number of sessions")
 	}
 }
@@ -863,7 +884,7 @@ func checkLifecycleCost(t *testing.T, ask agent.Ask, tokens int) {
 
 func lifecycleSessions(t *testing.T, workspace string) []session.Info {
 	t.Helper()
-	list, err := session.List(workspace)
+	list, _, err := session.List(workspace)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -964,7 +985,7 @@ func TestSessionUICleanupFailureAfterCommit(t *testing.T) {
 func resumeLifecycleSession(t *testing.T, driver *slashSkillFixture, id string) {
 	t.Helper()
 	driver.submit("/resume ")
-	list, err := driver.a.Sessions(t.Context())
+	list, _, err := driver.a.Sessions(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

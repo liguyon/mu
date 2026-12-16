@@ -581,7 +581,7 @@ func delegatedID(t *testing.T, data []byte) string {
 
 func checkDelegatedLock(t *testing.T, workspace, id string) *session.Session {
 	t.Helper()
-	log, err := session.OpenByID(workspace, id)
+	log, err := session.OpenForResume(workspace, id)
 	if err != nil {
 		t.Fatalf("reacquire session %q: %v", id, err)
 	}

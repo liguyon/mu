@@ -2,10 +2,11 @@
 package session
 
 import (
-	"bytes"
+	"bufio"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -74,17 +75,8 @@ var ErrBusy = errors.New("session writer busy")
 // ErrNotFound indicates that the requested session directory is absent.
 var ErrNotFound = errors.New("session not found")
 
-// OpenByID opens an existing session by its literal workspace directory name.
-func OpenByID(workspace, id string) (*Session, error) {
-	return openByID(workspace, id, true)
-}
-
 // OpenForResume opens the session writer and defers log repair until the first append.
 func OpenForResume(workspace, id string) (*Session, error) {
-	return openByID(workspace, id, false)
-}
-
-func openByID(workspace, id string, repair bool) (*Session, error) {
 	if id == "" || id == "." || id == ".." || filepath.IsAbs(id) || strings.ContainsAny(id, "/\\\x00") {
 		return nil, fmt.Errorf("invalid session ID %q", id)
 	}
@@ -102,7 +94,7 @@ func openByID(workspace, id string, repair bool) (*Session, error) {
 	if !entry.IsDir() {
 		return nil, fmt.Errorf("session %q is not a directory", id)
 	}
-	return open(dir, repair)
+	return open(dir, false)
 }
 
 // Open replays the event log and finds the latest artifact reservation.
@@ -158,22 +150,46 @@ func (s *Session) Close() error {
 }
 
 func scanEvents(path string) ([]core.Event, int64, bool, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, 0, false, err
-	}
-	lastNewline := bytes.LastIndexByte(data, '\n')
-	complete := data[:lastNewline+1]
-	torn := lastNewline != len(data)-1
 	var events []core.Event
-	for _, line := range bytes.Split(complete, []byte{'\n'})[:max(0, bytes.Count(complete, []byte{'\n'}))] {
-		event, err := core.UnmarshalEvent(line)
-		if err != nil {
-			return nil, 0, false, fmt.Errorf("%s:%d: %w", path, len(events)+1, err)
-		}
+	completeBytes, torn, err := walkEvents(path, func(event core.Event) {
 		events = append(events, event)
+	})
+	return events, completeBytes, torn, err
+}
+
+// walkEvents decodes newline-terminated records and ignores an incomplete tail.
+func walkEvents(path string, visit func(core.Event)) (completeBytes int64, torn bool, err error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return 0, false, err
 	}
-	return events, int64(lastNewline + 1), torn, nil
+	defer func() { err = errors.Join(err, file.Close()) }()
+	reader := bufio.NewReader(file)
+	var record []byte
+	for line := 1; ; line++ {
+		part, err := reader.ReadSlice('\n')
+		for errors.Is(err, bufio.ErrBufferFull) {
+			record = append(record, part...)
+			part, err = reader.ReadSlice('\n')
+		}
+		if errors.Is(err, io.EOF) {
+			return completeBytes, len(record)+len(part) > 0, nil
+		}
+		if err != nil {
+			return 0, false, fmt.Errorf("%s:%d: %w", path, line, err)
+		}
+		if len(record) > 0 {
+			record = append(record, part...)
+			part = record
+		}
+		event, err := core.UnmarshalEvent(part[:len(part)-1])
+		if err != nil {
+			return 0, false, fmt.Errorf("%s:%d: %w", path, line, err)
+		}
+		visit(event)
+		completeBytes += int64(len(part))
+		record = record[:0]
+	}
 }
 
 // Append writes a complete JSON line before updating the event mirror.

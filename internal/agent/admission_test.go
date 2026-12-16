@@ -205,7 +205,7 @@ func TestAdmissionRejectsBeforeTurn(t *testing.T) {
 				case "cancel start":
 					cancel()
 				case "lifecycle":
-					if _, listErr := a.Sessions(t.Context()); listErr == nil {
+					if _, _, listErr := a.Sessions(t.Context()); listErr == nil {
 						t.Fatal("expected unavailable session store")
 					}
 				case "prepare":
