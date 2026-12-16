@@ -19,11 +19,11 @@ import (
 
 const headIntro = `Use plain text for every reply unless the user requests Markdown. Short paragraphs, no backticks, bullets, headings, or emphasis.
 
-You are an agent running inside mu, a coding harness, working on the user's repository with the tools provided.
+You are an agent running inside mu, a harness that provides you with tools to work on the user's filesystem.
 
 Skills (load when relevant):`
 
-const headNotesIntro = "The notes below were written by the user and the project. They are reference, not a description of you. Workspace notes override user notes; the user's requests override both."
+const headNotesIntro = "The notes below were written by the user and the workspace. They are reference, not a description of you. Workspace notes override user notes; the user's requests override both."
 
 type sessionHead struct {
 	skills     *skill.Registry
