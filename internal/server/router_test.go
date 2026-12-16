@@ -44,7 +44,7 @@ func TestDiscoverRouter(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	catalog, err := server.DiscoverRouter(t.Context(), srv.URL)
+	catalog, err := server.New(srv.URL, "").DiscoverRouter(t.Context())
 	want := []server.CatalogModel{{ID: modelID, Status: server.ModelLoaded}}
 	if err != nil || !reflect.DeepEqual(catalog, want) {
 		t.Fatalf("DiscoverRouter() = %+v, %v; want %+v", catalog, err, want)
@@ -81,7 +81,7 @@ func TestDiscoverRouterFailures(t *testing.T) {
 				}
 			}))
 			defer srv.Close()
-			_, err := server.DiscoverRouter(t.Context(), srv.URL)
+			_, err := server.New(srv.URL, "").DiscoverRouter(t.Context())
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("DiscoverRouter() error = %v; want %q", err, tc.want)
 			}
@@ -92,7 +92,7 @@ func TestDiscoverRouterFailures(t *testing.T) {
 func TestDiscoverUnreachableRouter(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler())
 	srv.Close()
-	_, err := server.DiscoverRouter(t.Context(), srv.URL)
+	_, err := server.New(srv.URL, "").DiscoverRouter(t.Context())
 	if err == nil || !strings.Contains(err.Error(), "connect to llama-server router at "+srv.URL) {
 		t.Fatalf("DiscoverRouter() error = %v; want direct connection error", err)
 	}
@@ -109,7 +109,7 @@ func TestDiscoverRouterCancellation(t *testing.T) {
 		cancel()
 	}))
 	defer srv.Close()
-	_, err := server.DiscoverRouter(ctx, srv.URL)
+	_, err := server.New(srv.URL, "").DiscoverRouter(ctx)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("DiscoverRouter() error = %v; want context.Canceled", err)
 	}

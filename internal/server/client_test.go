@@ -17,7 +17,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/liguyon/mu/internal/config"
 	"github.com/liguyon/mu/internal/core"
 	"github.com/liguyon/mu/internal/server"
 )
@@ -51,25 +50,9 @@ func TestStartupProbeRejectsMissingFinishReason(t *testing.T) {
 			t.Errorf("write probe response: %v", err)
 		}
 	}))
-	err := client.StartupProbe(context.Background(), core.Request{}, "")
+	_, err := client.StartupProbeTimings(t.Context(), core.Request{}, "")
 	if err == nil || !strings.Contains(err.Error(), "finish reason") {
-		t.Fatalf("StartupProbe() error = %v, want missing finish reason", err)
-	}
-}
-
-func TestStartupRejectsSmallWindow(t *testing.T) {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET "+propsPath, replay(t, nil, jsonContent, fixturePropsWindow(t, "16383")))
-	mux.HandleFunc("POST "+chatPath, func(w http.ResponseWriter, _ *http.Request) {
-		t.Error("startup probed chat with a window below the minimum")
-		w.WriteHeader(http.StatusBadRequest)
-	})
-
-	_, err := testClient(t, mux).CheckStartup(t.Context(), config.MinimumWindow, toolRequest())
-	for _, part := range []string{"16383", "--ctx-size"} {
-		if err == nil || !strings.Contains(err.Error(), part) {
-			t.Errorf("CheckStartup() error = %v; want %q", err, part)
-		}
+		t.Fatalf("StartupProbeTimings() error = %v, want missing finish reason", err)
 	}
 }
 
@@ -96,36 +79,28 @@ func TestStartupProbe(t *testing.T) {
 			probe = bytes.Replace(probe, []byte(`"id_slot": 0`), []byte(`"id_slot": 1`), 1)
 
 			mux := http.NewServeMux()
-			mux.HandleFunc("GET "+propsPath, replay(t, nil, jsonContent, fixturePropsWindow(t, "16384")))
 			var calls atomic.Int32
-			probeHandler := replayStatus(t, withLiveMetrics(probe), tc.contentType, tc.status, tc.response)
+			probeHandler := replayStatus(t, probe, tc.contentType, tc.status, tc.response)
 			mux.HandleFunc("POST "+chatPath, func(w http.ResponseWriter, r *http.Request) {
 				calls.Add(1)
 				probeHandler(w, r)
 			})
 
-			props, err := testClient(t, mux).CheckStartup(t.Context(), config.MinimumWindow, req)
+			timings, err := testClient(t, mux).StartupProbeTimings(t.Context(), req, "")
 			if got := calls.Load(); got != 1 {
 				t.Errorf("startup sent %d probes; want one", got)
 			}
 			if tc.wantError != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantError) {
-					t.Fatalf("CheckStartup() error = %v; want %q", err, tc.wantError)
+					t.Fatalf("StartupProbeTimings() error = %v; want %q", err, tc.wantError)
 				}
 				return
 			}
-			if err != nil || props.Window != config.MinimumWindow {
-				t.Fatalf("CheckStartup() = %+v, %v; want window %d", props, err, config.MinimumWindow)
+			if err != nil || timings.PrefillPerSec != 23.34987910788397 {
+				t.Fatalf("StartupProbeTimings() = %+v, %v; want recorded prefill rate", timings, err)
 			}
 		})
 	}
-}
-
-func fixturePropsWindow(t *testing.T, window string) []byte {
-	t.Helper()
-	props := fixture(t, "props.response.json")
-	props = bytes.Replace(props, []byte(`"n_ctx": 32768`), []byte(`"n_ctx": `+window), 1)
-	return bytes.Replace(props, []byte(`"total_slots": 1`), []byte(`"total_slots": 2`), 1)
 }
 
 func TestRenderAndStreamReplay(t *testing.T) {
@@ -204,7 +179,7 @@ func TestRenderAndStreamSendStableJSON(t *testing.T) {
 	}
 }
 
-func TestCounterReplay(t *testing.T) {
+func TestRenderAndTokenizeReplay(t *testing.T) {
 	renderBody := fixture(t, "apply-template.response.json")
 	tokenizeBody := fixture(t, "tokenize.request.json")
 	tokenizeResponse := fixture(t, "tokenize.response.json")
@@ -222,47 +197,16 @@ func TestCounterReplay(t *testing.T) {
 		wantPieces = append(wantPieces, core.Piece{ID: token.ID, Text: token.Piece})
 	}
 
-	t.Run("Count", func(t *testing.T) {
-		mux := http.NewServeMux()
-		rendered := make(chan struct{}, 1)
-		render := replay(t, fixture(t, "apply-template.request.json"), jsonContent, renderBody)
-		tokenize := replay(t, tokenizeBody, jsonContent, tokenizeResponse)
-		mux.HandleFunc("POST "+renderPath, func(w http.ResponseWriter, r *http.Request) {
-			select {
-			case rendered <- struct{}{}:
-			default:
-				t.Error("Count rendered the request more than once")
-			}
-			render(w, r)
-		})
-		tokenized := make(chan struct{}, 1)
-		mux.HandleFunc("POST "+tokenizePath, func(w http.ResponseWriter, r *http.Request) {
-			if len(rendered) == 0 {
-				t.Error("Count tokenized before rendering")
-			}
-			select {
-			case tokenized <- struct{}{}:
-			default:
-				t.Error("Count tokenized the prompt more than once")
-			}
-			tokenize(w, r)
-		})
-		count, err := testClient(t, mux).Counter().Count(toolRequest())
-		if err != nil || count != len(wantPieces) || len(tokenized) == 0 {
-			t.Fatalf("Count() = %d, %v; want %d from /tokenize", count, err, len(wantPieces))
-		}
-	})
-
-	t.Run("Tokenize and Pieces", func(t *testing.T) {
-		mux := http.NewServeMux()
-		mux.HandleFunc("POST "+tokenizePath, replay(t, tokenizeBody, jsonContent, tokenizeResponse))
-		client := testClient(t, mux)
-		prompt := fixturePrompt(t, renderBody)
-		pieces, err := client.Tokenize(t.Context(), prompt)
-		checkPieces(t, pieces, err, wantPieces)
-		pieces, err = client.Counter().Pieces(prompt)
-		checkPieces(t, pieces, err, wantPieces)
-	})
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST "+renderPath, replay(t, fixture(t, "apply-template.request.json"), jsonContent, renderBody))
+	mux.HandleFunc("POST "+tokenizePath, replay(t, tokenizeBody, jsonContent, tokenizeResponse))
+	client := testClient(t, mux)
+	prompt, err := client.Render(t.Context(), toolRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pieces, err := client.Tokenize(t.Context(), prompt)
+	checkPieces(t, pieces, err, wantPieces)
 }
 
 func TestTokenizeBytePieces(t *testing.T) {
@@ -447,11 +391,12 @@ func testClient(t *testing.T, handler http.Handler) *server.Client {
 		handler.ServeHTTP(w, r)
 	}))
 	t.Cleanup(httpServer.Close)
-	catalog, err := server.DiscoverRouter(t.Context(), httpServer.URL)
+	router := server.NewWithTransport(httpServer.URL, "", httpServer.Client().Transport)
+	catalog, err := router.DiscoverRouter(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	return server.New(httpServer.URL, catalog[0].ID)
+	return router.WithModel(catalog[0].ID)
 }
 
 func fixture(t *testing.T, name string) []byte {

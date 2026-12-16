@@ -77,6 +77,7 @@ func run(args []string) error {
 }
 
 type interactiveTarget struct {
+	router  *server.Client
 	id      string
 	catalog []server.CatalogModel
 	cfg     config.Config
@@ -91,7 +92,7 @@ func discoverInteractive(ctx context.Context, args []string) (interactiveTarget,
 	if err != nil {
 		return interactiveTarget{}, "", tool.Selection{}, fmt.Errorf("locate workspace: %w", err)
 	}
-	cfg, catalog, err := discoverStartupCatalog(ctx)
+	cfg, router, catalog, err := discoverStartupCatalog(ctx)
 	if err != nil {
 		return interactiveTarget{}, "", tool.Selection{}, err
 	}
@@ -99,7 +100,7 @@ func discoverInteractive(ctx context.Context, args []string) (interactiveTarget,
 	if err != nil && !errors.Is(err, errModelSelectionNeeded) {
 		return interactiveTarget{}, "", tool.Selection{}, err
 	}
-	target := interactiveTarget{id: id, cfg: cfg, catalog: catalog}
+	target := interactiveTarget{id: id, cfg: cfg, router: router, catalog: catalog}
 	return target, workspace, selection.CatalogOrder(), nil
 }
 
@@ -107,14 +108,14 @@ func (t interactiveTarget) startup(workspace string, selection tool.Selection, a
 	return ui.Startup{
 		Models: uiModels(t.catalog),
 		Catalog: func(ctx context.Context) ([]ui.ModelEntry, error) {
-			models, err := server.ModelCatalog(ctx, t.cfg.ServerURL)
+			models, err := t.router.ModelCatalog(ctx)
 			return uiModels(models), err
 		},
 		WaitReady: func(ctx context.Context, id string) error {
-			return bindStartupTarget(t.cfg, id).client.WaitReady(ctx)
+			return bindStartupTarget(t.cfg, t.router, id).client.WaitReady(ctx)
 		},
 		Check: func(ctx context.Context, id string) (ui.PreparedStartup, error) {
-			return prepareInteractive(ctx, bindStartupTarget(t.cfg, id), workspace, selection, activated)
+			return prepareInteractive(ctx, bindStartupTarget(t.cfg, t.router, id), workspace, selection, activated)
 		},
 	}
 }
