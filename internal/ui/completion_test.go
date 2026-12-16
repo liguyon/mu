@@ -187,14 +187,13 @@ func TestCompletionSelectionSurvivesResize(t *testing.T) {
 		t.Errorf("completion rows = %q, want %q", got, want)
 	}
 	d.model, _ = d.model.Update(tea.WindowSizeMsg{Width: 40, Height: 3})
-	d.shows("› /zip")
+	d.shows("› /zip", "test-model")
 	d.hides("Skills", "/alpha", "/beta")
-	if got := d.model.View().Cursor.Y; got != 2 {
-		t.Errorf("cursor row with one completion = %d, want 2", got)
+	if got := d.model.View().Cursor.Y; got != 1 {
+		t.Errorf("cursor row with one completion = %d, want 1", got)
 	}
 	d.model, _ = d.model.Update(tea.WindowSizeMsg{Width: 40, Height: 5})
-	d.shows("› /zip", "idle", "test-model")
-	d.hides("/alpha")
+	d.shows("/alpha", "/beta", "› /zip", "test-model")
 	d.key(tea.KeyEnter, 0)
 	d.shows("› /zip ")
 	if len(d.agent.inputs) != 0 {

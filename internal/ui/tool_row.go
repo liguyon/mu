@@ -72,6 +72,9 @@ func (b *block) toolResultLine() string {
 	}
 	line, _, _ := strings.Cut(b.result, "\n")
 	line = strings.TrimSuffix(line, "\r")
+	if b.status == "✗" && (b.toolName == "read" || b.toolName == "edit" || b.toolName == "write") {
+		line = fileOutcomeSentence(line)
+	}
 	if b.status == "⊘" && line == "" {
 		line = "denied"
 	}
@@ -86,4 +89,21 @@ func (b *block) toolResultLine() string {
 		line += " → @" + b.artifact
 	}
 	return terminalText(line)
+}
+
+// Match known file-tool summaries so saved results and live results display
+// alike. Inspection continues to use the original result text.
+func fileOutcomeSentence(line string) string {
+	switch line {
+	case "the file does not exist. Check the path.":
+		return "File does not exist. Check the path."
+	case "path is outside the workspace. Use a path inside the workspace.",
+		"parent directory does not exist. Create the directory first.",
+		"path is a directory. Use a file path.",
+		"path does not refer to a regular file. Use a file path.",
+		"too many symbolic links. Use a direct path to the file.":
+		return strings.ToUpper(line[:1]) + line[1:]
+	default:
+		return line
+	}
 }

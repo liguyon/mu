@@ -37,8 +37,8 @@ func TestTurnTranscript(t *testing.T) {
 	d.event(agent.Trace{Kind: "cut", Text: "read one · 24 tok → 20 tok"})
 	d.event(agent.Trace{Kind: "warn", Text: "write overwrote notes.txt"})
 	d.event(agent.Trace{Kind: "stop", Text: "model finished"})
-	d.shows("inspect", "two lines", "Found the cause.", "cut: read one", "warn: write overwrote notes.txt", "stop: model finished")
-	d.hides("raw output", "queued")
+	d.shows("inspect", "two lines", "Found the cause.", "cut: read one", "warn: write overwrote notes.txt")
+	d.hides("raw output", "queued", "stop: model finished")
 	d.toolRow("✓ read  sample.go 1-3", "3 lines · capped")
 	d.toolRow("✗ read  missing.go", "file missing")
 
@@ -49,7 +49,7 @@ func TestTurnTranscript(t *testing.T) {
 		t.Fatalf("submitted inputs before Done = %+v, want only the first input", d.agent.inputs)
 	}
 	d.event(agent.Done{Reason: agent.ModelFinished})
-	d.shows("idle")
+	d.hides("idle")
 	d.typeText("follow up")
 	d.key(tea.KeyEnter, 0)
 	if len(d.agent.inputs) != 2 || d.agent.inputs[1].Text != "follow up" {
@@ -175,7 +175,7 @@ func TestApprovalDismissalAndInterrupt(t *testing.T) {
 	default:
 	}
 	d.event(agent.Done{Reason: agent.UserInterrupt})
-	d.shows("idle")
+	d.hides("idle")
 }
 
 func TestCtrlCClearsPrompt(t *testing.T) {

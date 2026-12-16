@@ -26,7 +26,7 @@ func TestTranscriptStartsAtTopAndFollowsWhenFull(t *testing.T) {
 	if len(rows) != 40 {
 		t.Fatalf("rendered rows = %d, want 40", len(rows))
 	}
-	for i, want := range []string{"~ Tools: none", "", "› initial request", "", "• short reply", ""} {
+	for i, want := range []string{"~ Tools: none", "", "› initial request", "• short reply", "", ""} {
 		if got := strings.TrimSpace(rows[i]); got != want {
 			t.Errorf("transcript row %d = %q, want %q", i, got, want)
 		}

@@ -9,15 +9,18 @@ import (
 )
 
 type geometry struct {
-	inset, inputWidth, padding int
-	transcriptRows, stateRows  int
-	inputRows, footerRows      int
-	completion                 completionViewport
+	inset, inputWidth, padding    int
+	transcriptRows, stateRows     int
+	inputRows, footerRows         int
+	completion                    completionViewport
+	completionHint, completionGap bool
 }
 
 type completionViewport struct {
 	start, end int
 }
+
+const completionKeys = "↑↓ Choose · Tab Insert · Esc Close"
 
 func (v completionViewport) empty() bool { return v.start == v.end }
 
@@ -50,14 +53,30 @@ func (m *model) geometry() geometry {
 		g.padding = 1
 	}
 	available := max(0, m.height-g.inputRows-2*g.padding-reserve)
-	if !picking {
-		g.stateRows = min(available, 1)
+	if label := strings.TrimSpace(m.activityLine()); !picking && available > 0 && label != "" && label != "idle" {
+		g.stateRows = 1
 	}
 	g.footerRows = m.footer.rowCount(m.width, available-g.stateRows)
 	g.transcriptRows = m.height - g.inputRows - 2*g.padding - g.stateRows - g.footerRows
-	g.completion = m.completionViewport(g.transcriptRows)
-	g.transcriptRows -= g.completion.end - g.completion.start
+	m.allocateCompletion(&g)
 	return g
+}
+
+func (m *model) allocateCompletion(g *geometry) {
+	g.completion = m.completionViewport(g.transcriptRows)
+	if g.completion.empty() {
+		return
+	}
+	g.transcriptRows -= g.completion.end - g.completion.start
+	// Give any remaining transcript row priority over optional menu spacing.
+	if g.padding == 0 && g.transcriptRows > 1 {
+		g.completionGap = true
+		g.transcriptRows--
+	}
+	if g.transcriptRows > 1 && ansi.StringWidth(completionKeys) <= g.inputWidth {
+		g.completionHint = true
+		g.transcriptRows--
+	}
 }
 
 func (m *model) promptHeight(width, limit int) int {
@@ -108,8 +127,8 @@ func (m *model) completionRows(g geometry) []string {
 		return nil
 	}
 	rows := make([]string, 0, viewport.end-viewport.start)
-	style := m.theme.input.Width(m.width)
-	selectedStyle := m.theme.selected.Width(m.width)
+	style := lipgloss.NewStyle().Width(m.width)
+	selectedStyle := lipgloss.NewStyle().Reverse(true).Width(m.width)
 	const selectedMarker = "› "
 	column := 0
 	for _, entry := range menu.matches {
@@ -121,8 +140,8 @@ func (m *model) completionRows(g geometry) []string {
 		index := i
 		if menu.skillsStart < len(menu.matches) && i >= menu.skillsStart {
 			if i == menu.skillsStart {
-				heading := prefix + ansi.Truncate("Skills", width, "")
-				rows = append(rows, m.theme.muted.Width(m.width).Render(heading))
+				heading := prefix + "  " + ansi.Truncate("Skills", max(0, width-2), "")
+				rows = append(rows, style.Render(heading))
 				continue
 			}
 			index--
@@ -198,6 +217,12 @@ func (m *model) View() tea.View {
 		rows = append(rows, fitLine(terminalText(m.activityLine()), m.width))
 	}
 	rows = append(rows, m.completionRows(g)...)
+	if g.completionHint {
+		rows = append(rows, strings.Repeat(" ", g.inset)+completionKeys)
+	}
+	if g.completionGap {
+		rows = append(rows, "")
+	}
 	inputTop := len(rows) + g.padding
 	input, cursor := m.prompt(g.inputWidth, g.inputRows)
 	if g.inset > 0 {
@@ -210,7 +235,7 @@ func (m *model) View() tea.View {
 	rows = append(rows, input...)
 	rows = append(rows, make([]string, g.padding)...)
 	m.stylePromptPanel(rows[panelTop:], g)
-	rows = append(rows, m.footer.rows(m.width, g.footerRows, m.theme)...)
+	rows = append(rows, m.footer.rows(m.width, g.footerRows)...)
 
 	// Wrapping can leave a grapheme wider than the terminal on its own row.
 	for i, row := range rows {

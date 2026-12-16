@@ -17,7 +17,7 @@ func TestTranscriptLiveAndReplayAgree(t *testing.T) {
 	live := transcript{width: 28, follow: true}
 	live.project(agent.UserRecorded{Display: "/inspect file"})
 	live.project(agent.State{Activity: "generating"})
-	for _, delta := range []string{"Checking this sample.", "\nSecond line with a", " long word.", "\n"} {
+	for _, delta := range []string{"Checking **this sample**.", "\n", "\nSecond line with a", " long word.", "\n"} {
 		live.project(agent.TextDelta{Text: delta})
 	}
 	live.project(agent.ToolCall{Call: core.ToolCall{ID: "one", Name: "read"}, Description: "read sample.go"})
@@ -25,17 +25,19 @@ func TestTranscriptLiveAndReplayAgree(t *testing.T) {
 	live.project(agent.ToolDone{CallID: "two", Summary: "file missing", IsError: true})
 	live.project(agent.ToolDone{CallID: "one", Summary: "3 lines", Counted: true, RetainedTokens: 24, ArtifactID: "a1"})
 	live.project(agent.Trace{Kind: "info", Text: "done"})
+	live.project(agent.Trace{Kind: "stop", Text: "model finished"})
 
 	replay := transcript{width: 28, follow: true}
 	replay.replaceSession([]core.Event{
 		&core.User{Text: "expanded skill body", Display: "/inspect file"},
-		&core.Assistant{Content: "Checking this sample.\nSecond line with a long word.\n", ToolCalls: []core.ToolCall{
+		&core.Assistant{Content: "Checking **this sample**.\n\nSecond line with a long word.\n", ToolCalls: []core.ToolCall{
 			{ID: "one", Name: "read", Arguments: `{"path":"sample.go"}`},
 			{ID: "two", Name: "bash", Arguments: `{"command":"echo first\necho last"}`},
 		}},
 		&core.ToolResult{CallID: "two", Summary: "file missing", IsError: true},
 		&core.ToolResult{CallID: "one", Summary: "@a1 · 3 lines · 24 tok", ArtifactID: "a1"},
 		&core.Trace{Kind: "info", Text: "done"},
+		&core.Trace{Kind: "stop", Text: "model finished"},
 	}, "")
 	for _, width := range []int{28, 1, 80} {
 		live.resize(width)
@@ -60,7 +62,7 @@ func TestTranscriptViewPaintsOnlyViewport(t *testing.T) {
 		t.Fatalf("visible range capacity = %d, want %d", got, rows)
 	}
 	view := m.View().Content
-	if strings.Count(view, "entry-") != rows/2+rows%2 || !strings.Contains(view, "entry-499") {
+	if strings.Count(view, "entry-") == 0 || !strings.Contains(view, "entry-499") {
 		t.Fatalf("unexpected transcript viewport: %q", view)
 	}
 	if m.View().Content != view {

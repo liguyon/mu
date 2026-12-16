@@ -46,4 +46,4 @@ Compute a single layout plan from terminal dimensions, the active interaction, a
 
 ## Styling
 
-Resolve a small set of semantic styles from the terminal background and pass them to the renderers. Use roles such as input, selected, muted, and meter accent. Geometry owns padding and width. Style roles own color and emphasis. Keep selection, success, failure, and approval recognizable through text or markers in addition to styling.
+Resolve a small set of semantic styles from the terminal background and pass them to the renderers. Use roles such as input, selected, and muted. Geometry owns padding and width. Style roles own color and emphasis. Keep selection, success, failure, and approval recognizable through text or markers in addition to styling.

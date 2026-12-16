@@ -43,7 +43,7 @@ func TestToolGroupReplayAndPlacement(t *testing.T) {
 	live.finishTurn()
 	first := live.exchanges[0]
 	expanded := live.visibleRows(live.total)
-	if got := first.header.rows[0].text; got != "▾ 4 tool calls · 1 bash · 2 read · 1 write · 1 failed · 1 denied" {
+	if got := first.header.rows[0].text; got != "▾ 1 failed read · 1 denied write · 4 calls total" {
 		t.Fatalf("expanded summary = %q", got)
 	}
 	user("second")
@@ -87,8 +87,8 @@ func TestToolGroupSummaryNarrowWidths(t *testing.T) {
 		}
 	}
 	for width, want := range map[int]string{
-		1: "▸", 9: "▸ 3 calls", 20: "▸ 3 calls · 1 failed", 33: "▸ 3 calls · 1 failed · 1 denied",
-		36: "▸ 3 tool calls · 1 failed · 1 denied",
+		1: "▸", 9: "▸ ✗", 10: "▸ 1 failed", 20: "▸ 1 failed read", 33: "▸ 1 failed read · 1 denied write",
+		36: "▸ 1 failed read · 1 denied write",
 	} {
 		if got := group.summary(width); got != want {
 			t.Errorf("width %d: summary = %q, want %q", width, got, want)

@@ -233,6 +233,6 @@ func runtimeFooter(rt *startupRuntime) ui.FooterInfo {
 	view := rt.agent.CurrentSession()
 	return ui.FooterInfo{
 		Workspace: rt.workspace, Model: view.Model, ModelID: view.ModelID, Quant: view.Quant, Wq: view.Wq,
-		ToolNames: view.ToolNames, PromptCap: view.PromptCap, FoldTrigger: view.FoldTrigger,
+		ToolNames: view.ToolNames, PromptCap: view.PromptCap,
 	}
 }

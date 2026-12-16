@@ -47,14 +47,13 @@ type model struct {
 
 // FooterInfo holds workspace, model and budget metadata supplied at startup.
 type FooterInfo struct {
-	Workspace   string
-	Model       string
-	ModelID     string
-	Quant       string
-	ToolNames   []string
-	Wq          int
-	PromptCap   int
-	FoldTrigger int
+	Workspace string
+	Model     string
+	ModelID   string
+	Quant     string
+	ToolNames []string
+	Wq        int
+	PromptCap int
 }
 
 // New constructs the terminal model for one agent.
@@ -69,7 +68,7 @@ func newModel(ctx context.Context, a Agent, info FooterInfo, skills SkillSource)
 		theme:      newTheme(false),
 		transcript: transcript{follow: true, width: initialWidth},
 		history:    newPromptHistory(info.Workspace),
-		footer:     footer{info: info, ascii: asciiMeter()},
+		footer:     footer{info: info},
 		lookupBranch: func() string {
 			return workspaceBranch(ctx, info.Workspace)
 		},
@@ -84,8 +83,7 @@ func (m *model) attachAgent(a Agent, info FooterInfo, skills SkillSource) {
 	m.agent, m.events, m.skills = a, a.Events(), skills
 	m.footer.info = info
 	m.transcript.workspace = info.Workspace
-	m.footer.startup = info.PromptCap > 0
-	m.footer.metrics = agent.Metrics{PromptCap: info.PromptCap, FoldTrigger: info.FoldTrigger}
+	m.footer.metrics = agent.Metrics{PromptCap: info.PromptCap}
 	m.transcript.reportTools(info.ToolNames)
 }
 
@@ -211,7 +209,6 @@ func (m *model) onEvent(event agent.Event) {
 	switch event := event.(type) {
 	case agent.Metrics:
 		m.footer.metrics = event
-		m.footer.startup = false
 	case agent.State:
 		m.activity = event.Activity
 	case agent.Ask:

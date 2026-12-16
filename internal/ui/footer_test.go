@@ -52,15 +52,15 @@ func checkPromptRow(t *testing.T, d *uiDriver, height int, text string) {
 		t.Errorf("rendered rows = %d, want %d", len(rows), height)
 		return
 	}
-	promptRow := height - 4
+	promptRow := height - 3
 	if !strings.Contains(rows[promptRow], text) {
 		t.Errorf("prompt row = %q, want %q", rows[promptRow], text)
 	}
 	if view.Cursor == nil || view.Cursor.Y != promptRow {
 		t.Errorf("cursor = %+v, want row %d", view.Cursor, promptRow)
 	}
-	if strings.TrimSpace(rows[height-3]) != "" {
-		t.Errorf("want a blank row above the footer, got %q", rows[height-3])
+	if strings.TrimSpace(rows[height-2]) != "" {
+		t.Errorf("want a blank row above the footer, got %q", rows[height-2])
 	}
 	if !strings.Contains(rows[height-1], "test-model") {
 		t.Errorf("want footer status on the last row, got %q", rows[height-1])
@@ -77,9 +77,9 @@ func TestFooterStatusAlignmentAndNarrowResize(t *testing.T) {
 		Timings: core.Timings{
 			PrefillPerSec: 142.5, GenerationPerSec: 38.2, CachedTokens: 7896, PrefillTokens: 504,
 		},
-		PromptTokens: 8400, PromptCap: 28672, FoldTrigger: 22118,
+		PromptTokens: 8400, PromptCap: 28672,
 	})
-	for _, width := range []int{120, 32} {
+	for _, width := range []int{120, 32, 24} {
 		d.model, _ = d.model.Update(tea.WindowSizeMsg{Width: width, Height: 20})
 		rows := strings.Split(ansi.Strip(d.model.View().Content), "\n")
 		if len(rows) != 20 {
@@ -87,22 +87,22 @@ func TestFooterStatusAlignmentAndNarrowResize(t *testing.T) {
 			continue
 		}
 		checkRowWidths(t, rows, width)
-		status := rows[len(rows)-1]
-		if !strings.HasPrefix(status, " ") || strings.HasPrefix(status, "  ") ||
-			!strings.HasSuffix(status, "Wq 32.0K ") || ansi.StringWidth(status) != width {
-			t.Errorf("width %d: want status aligned to both one-column insets, got %q", width, status)
+		primary, secondary := strings.TrimSpace(rows[18]), strings.TrimSpace(rows[19])
+		context := "Context 8.2K/28.0K tok"
+		if width > 24 {
+			context += " (29%)"
 		}
-		parts := []string{"8.2K/28.0K (29%)", "Wq 32.0K"}
-		if width == 120 {
-			parts = append(parts, "↑142.5", "↓38.2", "┃", "hit 94%", "Qwen4-35B-A3B (IQ4_XS)")
-			if got, want := strings.TrimRight(rows[len(rows)-2], " "), " "+filepath.Base(workspace); got != want {
-				t.Errorf("workspace row = %q, want %q", got, want)
-			}
+		if !strings.HasSuffix(primary, context) {
+			t.Errorf("width %d: primary row %q lacks %q", width, primary, context)
 		}
-		for _, part := range parts {
-			if !strings.Contains(status, part) {
-				t.Errorf("width %d: status %q lacks %q", width, status, part)
-			}
+		if width != 120 {
+			continue
+		}
+		if want := filepath.Base(workspace) + " · Qwen4-35B-A3B · " + context; primary != want {
+			t.Errorf("primary row = %q, want %q", primary, want)
+		}
+		if want := "↑142.5 t/s ↓38.2 t/s · Cache hit 94% · IQ4_XS · Wq 32.0K"; secondary != want {
+			t.Errorf("secondary row = %q, want %q", secondary, want)
 		}
 	}
 }

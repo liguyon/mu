@@ -336,11 +336,7 @@ func (m *model) applySession(view agent.SessionView, headReport string, reload b
 	if view.PromptCap > 0 {
 		m.footer.info.PromptCap = view.PromptCap
 	}
-	if view.FoldTrigger > 0 {
-		m.footer.info.FoldTrigger = view.FoldTrigger
-	}
-	m.footer.metrics = agent.Metrics{PromptCap: m.footer.info.PromptCap, FoldTrigger: m.footer.info.FoldTrigger}
-	m.footer.startup = true
+	m.footer.metrics = agent.Metrics{PromptCap: m.footer.info.PromptCap}
 }
 
 func (t *transcript) reportTools(names []string) {

@@ -24,17 +24,50 @@ func TestTranscriptGutterAlignsMessages(t *testing.T) {
 
 	checkTranscriptRows(t, d,
 		"› inspect the project",
-		"",
 		"  reasoning 2/10 tok · ctrl+r",
-		"",
 		"• first line",
 		"  second line",
-		"",
 		"~ warn: example trace",
 	)
 
 	d.model, _ = d.model.Update(tea.WindowSizeMsg{Width: 10, Height: 40})
 	checkTranscriptRows(t, d, "• first", "  line", "  second", "  line")
+}
+
+func TestAssistantEmphasisAndRoutineStop(t *testing.T) {
+	t.Parallel()
+	d := openUI(t)
+	d.event(agent.UserRecorded{Display: "request"})
+	d.event(agent.TextDelta{Text: "**bold** `*literal*` **/*.go"})
+	d.event(agent.TextDelta{Text: "\n* a bullet with *emphasis*\n```go\n"})
+	d.event(agent.TextDelta{Text: "**code**\n```"})
+	d.event(agent.Trace{Kind: "stop", Text: "model finished"})
+	content := d.model.View().Content
+	if !strings.Contains(content, "\x1b[1mbold\x1b[22m") {
+		t.Fatalf("bold emphasis missing: %q", content)
+	}
+	if !strings.Contains(content, "* a bullet with \x1b[1memphasis\x1b[22m") {
+		t.Fatalf("bullet or emphasis was mangled: %q", content)
+	}
+	plain := ansi.Strip(content)
+	if !strings.Contains(plain, "*literal*") || !strings.Contains(plain, "**/*.go") {
+		t.Fatalf("literal text changed: %q", plain)
+	}
+	if strings.Contains(content, "\x1b[1mcode\x1b[22m") {
+		t.Fatalf("fenced code was styled as emphasis: %q", content)
+	}
+	if strings.Contains(plain, "stop: model finished") {
+		t.Fatalf("routine completion stop was rendered: %q", plain)
+	}
+	narrow := openUI(t)
+	narrow.model, _ = narrow.model.Update(tea.WindowSizeMsg{Width: 12, Height: 20})
+	narrow.event(agent.UserRecorded{Display: "request"})
+	narrow.event(agent.TextDelta{Text: "**abcdefghijklmnop**"})
+	for row := range strings.SplitSeq(narrow.model.View().Content, "\n") {
+		if strings.Contains(row, "\x1b[1m") && !strings.Contains(row, "\x1b[22m") {
+			t.Errorf("bold style leaked past wrapped row: %q", row)
+		}
+	}
 }
 
 func TestTranscriptGutterAlignsToolStates(t *testing.T) {

@@ -19,11 +19,18 @@ func checkActivityLine(t *testing.T, m *model, want string) {
 	}
 }
 
+func checkNoIdleLine(t *testing.T, m *model) {
+	t.Helper()
+	if view := m.View().Content; slices.Contains(strings.Split(view, "\n"), "idle") {
+		t.Fatalf("idle activity took up a row in %q", view)
+	}
+}
+
 func TestTurnActivityTimer(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		m := newModel(t.Context(), historyAgent{}, FooterInfo{}, nil)
-		checkActivityLine(t, m, "idle")
+		checkNoIdleLine(t, m)
 		firstTick := historySubmit(m, "test")
 		checkActivityLine(t, m, "generating (0s · Ctrl+C to interrupt)")
 		_, nextTick := m.Update(firstTick())
@@ -43,7 +50,7 @@ func TestTurnActivityTimer(t *testing.T) {
 		checkActivityLine(t, m, "running read · 2m05s")
 
 		m.Update(agent.State{Activity: "idle"})
-		checkActivityLine(t, m, "idle")
+		checkNoIdleLine(t, m)
 		stale := nextTick()
 		if _, cmd := m.Update(stale); cmd != nil {
 			t.Fatal("an idle tick scheduled another repaint")
@@ -71,6 +78,6 @@ func TestSkillActivityTimer(t *testing.T) {
 		m.Update(lookup[0]())
 		checkActivityLine(t, m, "generating (1s · Ctrl+C to interrupt)")
 		m.Update(agent.Done{})
-		checkActivityLine(t, m, "idle")
+		checkNoIdleLine(t, m)
 	})
 }

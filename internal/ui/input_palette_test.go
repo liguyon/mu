@@ -56,7 +56,7 @@ func TestInputPaletteRefreshesCachedRows(t *testing.T) {
 
 func TestPalettesPreserveLayout(t *testing.T) {
 	t.Parallel()
-	d := openUIWithFooter(t, ui.FooterInfo{Model: "test-model", PromptCap: 32768, FoldTrigger: 18432})
+	d := openUIWithFooter(t, ui.FooterInfo{Model: "test-model", PromptCap: 32768})
 	d.typeText("earlier prompt")
 	d.key(tea.KeyEnter, 0)
 	d.event(agent.UserRecorded{Display: "earlier prompt"})
@@ -77,11 +77,5 @@ func TestPalettesPreserveLayout(t *testing.T) {
 	}
 	if !strings.Contains(plain, "› /resume") {
 		t.Errorf("selected completion has no plain-text marker in %q", plain)
-	}
-	if !strings.Contains(dark.Content, "38;5;3m") && !strings.Contains(dark.Content, "\x1b[33m") {
-		t.Errorf("dark footer lacks fold tick color in %q", dark.Content)
-	}
-	if !strings.Contains(light.Content, "38;5;94") {
-		t.Errorf("light footer lacks fold tick color in %q", light.Content)
 	}
 }

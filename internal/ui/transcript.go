@@ -41,6 +41,7 @@ type block struct {
 	wrappedBytes, fixedRows int
 	retainedTokens          int
 	counted                 bool
+	fenced                  bool
 }
 
 type exchange struct {
@@ -332,6 +333,7 @@ func (t *transcript) resize(width int) {
 	for _, b := range t.blocks {
 		b.rows = nil
 		b.wrappedBytes, b.fixedRows = 0, 0
+		b.fenced = false
 		t.wrap(b)
 	}
 	t.reindex(0)
@@ -376,7 +378,9 @@ func (t *transcript) reindex(start int) {
 		if len(b.rows) == 0 {
 			continue
 		}
-		if prev != nil && (b.kind != toolKind || (prev.kind != toolKind && prev != b.group.header)) {
+		// Turns are separated by a single blank row. Rows inside a turn stay
+		// adjacent so prose, reasoning, and tool activity read as one exchange.
+		if prev != nil && b.kind == userKind {
 			b.offset++
 		}
 		prev, offset = b, b.offset+len(b.rows)
@@ -424,17 +428,73 @@ func (b *block) wrapProse(width, gutter int) {
 	b.rows = b.rows[:b.fixedRows]
 	tail := b.prose.String()[b.wrappedBytes:]
 	if end := strings.LastIndexByte(tail, '\n'); end >= 0 {
-		b.appendProseRows(tail[:end], width, gutter)
+		b.fenced = b.appendProseRows(tail[:end], width, gutter, b.fenced)
 		b.fixedRows = len(b.rows)
 		b.wrappedBytes += end + 1
 		tail = tail[end+1:]
 	}
-	b.appendProseRows(tail, width, gutter)
+	b.appendProseRows(tail, width, gutter, b.fenced)
 }
 
-func (b *block) appendProseRows(text string, width, gutter int) {
-	content := strings.Split(ansi.Wrap(terminalText(text), width, ""), "\n")
+func (b *block) appendProseRows(text string, width, gutter int, fenced bool) bool {
+	styled, fenced := assistantMarkdownFrom(text, fenced)
+	content := strings.Split(ansi.Wrap(styled, width, ""), "\n")
+	content = balanceBoldRows(content)
 	b.rows = appendTranscriptRows(b.rows, content, b.kind, "•", width, gutter)
+	return fenced
+}
+
+const boldStart, boldEnd = "\x1b[1m", "\x1b[22m"
+
+// Keep each wrapped row independently paintable when the viewport clips a block.
+func balanceBoldRows(rows []string) []string {
+	active := false
+	for i, row := range rows {
+		start, end := strings.LastIndex(row, boldStart), strings.LastIndex(row, boldEnd)
+		if active {
+			row = boldStart + row
+		}
+		if start >= 0 || end >= 0 {
+			active = start > end
+		}
+		if active {
+			row += boldEnd
+		}
+		rows[i] = row
+	}
+	return rows
+}
+
+const emphasisText = `([^*\s](?:[^*\n]*[^*\s])?)`
+
+var emphasisPattern = regexp.MustCompile(`(^|[^\w\\*/])\*\*` + emphasisText + `\*\*|(^|[^\w\\*/])\*` + emphasisText + `\*`)
+
+// Escape model output before inserting the terminal's bold controls.
+func assistantMarkdownFrom(text string, fenced bool) (string, bool) {
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		lines[i] = terminalText(line)
+		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
+			fenced = !fenced
+			continue
+		}
+		if fenced || strings.HasPrefix(line, "    ") || strings.HasPrefix(line, "\t") {
+			continue
+		}
+		parts := strings.Split(lines[i], "`")
+		for j := 0; j < len(parts); j += 2 {
+			parts[j] = emphasisPattern.ReplaceAllStringFunc(parts[j], func(match string) string {
+				groups := emphasisPattern.FindStringSubmatch(match)
+				if groups[2] != "" {
+					return groups[1] + boldStart + groups[2] + boldEnd
+				}
+				return groups[3] + boldStart + groups[4] + boldEnd
+			})
+		}
+		lines[i] = strings.Join(parts, "`")
+	}
+	return strings.Join(lines, "\n"), fenced
 }
 
 func appendTranscriptRows(rows []transcriptRow, content []string, kind, marker string, width, gutter int) []transcriptRow {
@@ -582,6 +642,9 @@ var (
 )
 
 func (t *transcript) recordTrace(kind, text string) {
+	if kind == "stop" && text == "model finished" {
+		return
+	}
 	if kind == "cut" && (toolCutTrace.MatchString(text) || argumentCutTrace.MatchString(text)) {
 		return
 	}

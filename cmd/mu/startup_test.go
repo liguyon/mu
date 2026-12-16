@@ -126,13 +126,13 @@ func checkStartupFooter(t *testing.T, m tea.Model) {
 	t.Helper()
 	m, _ = m.Update(tea.WindowSizeMsg{Width: 120, Height: 20})
 	content := m.View().Content
-	for _, part := range []string{"0/14.0K (0%)", "Wq 16.0K"} {
+	for _, part := range []string{"Context 0/14.0K tok (0%)", "Wq 16.0K"} {
 		if !strings.Contains(content, part) {
 			t.Errorf("first view lacks %q", part)
 		}
 	}
-	if !strings.ContainsAny(content, "┃|") {
-		t.Error("first view lacks the fold tick")
+	if strings.ContainsAny(content, "┃█░") {
+		t.Error("first view still contains the context meter")
 	}
 }
 

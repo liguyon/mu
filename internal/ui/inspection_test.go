@@ -152,7 +152,7 @@ func TestToolViewportOffsets(t *testing.T) {
 		}
 	}
 	check()
-	if tr.total != 9 || tr.blocks[3].offset != tr.blocks[2].offset+2 {
+	if tr.total != 7 || tr.blocks[3].offset != tr.blocks[2].offset+2 {
 		t.Fatalf("unexpected tool offsets: %v", tr.visibleRows(tr.total))
 	}
 	tr.expandApproval(call, "echo first\necho last")
@@ -168,17 +168,17 @@ func TestToolViewportOffsets(t *testing.T) {
 	}
 	tr.toggleGroup(tr.exchanges[0])
 	check()
-	if tr.total != 5 || len(tr.blocks[2].rows) != 0 || len(tr.blocks[3].rows) != 0 {
+	if tr.total != 3 || len(tr.blocks[2].rows) != 0 || len(tr.blocks[3].rows) != 0 {
 		t.Fatalf("hidden calls added rows or gaps: %v", tr.visibleRows(tr.total))
 	}
 }
 
 func TestLongToolTargetKeepsFailureVisible(t *testing.T) {
 	t.Parallel()
-	const width = 52
+	const width = 68
 	path := "missing-" + strings.Repeat("a", 160)
 	call := core.ToolCall{ID: "read", Name: "read"}
-	const summary = "the file does not exist."
+	const summary = "the file does not exist. Check the path."
 	tokens := 25
 	live := transcript{width: width}
 	live.recordCall(call, "read "+path)
@@ -192,8 +192,11 @@ func TestLongToolTargetKeepsFailureVisible(t *testing.T) {
 	for _, row := range []*block{liveCall, savedCall} {
 		header, result := row.toolLines(width)
 		if !strings.HasPrefix(header, "    ✗ read  missing-") || !strings.HasSuffix(header, "…") ||
-			result != "        └ the file does not exist. · 25 tok → @a1" {
+			result != "        └ File does not exist. Check the path. · 25 tok → @a1" {
 			t.Errorf("tool rows = %q, %q", header, result)
+		}
+		if !strings.Contains(row.toolDetails(), summary) {
+			t.Errorf("inspection lost original summary %q", summary)
 		}
 	}
 }
