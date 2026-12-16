@@ -45,7 +45,7 @@ func TestStartupModelPicker(t *testing.T) {
 	checkStartupView(t, m, loadingModel, alternateID)
 	check := m.update(ready())
 	checkStartupView(t, m, checkingModel, alternateID)
-	m.update(check())
+	m.update(m.update(check())())
 	if readied != alternateID || checked != alternateID || activations != 1 {
 		t.Fatalf("readied %q, checked %q, activations %d", readied, checked, activations)
 	}
@@ -225,7 +225,7 @@ func TestStartupAlternateModelDiscardsReplacedCheck(t *testing.T) {
 	if cmd := m.update(retry()); cmd != nil || activations != 0 {
 		t.Fatal("replaced startup check activated the original candidate")
 	}
-	m.update(m.update(ready())())
+	m.update(m.update(m.update(ready())())())
 	if activations != 1 || m.startup != nil {
 		t.Fatal("alternate startup candidate did not activate")
 	}

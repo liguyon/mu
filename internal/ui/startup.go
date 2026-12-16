@@ -2,7 +2,9 @@ package ui
 
 import (
 	"context"
+	"io"
 	"strings"
+	"sync"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -15,16 +17,28 @@ type Startup struct {
 	Models    []ModelEntry
 }
 
-// PreparedStartup carries diagnostics and a session activation that runs in Update.
+// PreparedStartup carries diagnostics and an asynchronous session activation.
 type PreparedStartup struct {
-	Activate    func(context.Context) (Agent, FooterInfo, SkillSource, error)
+	Activate    func(context.Context) (StartupActivation, error)
 	Diagnostics string
 }
 
+// StartupActivation holds a session until the UI accepts ownership.
+type StartupActivation struct {
+	Accepted func()
+	Agent    interface {
+		Agent
+		io.Closer
+	}
+	Skills SkillSource
+	Info   FooterInfo
+}
+
 const (
-	loadingModel  = "Loading model"
-	checkingModel = "Checking model"
-	retryModel    = "Ctrl+R to retry"
+	loadingModel      = "Loading model"
+	checkingModel     = "Checking model"
+	activatingSession = "Activating session"
+	retryModel        = "Ctrl+R to retry"
 )
 
 type startupState struct {
@@ -36,8 +50,10 @@ type startupState struct {
 }
 
 type startupAttempt struct {
-	ctx    context.Context //nolint:containedctx // One attempt shares cancellation across both commands.
-	cancel context.CancelFunc
+	ctx     context.Context //nolint:containedctx // One context covers all phases of an attempt.
+	cancel  context.CancelFunc
+	pending *StartupActivation
+	mu      sync.Mutex
 }
 
 type beginStartup struct{}
@@ -51,6 +67,11 @@ type startupResult struct {
 	owner    *startupAttempt
 	err      error
 	prepared PreparedStartup
+}
+
+type activationResult struct {
+	owner *startupAttempt
+	err   error
 }
 
 func newStartupModel(ctx context.Context, workspace, id string, startup Startup) *model {
@@ -116,14 +137,65 @@ func (m *model) finishStartup(result startupResult) tea.Cmd {
 		m.failStartup(result.err)
 		return nil
 	}
-	a, info, skills, err := result.prepared.Activate(result.owner.ctx)
-	if err != nil {
-		m.failStartup(err)
+	m.startup.phase = activatingSession
+	owner, activate := result.owner, result.prepared.Activate
+	return func() tea.Msg {
+		return owner.activate(&m.startupWork, activate)
+	}
+}
+
+func (a *startupAttempt) activate(work *sync.WaitGroup, activate func(context.Context) (StartupActivation, error)) tea.Msg {
+	a.mu.Lock()
+	if a.ctx.Err() != nil {
+		a.mu.Unlock()
 		return nil
 	}
+	// Register before unlocking so shutdown can cancel the attempt before waiting.
+	work.Add(1)
+	a.mu.Unlock()
+	defer work.Done()
+
+	activated, err := activate(a.ctx)
+	a.mu.Lock()
+	if a.ctx.Err() == nil && err == nil {
+		a.pending = &activated
+		a.mu.Unlock()
+		return activationResult{owner: a}
+	}
+	a.mu.Unlock()
+	closeActivation(activated)
+	return activationResult{owner: a, err: err}
+}
+
+func closeActivation(activated StartupActivation) {
+	if activated.Agent != nil {
+		_ = activated.Agent.Close()
+	}
+}
+
+func (m *model) finishActivation(result activationResult) tea.Cmd {
+	if !m.matchesStartup(result.owner) {
+		return nil
+	}
+	if result.err != nil {
+		m.failStartup(result.err)
+		return nil
+	}
+	owner := result.owner
+	owner.mu.Lock()
+	if owner.ctx.Err() != nil {
+		owner.mu.Unlock()
+		return nil
+	}
+	activated := owner.pending
+	owner.pending = nil
+	owner.mu.Unlock()
 	m.stopStartup("")
 	m.startup = nil
-	m.attachAgent(a, info, skills)
+	m.attachAgent(activated.Agent, activated.Info, activated.Skills)
+	if activated.Accepted != nil {
+		activated.Accepted()
+	}
 	return tea.Batch(m.readEvent, m.refreshCompletion())
 }
 
@@ -134,7 +206,15 @@ func (m *model) matchesStartup(owner *startupAttempt) bool {
 func (m *model) stopStartup(phase string) {
 	s := m.startup
 	if s.attempt != nil {
-		s.attempt.cancel()
+		owner := s.attempt
+		owner.mu.Lock()
+		owner.cancel()
+		activated := owner.pending
+		owner.pending = nil
+		owner.mu.Unlock()
+		if activated != nil {
+			m.startupWork.Go(func() { closeActivation(*activated) })
+		}
 		s.attempt = nil
 	}
 	s.phase = phase

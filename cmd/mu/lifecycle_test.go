@@ -230,7 +230,7 @@ func startSwitchLifecycle(t *testing.T, targetProps http.HandlerFunc) (*startupR
 	if err != nil {
 		t.Fatal(err)
 	}
-	rt, err := startRuntimeWithSelection(t.Context(), t.TempDir(), io.Discard, selection)
+	rt, err := activateTestRuntime(t.Context(), t.TempDir(), io.Discard, selection)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -344,7 +344,7 @@ func TestLifecycleFork(t *testing.T) {
 	server, requests := serveStartupRequests(t, "", 32768, http.StatusOK, probeFinish)
 	setStartupRequestConfig(t, server.URL, "", 32768, nil)
 	workspace := t.TempDir()
-	runtime, err := startRuntime(t.Context(), workspace, io.Discard)
+	runtime, err := activateTestRuntime(t.Context(), workspace, io.Discard, tool.AllSelection())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -735,7 +735,7 @@ func startLifecycle(t *testing.T) lifecycleFixture {
 	setStartupConfig(t, server.URL)
 	putStartupSkill(t, filepath.Join(f.workspace, ".mu", "skills"), "stats", "---\ndescription: Reserved guide\n---\n")
 	f.diagnostics = &bytes.Buffer{}
-	a, info, _, err := startWithDiagnostics(t.Context(), f.workspace, f.diagnostics)
+	a, info, _, err := activateTestInteractive(t.Context(), f.workspace, f.diagnostics)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1025,7 +1025,7 @@ func TestLifecycleResumeSelection(t *testing.T) {
 	server, requests := serveStartupRequests(t, "", 32768, http.StatusOK, probeFinish)
 	setStartupRequestConfig(t, server.URL, "", 32768, nil)
 	workspace := t.TempDir()
-	runtime, err := startRuntimeWithSelection(t.Context(), workspace, io.Discard, parseTestSelection(t, "read"))
+	runtime, err := activateTestRuntime(t.Context(), workspace, io.Discard, parseTestSelection(t, "read"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1138,7 +1138,7 @@ func TestLifecycleZeroTools(t *testing.T) {
 	server, requests := serveStartupRequests(t, "", 32768, http.StatusOK, probeFinish)
 	setStartupRequestConfig(t, server.URL, "", 32768, nil)
 	workspace := t.TempDir()
-	runtime, err := startRuntime(t.Context(), workspace, io.Discard)
+	runtime, err := activateTestRuntime(t.Context(), workspace, io.Discard, tool.AllSelection())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1252,7 +1252,7 @@ func TestLifecycleSelectionEnforcement(t *testing.T) {
 	setStartupConfig(t, server.URL)
 	putFile(t, filepath.Join(os.Getenv("HOME"), ".mu", "allow.toml"), "bash_allowlist = ['touch selection-marker']\n")
 	workspace := t.TempDir()
-	runtime, err := startRuntime(t.Context(), workspace, io.Discard)
+	runtime, err := activateTestRuntime(t.Context(), workspace, io.Discard, tool.AllSelection())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1303,7 +1303,7 @@ func TestLifecycleSelectionFailedAppend(t *testing.T) {
 	server, requests := serveStartupRequests(t, "", 32768, http.StatusOK, probeFinish)
 	setStartupRequestConfig(t, server.URL, "", 32768, nil)
 	workspace := t.TempDir()
-	runtime, err := startRuntimeWithSelection(t.Context(), workspace, io.Discard, parseTestSelection(t, "read"))
+	runtime, err := activateTestRuntime(t.Context(), workspace, io.Discard, parseTestSelection(t, "read"))
 	if err != nil {
 		t.Fatal(err)
 	}

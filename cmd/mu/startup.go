@@ -137,10 +137,6 @@ type startupRuntime struct {
 	window    int
 }
 
-func startRuntime(ctx context.Context, workspace string, diagnostics io.Writer) (*startupRuntime, error) {
-	return startRuntimeWithSelection(ctx, workspace, diagnostics, tool.AllSelection())
-}
-
 func startRuntimeWithSelection(ctx context.Context, workspace string, diagnostics io.Writer, selection tool.Selection) (*startupRuntime, error) {
 	resolver := &startupResolver{}
 	build, err := prepareRuntime(ctx, workspace, resolver, diagnostics, nil, nil, selection.CatalogOrder())

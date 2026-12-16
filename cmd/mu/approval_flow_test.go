@@ -1,6 +1,7 @@
 package main
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -90,7 +91,7 @@ func TestStartupApprovalSaveFailureLeavesCallUnrun(t *testing.T) {
 
 func startApprovalAgent(t *testing.T, workspace string) *agent.Agent {
 	t.Helper()
-	a, _, _, err := start(t.Context(), workspace)
+	a, _, _, err := activateTestInteractive(t.Context(), workspace, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}

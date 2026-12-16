@@ -30,6 +30,7 @@ type model struct {
 	activity       string
 	activityClock  *activityClock
 	startup        *startupState
+	startupWork    sync.WaitGroup
 	catalog        func(context.Context) ([]ModelEntry, error)
 	modelStatus    string
 	quitting       bool
@@ -147,6 +148,8 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 		return m.finishReadiness(msg)
 	case startupResult:
 		return m.finishStartup(msg)
+	case activationResult:
+		return m.finishActivation(msg)
 	case modelCatalogResult:
 		return m.finishModelCatalog(msg)
 	case modelSwitchResult:
@@ -280,6 +283,10 @@ func run(a Agent, info FooterInfo, skills SkillSource, options ...tea.ProgramOpt
 func runModel(m *model, cancel context.CancelFunc, options ...tea.ProgramOption) error {
 	_, err := tea.NewProgram(m, append(options, tea.WithContext(m.ctx))...).Run()
 	cancel()
+	if m.startup != nil {
+		m.stopStartup("")
+	}
+	m.startupWork.Wait()
 	if m.agent == nil {
 		return errors.Join(err, m.history.flush())
 	}

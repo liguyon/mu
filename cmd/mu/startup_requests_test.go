@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/liguyon/mu/internal/tool"
+
 	"github.com/liguyon/mu/internal/agent"
 	"github.com/liguyon/mu/internal/core"
 	"github.com/liguyon/mu/internal/server"
@@ -48,7 +50,7 @@ func TestStartupFreezesRequestSettings(t *testing.T) {
 			}
 			server, requests := serveStartupRequests(t, workspace, tc.window, http.StatusOK, probeStream)
 			configPath := setStartupRequestConfig(t, server.URL, mode, tc.ceiling, tc.cap)
-			a, footer, _, err := startWithDiagnostics(t.Context(), workspace, io.Discard)
+			a, footer, _, err := activateTestInteractive(t.Context(), workspace, io.Discard)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -117,7 +119,7 @@ func TestStartupRejectsProbeFailure(t *testing.T) {
 			workspace := t.TempDir()
 			server, requests := serveStartupRequests(t, workspace, 24576, tc.status, tc.response)
 			setStartupRequestConfig(t, server.URL, tc.mode, 16384, nil)
-			a, _, _, err := startWithDiagnostics(t.Context(), workspace, io.Discard)
+			a, _, _, err := activateTestInteractive(t.Context(), workspace, io.Discard)
 			if a != nil || err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "probe") {
 				t.Errorf("startup created agent = %t, error = %v; want a startup probe error mentioning %q", a != nil, err, tc.want)
 			}
@@ -133,7 +135,7 @@ func TestStartupRejectsWindowAfterReservingReasoning(t *testing.T) {
 	workspace := t.TempDir()
 	server, requests := serveStartupRequests(t, workspace, 18431, http.StatusOK, probeReasoningSSE+probeFinish)
 	setStartupRequestConfig(t, server.URL, "budget", 16384, nil)
-	a, _, _, err := startWithDiagnostics(t.Context(), workspace, io.Discard)
+	a, _, _, err := activateTestInteractive(t.Context(), workspace, io.Discard)
 	if a != nil || err == nil {
 		t.Errorf("startup created agent = %t, error = %v; want a window error", a != nil, err)
 	} else {
@@ -366,13 +368,13 @@ func TestSessionGenerationSettingsSurviveResumeAndReload(t *testing.T) {
 	const settings = "temperature = 0\ntop_p = 0.75\ntop_k = 0\nmin_p = 0.1\nseed = 0\n"
 	base := fmt.Sprintf("server_url = %q\nreasoning = \"budget\"\nreasoning_cap = 256\nceiling = 16384\n", srv.URL)
 	putFile(t, path, base+settings+"reasoning_effort = \"medium\"\n")
-	if _, err := startRuntime(t.Context(), workspace, io.Discard); err == nil ||
+	if _, err := activateTestRuntime(t.Context(), workspace, io.Discard, tool.AllSelection()); err == nil ||
 		!strings.Contains(err.Error(), `reasoning_effort "medium"`) || len(requests) != 0 {
 		t.Fatalf("rejected effort: requests = %d, error = %v", len(requests), err)
 	}
 
 	putFile(t, path, base+settings+"reasoning_effort = \"low\"\n")
-	rt, err := startRuntime(t.Context(), workspace, io.Discard)
+	rt, err := activateTestRuntime(t.Context(), workspace, io.Discard, tool.AllSelection())
 	if err != nil {
 		t.Fatal(err)
 	}

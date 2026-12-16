@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -49,7 +50,7 @@ func TestStartupWiresLiveSkillReads(t *testing.T) {
 	userOther := putStartupSkill(t, user, "other", "Shadowed user skill")
 	projectOther := putStartupSkill(t, filepath.Join(workspace, ".mu", "skills"), "other", "Project skill")
 	var warnings bytes.Buffer
-	a, _, _, err := startWithDiagnostics(t.Context(), workspace, &warnings)
+	a, _, _, err := activateTestInteractive(t.Context(), workspace, &warnings)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +98,7 @@ func TestStartupRejectsInvalidSkillBeforeCreatingSession(t *testing.T) {
 	workspace := t.TempDir()
 	path := putStartupSkill(t, filepath.Join(workspace, ".mu", "skills"), "invalid",
 		"---\ndescription: "+strings.Repeat("x", 101)+"\n---\nBody")
-	a, _, _, err := start(t.Context(), workspace)
+	a, _, _, err := activateTestInteractive(t.Context(), workspace, io.Discard)
 	if a != nil || err == nil || !strings.Contains(err.Error(), path) {
 		t.Errorf("startup created agent = %t, error = %v, want no agent and an error naming %s", a != nil, err, path)
 	}

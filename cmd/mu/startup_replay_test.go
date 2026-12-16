@@ -106,16 +106,18 @@ func TestInteractiveToolSelection(t *testing.T) {
 				t.Fatal(err)
 			}
 			checkNoStartupSession(t, workspace)
-			_, footer, _, err := prepared.Activate(ctx)
+			activation, err := prepared.Activate(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
+			activation.Accepted()
 			t.Cleanup(func() {
 				if err := a.Close(); err != nil {
 					t.Error(err)
 				}
 			})
 			checkRecordedTools(t, readStartupEvents(t, workspace), tc.want)
+			footer := activation.Info
 			checkToolNames(t, footer.ToolNames, tc.want)
 			checkToolNames(t, footer.ToolNames, a.CurrentSession().ToolNames)
 			if tc.name == "none" {
@@ -136,7 +138,7 @@ func TestStartupRecordsAReplayableToolHead(t *testing.T) {
 	workspace := t.TempDir()
 	server, _ := serveStartupRequests(t, workspace, 32768, http.StatusOK, probeFinish)
 	setStartupRequestConfig(t, server.URL, "", 32768, nil)
-	if _, _, _, err := startWithDiagnostics(t.Context(), workspace, io.Discard); err != nil {
+	if _, _, _, err := activateTestInteractive(t.Context(), workspace, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	events := readStartupEvents(t, workspace)
@@ -167,7 +169,7 @@ func TestStartupSelectionOrder(t *testing.T) {
 	var fingerprint string
 	for _, list := range []string{"glob,read,grep", "grep,glob,read"} {
 		workspace := t.TempDir()
-		runtime, err := startRuntimeWithSelection(t.Context(), workspace, io.Discard, parseTestSelection(t, list))
+		runtime, err := activateTestRuntime(t.Context(), workspace, io.Discard, parseTestSelection(t, list))
 		if err != nil {
 			t.Fatal(err)
 		}
