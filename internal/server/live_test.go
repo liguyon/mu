@@ -20,7 +20,8 @@ func TestLiveLlamaServer(t *testing.T) {
 	}
 	cfg.ServerURL = "http://192.168.122.1:9931"
 	connect, cancelConnect := context.WithTimeout(t.Context(), 3*time.Second)
-	catalog, err := server.DiscoverRouter(connect, cfg.ServerURL)
+	router := server.New(cfg.ServerURL, "")
+	catalog, err := router.DiscoverRouter(connect)
 	cancelConnect()
 	var connErr *net.OpError
 	if errors.As(err, &connErr) && connErr.Op == "dial" {
@@ -35,12 +36,16 @@ func TestLiveLlamaServer(t *testing.T) {
 	if index < 0 {
 		t.Skip("router has no loaded model")
 	}
-	client := server.New(cfg.ServerURL, catalog[index].ID)
+	client := router.WithModel(catalog[index].ID)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	req := toolRequest()
 	req.MaxTokens = 1
-	_, err = client.CheckStartup(ctx, config.MinimumWindow, req)
+	props, err := client.Props(ctx)
+	if err != nil || props.Window < config.MinimumWindow {
+		t.Fatalf("Props() = %+v, %v; want window of at least %d", props, err, config.MinimumWindow)
+	}
+	_, err = client.StartupProbeTimings(ctx, req, "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -115,7 +115,7 @@ func (c chunk) measurements() core.Delta {
 
 // Stream reads assistant prose and live metrics and collects the final completion.
 func (c *Client) Stream(ctx context.Context, req core.Request, onDelta func(core.Delta)) (core.Completion, error) {
-	response, err := open(ctx, c.baseURL, http.MethodPost, "/v1/chat/completions", requestBody(c.modelID, req, true))
+	response, err := c.open(ctx, http.MethodPost, "/v1/chat/completions", requestBody(c.modelID, req, true))
 	if err != nil {
 		return core.Completion{}, err
 	}

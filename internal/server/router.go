@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"strings"
 	"time"
 )
 
@@ -30,36 +29,34 @@ type CatalogModel struct {
 const ModelLoaded = "loaded"
 
 // DiscoverRouter verifies router mode and fetches the current model catalog.
-func DiscoverRouter(ctx context.Context, baseURL string) ([]CatalogModel, error) {
+func (c *Client) DiscoverRouter(ctx context.Context) ([]CatalogModel, error) {
 	ctx, cancel := context.WithTimeout(ctx, discoveryTimeout)
 	defer cancel()
-	baseURL = strings.TrimRight(baseURL, "/")
 	var props struct {
 		Role string `json:"role"`
 	}
-	if err := readJSON(ctx, baseURL, http.MethodGet, "/props", nil, &props); err != nil {
-		return nil, fmt.Errorf("connect to llama-server router at %s: %w", baseURL, err)
+	if err := c.readJSON(ctx, http.MethodGet, "/props", nil, &props); err != nil {
+		return nil, fmt.Errorf("connect to llama-server router at %s: %w", c.baseURL, err)
 	}
 	if props.Role != "router" {
-		return nil, fmt.Errorf("llama-server at %s must run in router mode (reported role %q)", baseURL, props.Role)
+		return nil, fmt.Errorf("llama-server at %s must run in router mode (reported role %q)", c.baseURL, props.Role)
 	}
-	return ModelCatalog(ctx, baseURL)
+	return c.ModelCatalog(ctx)
 }
 
 // ModelCatalog fetches the router's current catalog without forcing a refresh.
-func ModelCatalog(ctx context.Context, baseURL string) ([]CatalogModel, error) {
-	baseURL = strings.TrimRight(baseURL, "/")
-	models, err := readCatalog(ctx, baseURL)
+func (c *Client) ModelCatalog(ctx context.Context) ([]CatalogModel, error) {
+	models, err := c.readCatalog(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("read model catalog at %s: %w", baseURL, err)
+		return nil, fmt.Errorf("read model catalog at %s: %w", c.baseURL, err)
 	}
 	if len(models) == 0 {
-		return nil, fmt.Errorf("llama-server router at %s has an empty model catalog", baseURL)
+		return nil, fmt.Errorf("llama-server router at %s has an empty model catalog", c.baseURL)
 	}
 	return models, nil
 }
 
-func readCatalog(ctx context.Context, baseURL string) ([]CatalogModel, error) {
+func (c *Client) readCatalog(ctx context.Context) ([]CatalogModel, error) {
 	ctx, cancel := context.WithTimeout(ctx, routerRequestTimeout)
 	defer cancel()
 	var catalog struct {
@@ -70,7 +67,7 @@ func readCatalog(ctx context.Context, baseURL string) ([]CatalogModel, error) {
 			} `json:"status"`
 		} `json:"data"`
 	}
-	if err := readJSON(ctx, baseURL, http.MethodGet, "/models", nil, &catalog); err != nil {
+	if err := c.readJSON(ctx, http.MethodGet, "/models", nil, &catalog); err != nil {
 		return nil, err
 	}
 	models := make([]CatalogModel, 0, len(catalog.Data))
@@ -122,7 +119,7 @@ func (c *Client) waitReady(ctx context.Context) (cold bool, err error) {
 }
 
 func (c *Client) catalogStatus(ctx context.Context) (string, error) {
-	models, err := readCatalog(ctx, c.baseURL)
+	models, err := c.readCatalog(ctx)
 	if err != nil {
 		return "", fmt.Errorf("check catalog for model %q: %w", c.modelID, err)
 	}
@@ -137,7 +134,7 @@ func (c *Client) catalogStatus(ctx context.Context) (string, error) {
 func (c *Client) requestLoad(ctx context.Context) (string, error) {
 	loadCtx, cancel := context.WithTimeout(ctx, routerRequestTimeout)
 	defer cancel()
-	response, err := open(loadCtx, c.baseURL, http.MethodPost, "/models/load", map[string]string{"model": c.modelID})
+	response, err := c.open(loadCtx, http.MethodPost, "/models/load", map[string]string{"model": c.modelID})
 	if err == nil {
 		_ = response.Body.Close()
 		return modelUnloaded, nil
