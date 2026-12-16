@@ -39,7 +39,7 @@ func (r *Runner) runSearch(ctx context.Context, name string, args arguments) cor
 }
 
 func searchPattern(name string, args arguments) (globMatcher, *regexp.Regexp, error) {
-	if _, ok := args[patternArg]; !ok && name == globTool {
+	if _, ok := args[patternArg]; !ok && name == GlobTool {
 		return nil, nil, nil
 	}
 	pattern, err := args.text(patternArg)
@@ -49,7 +49,7 @@ func searchPattern(name string, args arguments) (globMatcher, *regexp.Regexp, er
 	if pattern == "" {
 		return nil, nil, errors.New("pattern is empty. Provide a nonempty pattern")
 	}
-	if name == grepTool {
+	if name == GrepTool {
 		expression, compileErr := regexp.Compile(pattern)
 		if compileErr != nil {
 			return nil, nil, errors.New("pattern is invalid. Provide a valid Go regular expression")

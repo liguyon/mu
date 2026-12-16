@@ -13,6 +13,7 @@ import (
 	"github.com/liguyon/mu/internal/agent"
 	"github.com/liguyon/mu/internal/core"
 	"github.com/liguyon/mu/internal/ctxmgr"
+	"github.com/liguyon/mu/internal/policy"
 	"github.com/liguyon/mu/internal/session"
 )
 
@@ -226,7 +227,7 @@ func TestToolMutationAccounting(t *testing.T) {
 	model := &scriptedModel{steps: []modelStep{reply("", overwrite, create, fail, edit), reply("Done")}}
 	f := newFixture(t, model, 2)
 	f.opts.ToolCallCap = 4
-	f.agent = agent.New(model, f.log, f.tools, agent.PromptPolicy{}, f.opts)
+	f.agent = agent.New(model, f.log, f.tools, policy.PromptPolicy{}, f.opts)
 	submit(t, f.agent, agent.Input{Text: "Update files"})
 	transcript := collectTurn(t, f, overwrite, create, fail, edit)
 	checkStop(t, f, transcript.done, agent.ModelFinished, "model finished")
@@ -301,7 +302,7 @@ func TestLongFileFailureDisplay(t *testing.T) {
 	model := &scriptedModel{steps: []modelStep{reply("", calls...), reply("Done")}}
 	f := newFixture(t, model, 2)
 	f.opts.Budget.PerResultCap = 160
-	f.agent = agent.New(model, f.log, f.tools, agent.PromptPolicy{}, f.opts)
+	f.agent = agent.New(model, f.log, f.tools, policy.PromptPolicy{}, f.opts)
 	submit(t, f.agent, agent.Input{Text: "Try the missing paths"})
 	transcript := collectTurn(t, f, calls...)
 	checkStop(t, f, transcript.done, agent.ModelFinished, "model finished")

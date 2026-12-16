@@ -48,31 +48,31 @@ func DecodeCallDetails(workspace string, call core.ToolCall) CallDetails {
 		targetPath = filepath.Clean(path)
 	}
 	switch call.Name {
-	case bashTool:
+	case BashTool:
 		command, err := args.text(commandArg)
 		details.Target = command
 		if err != nil {
 			details.ArgumentText = call.Arguments
 		}
 		details.Command = args.take(commandArg)
-	case readTool:
+	case ReadTool:
 		if targetPath != "" {
 			details.Target = oneLine(targetPath + args.describeBounds())
 		}
-	case editTool:
+	case EditTool:
 		details.Target = oneLine(targetPath)
 		details.Path = args.take(pathArg)
 		details.OldString = args.take(oldStringArg)
 		details.NewString = args.take(newStringArg)
-	case writeTool:
+	case WriteTool:
 		details.Target = oneLine(targetPath)
 		details.Path = args.take(pathArg)
 		details.Content = args.take(contentArg)
-	case grepTool, globTool:
+	case GrepTool, GlobTool:
 		pattern, _ := args.text(patternArg)
 		details.Target = oneLine(pattern + " " + targetPath)
 	}
-	if call.Name != bashTool && details.Target == "" {
+	if call.Name != BashTool && details.Target == "" {
 		details.ArgumentText = call.Arguments
 	}
 	for _, key := range slices.Sorted(maps.Keys(args)) {

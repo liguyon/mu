@@ -8,6 +8,7 @@ import (
 
 	"github.com/liguyon/mu/internal/agent"
 	"github.com/liguyon/mu/internal/core"
+	"github.com/liguyon/mu/internal/policy"
 )
 
 type stopTraceFailure struct {
@@ -26,7 +27,7 @@ func TestStopTraceFailureClearsTerminalAnswer(t *testing.T) {
 	const terminal = "The note is ready."
 	model := &scriptedModel{steps: []modelStep{reply(terminal)}}
 	f := newFixture(t, model, 2)
-	f.agent = agent.New(model, stopTraceFailure{f.log}, f.tools, agent.PromptPolicy{}, f.opts)
+	f.agent = agent.New(model, stopTraceFailure{f.log}, f.tools, policy.PromptPolicy{}, f.opts)
 
 	done, events := delegatedTurn(t, f.agent, "Summarize the note")
 	if done.Reason != agent.PersistenceError || done.Answer != nil || done.Approval != nil {
@@ -93,7 +94,7 @@ func TestArtifactWriteFailureStopsBeforeNextCall(t *testing.T) {
 	write, pending := writeCall(), readCall("pending")
 	model := &scriptedModel{steps: []modelStep{reply("", write, pending)}}
 	f := newFixture(t, model, 2)
-	f.agent = agent.New(model, artifactWriteFailure{f.log}, f.tools, agent.PromptPolicy{}, f.opts)
+	f.agent = agent.New(model, artifactWriteFailure{f.log}, f.tools, policy.PromptPolicy{}, f.opts)
 
 	submit(t, f.agent, agent.Input{Text: "Update the note"})
 	answer(t, awaitEvent[agent.Ask](t, f.agent), write, agent.Answer{Allow: true})
@@ -114,7 +115,7 @@ func TestTruncatedArtifactWriteFailureLeavesNoUnansweredCalls(t *testing.T) {
 	t.Parallel()
 	model := &scriptedModel{steps: []modelStep{lengthReply("", 41, 0, writeCall(), readCall("pending"))}}
 	f := newFixture(t, model, 2)
-	f.agent = agent.New(model, artifactWriteFailure{f.log}, f.tools, agent.PromptPolicy{}, f.opts)
+	f.agent = agent.New(model, artifactWriteFailure{f.log}, f.tools, policy.PromptPolicy{}, f.opts)
 
 	submit(t, f.agent, agent.Input{Text: "Update the note"})
 	transcript := collectTurn(t, f, core.ToolCall{})
@@ -141,7 +142,7 @@ func TestUserAppendFailureDoesNotPublishInput(t *testing.T) {
 	t.Parallel()
 	model := &scriptedModel{}
 	f := newFixture(t, model, 2)
-	f.agent = agent.New(model, userAppendFailure{f.log}, f.tools, agent.PromptPolicy{}, f.opts)
+	f.agent = agent.New(model, userAppendFailure{f.log}, f.tools, policy.PromptPolicy{}, f.opts)
 
 	done, events := delegatedTurn(t, f.agent, "Summarize the note")
 	if done.Reason != agent.PersistenceError {

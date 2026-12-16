@@ -8,16 +8,17 @@ import (
 
 	"github.com/liguyon/mu/internal/agent"
 	"github.com/liguyon/mu/internal/core"
+	"github.com/liguyon/mu/internal/policy"
 )
 
 func TestPromptPolicy(t *testing.T) {
 	t.Parallel()
-	policy := agent.PromptPolicy{}
-	for name, want := range map[string]agent.Verdict{
-		"read": agent.Allow, "bash": agent.Prompt, "edit": agent.Prompt, "write": agent.Prompt,
-		"grep": agent.Allow, "glob": agent.Allow,
+	defaultPolicy := policy.PromptPolicy{}
+	for name, want := range map[string]policy.Verdict{
+		"read": policy.Allow, "bash": policy.Prompt, "edit": policy.Prompt, "write": policy.Prompt,
+		"grep": policy.Allow, "glob": policy.Allow,
 	} {
-		if got := policy.Check(core.ToolCall{Name: name}); got != want {
+		if got := defaultPolicy.Check(core.ToolCall{Name: name}); got != want {
 			t.Errorf("policy for %s = %v, want %v", name, got, want)
 		}
 	}

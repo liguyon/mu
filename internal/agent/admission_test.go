@@ -12,6 +12,7 @@ import (
 
 	"github.com/liguyon/mu/internal/core"
 	"github.com/liguyon/mu/internal/ctxmgr"
+	"github.com/liguyon/mu/internal/policy"
 	"github.com/liguyon/mu/internal/session"
 	"github.com/liguyon/mu/internal/tool"
 )
@@ -79,7 +80,7 @@ func newAdmissionAgent(t *testing.T, model *admissionModel) (*Agent, *session.Se
 	if err := log.Append(start); err != nil {
 		t.Fatal(err)
 	}
-	a := New(model, log, runner, PromptPolicy{}, Options{Budget: ctxmgr.NewBudget(admissionWindow), IterationCap: 4, InitialPrefillRate: 20})
+	a := New(model, log, runner, policy.PromptPolicy{}, Options{Budget: ctxmgr.NewBudget(admissionWindow), IterationCap: 4, InitialPrefillRate: 20})
 	a.activeID = filepath.Base(log.Directory())
 	t.Cleanup(func() {
 		if err := a.Close(); err != nil {

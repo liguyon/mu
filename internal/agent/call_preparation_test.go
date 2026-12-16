@@ -8,6 +8,7 @@ import (
 
 	"github.com/liguyon/mu/internal/agent"
 	"github.com/liguyon/mu/internal/core"
+	"github.com/liguyon/mu/internal/policy"
 	"github.com/liguyon/mu/internal/tool"
 )
 
@@ -15,9 +16,9 @@ type recordingPolicy struct {
 	calls []core.ToolCall
 }
 
-func (p *recordingPolicy) Check(call core.ToolCall) agent.Verdict {
+func (p *recordingPolicy) Check(call core.ToolCall) policy.Verdict {
 	p.calls = append(p.calls, call)
-	return (agent.PromptPolicy{}).Check(call)
+	return (policy.PromptPolicy{}).Check(call)
 }
 
 func TestRepairBeforeApprovalAndExecution(t *testing.T) {

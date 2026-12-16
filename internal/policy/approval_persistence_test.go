@@ -3,7 +3,6 @@ package policy_test
 import (
 	"testing"
 
-	"github.com/liguyon/mu/internal/agent"
 	"github.com/liguyon/mu/internal/core"
 	"github.com/liguyon/mu/internal/policy"
 )
@@ -31,6 +30,6 @@ func TestConcurrentExactApprovalSaves(t *testing.T) {
 
 	fresh := policy.ForWorkspace(workspace)
 	for _, argument := range []string{"first", "second"} {
-		checkBash(t, fresh, "printf %s "+argument, agent.Allow)
+		checkBash(t, fresh, "printf %s "+argument, policy.Allow)
 	}
 }

@@ -17,13 +17,6 @@ import (
 )
 
 const (
-	readTool  = "read"
-	editTool  = "edit"
-	writeTool = "write"
-	bashTool  = "bash"
-	grepTool  = "grep"
-	globTool  = "glob"
-
 	pathArg      = "path"
 	startLineArg = "start_line"
 	endLineArg   = "end_line"

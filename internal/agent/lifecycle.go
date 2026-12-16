@@ -9,6 +9,7 @@ import (
 	"github.com/liguyon/mu/internal/config"
 	"github.com/liguyon/mu/internal/core"
 	"github.com/liguyon/mu/internal/ctxmgr"
+	"github.com/liguyon/mu/internal/policy"
 	"github.com/liguyon/mu/internal/tool"
 )
 
@@ -248,7 +249,7 @@ func (a *Agent) Resume(parent context.Context, id string) (SessionOutcome, error
 }
 
 // StartResumed activates an existing session using the supplied ID as authorization.
-func StartResumed(ctx context.Context, id string, lifecycle Lifecycle, policy Policy, options Options) (*Agent, error) {
+func StartResumed(ctx context.Context, id string, lifecycle Lifecycle, policy policy.Approval, options Options) (*Agent, error) {
 	a := newAgent(nil, policy, options)
 	a.lifecycle = lifecycle
 	a.statsSkillBodies = lifecycle.SkillBodies

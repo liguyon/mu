@@ -9,6 +9,7 @@ import (
 
 	"github.com/liguyon/mu/internal/agent"
 	"github.com/liguyon/mu/internal/core"
+	"github.com/liguyon/mu/internal/policy"
 )
 
 type cutTraceFailure struct {
@@ -28,7 +29,7 @@ func TestCutTraceFailureKeepsRecordedResult(t *testing.T) {
 	model := &scriptedModel{steps: []modelStep{reply("", read, pending)}}
 	f := newFixture(t, model, 2)
 	putFile(t, f.root, "note.txt", strings.Repeat("Long output line\n", f.opts.Budget.PerResultCap))
-	f.agent = agent.New(model, cutTraceFailure{f.log}, f.tools, agent.PromptPolicy{}, f.opts)
+	f.agent = agent.New(model, cutTraceFailure{f.log}, f.tools, policy.PromptPolicy{}, f.opts)
 
 	submit(t, f.agent, agent.Input{Text: "Read the note"})
 	transcript := collectTurn(t, f)

@@ -9,6 +9,7 @@ import (
 
 	"github.com/liguyon/mu/internal/agent"
 	"github.com/liguyon/mu/internal/core"
+	"github.com/liguyon/mu/internal/policy"
 	"github.com/liguyon/mu/internal/session"
 	"github.com/liguyon/mu/internal/skill"
 	"github.com/liguyon/mu/internal/tool"
@@ -32,7 +33,7 @@ func TestClippedSkillReadHasRetrievableArtifact(t *testing.T) {
 	const lineCount = 300
 	putFile(t, dir, "SKILL.md", numberedFixture(lineCount))
 	f.tools = tool.New(f.root, skillArtifactResolver{f.log, skill.New(f.root, user)})
-	f.agent = agent.New(model, f.log, f.tools, agent.PromptPolicy{}, f.opts)
+	f.agent = agent.New(model, f.log, f.tools, policy.PromptPolicy{}, f.opts)
 	submit(t, f.agent, agent.Input{Text: "Read the guide"})
 	outcome := collectTurn(t, f)
 	checkStop(t, f, outcome.done, agent.ModelFinished, "model finished")

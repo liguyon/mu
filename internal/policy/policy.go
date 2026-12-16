@@ -8,9 +8,9 @@ import (
 	"path/filepath"
 	"slices"
 
-	"github.com/liguyon/mu/internal/agent"
 	"github.com/liguyon/mu/internal/config"
 	"github.com/liguyon/mu/internal/core"
+	"github.com/liguyon/mu/internal/tool"
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -36,7 +36,7 @@ func (p *Policy) AllowAlways(call core.ToolCall) error {
 }
 
 func (p *Policy) approvalArgs(call core.ToolCall) ([]string, error) {
-	if call.Name != "bash" {
+	if call.Name != tool.BashTool {
 		return nil, errors.New("only Bash calls qualify")
 	}
 	if !p.trustsSettings() {
@@ -83,52 +83,52 @@ func ForWorkspace(workspace string) *Policy {
 }
 
 // Check reports whether call needs approval.
-func (p *Policy) Check(call core.ToolCall) agent.Verdict {
-	if (agent.PromptPolicy{}).Check(call) == agent.Allow {
-		return agent.Allow
+func (p *Policy) Check(call core.ToolCall) Verdict {
+	if (PromptPolicy{}).Check(call) == Allow {
+		return Allow
 	}
-	if call.Name != "edit" && call.Name != "write" && call.Name != "bash" {
-		return agent.Prompt
+	if call.Name != tool.EditTool && call.Name != tool.WriteTool && call.Name != tool.BashTool {
+		return Prompt
 	}
 	if !p.trustsSettings() {
-		return agent.Prompt
+		return Prompt
 	}
 	settings, additions, err := config.LoadApproval(p.userDir)
 	if err != nil {
-		return agent.Prompt
+		return Prompt
 	}
 	r, ok := loadRules(settings.BashAllowlist, additions.BashAllowlist)
 	if !ok {
-		return agent.Prompt
+		return Prompt
 	}
-	if call.Name != "bash" {
+	if call.Name != tool.BashTool {
 		if settings.EditWriteApproval == config.ApprovalAuto {
-			return agent.Allow
+			return Allow
 		}
-		return agent.Prompt
+		return Prompt
 	}
 	return p.checkBash(call, r, additions.BashExactApprovals)
 }
 
-func (p *Policy) checkBash(call core.ToolCall, r rules, approvals [][]string) agent.Verdict {
+func (p *Policy) checkBash(call core.ToolCall, r rules, approvals [][]string) Verdict {
 	if !shellEnvironmentSafe(p.workspace) {
-		return agent.Prompt
+		return Prompt
 	}
 	file, err := parseCall(call)
 	if err != nil {
-		return agent.Prompt
+		return Prompt
 	}
 	if len(approvals) > 0 {
 		if argv, ok := simpleArgs(file); ok && slices.ContainsFunc(approvals, func(saved []string) bool {
 			return slices.Equal(argv, saved)
 		}) {
-			return agent.Allow
+			return Allow
 		}
 	}
 	if r.allow(file, p.workspace) {
-		return agent.Allow
+		return Allow
 	}
-	return agent.Prompt
+	return Prompt
 }
 
 func parseCall(call core.ToolCall) (*syntax.File, error) {

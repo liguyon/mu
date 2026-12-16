@@ -13,6 +13,7 @@ import (
 
 	"github.com/liguyon/mu/internal/agent"
 	"github.com/liguyon/mu/internal/core"
+	"github.com/liguyon/mu/internal/policy"
 	"github.com/liguyon/mu/internal/session"
 	"github.com/liguyon/mu/internal/tool"
 )
@@ -46,12 +47,12 @@ type delegatedPolicy struct {
 	calls     []core.ToolCall
 }
 
-func (p *delegatedPolicy) Check(call core.ToolCall) agent.Verdict {
+func (p *delegatedPolicy) Check(call core.ToolCall) policy.Verdict {
 	p.calls = append(p.calls, call)
 	if call.ID == p.blockedID {
-		return agent.Prompt
+		return policy.Prompt
 	}
-	return agent.Allow
+	return policy.Allow
 }
 
 func (*delegatedPolicy) CanAllowAlways(core.ToolCall) bool {

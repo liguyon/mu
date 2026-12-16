@@ -9,6 +9,7 @@ import (
 
 	"github.com/liguyon/mu/internal/core"
 	"github.com/liguyon/mu/internal/ctxmgr"
+	"github.com/liguyon/mu/internal/policy"
 	"github.com/liguyon/mu/internal/tool"
 )
 
@@ -127,7 +128,7 @@ func (a *Agent) processCall(ctx context.Context, prepared preparedCall, state *t
 		}}, "", turnStop{}
 	}
 	verdict := a.policy.Check(call)
-	if verdict == Prompt && state.delegated {
+	if verdict == policy.Prompt && state.delegated {
 		if ctx.Err() != nil {
 			return callResult{}, "", turnStop{reason: UserInterrupt}
 		}
@@ -137,7 +138,7 @@ func (a *Agent) processCall(ctx context.Context, prepared preparedCall, state *t
 			approval: &ApprovalRequirement{Call: call, Explanation: approvalExplanation},
 		}
 	}
-	if verdict == Prompt {
+	if verdict == policy.Prompt {
 		answer, message, stop := a.approve(ctx, call)
 		if stop.reason != "" {
 			return callResult{}, "", stop
@@ -161,7 +162,7 @@ func (a *Agent) processCall(ctx context.Context, prepared preparedCall, state *t
 }
 
 func (a *Agent) approve(ctx context.Context, call core.ToolCall) (Answer, string, turnStop) {
-	policy, ok := a.policy.(permanentApprovalPolicy)
+	policy, ok := a.policy.(policy.PermanentApproval)
 	canSave := ok && policy.CanAllowAlways(call)
 	answer := a.askApproval(ctx, call, canSave)
 	if ctx.Err() != nil {
