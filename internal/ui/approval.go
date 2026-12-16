@@ -1,9 +1,6 @@
 package ui
 
 import (
-	"encoding/json/jsontext"
-	"encoding/json/v2"
-	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -163,7 +160,7 @@ func (m *model) offerApproval(event agent.Ask) {
 		return
 	}
 	m.inspection = inspection{}
-	preview := approvalPreview(event.Call)
+	preview := approvalPreview(m.transcript.workspace, event.Call)
 	if strings.TrimSpace(preview) == "" {
 		preview = event.Call.Name + " " + event.Call.Arguments
 	}
@@ -194,44 +191,25 @@ func (m *model) clearApproval(turn *runningTurn) {
 	}
 }
 
-func approvalPreview(call core.ToolCall) string {
-	var args map[string]jsontext.Value
-	if err := json.Unmarshal([]byte(call.Arguments), &args); err != nil || len(args) == 0 {
-		return call.Arguments
+func approvalPreview(workspace string, call core.ToolCall) string {
+	details := agent.DecodeToolCall(workspace, call)
+	if details.RawArguments != "" {
+		return details.RawArguments
 	}
-
 	var lines []string
 	switch call.Name {
 	case "bash":
-		lines = append(lines, takeArgument(args, "command"))
+		lines = append(lines, details.Command)
 	case "edit":
-		lines = append(lines, takeArgument(args, "path"))
-		diff := diffLines("-", takeArgument(args, "old_string")) + diffLines("+", takeArgument(args, "new_string"))
-		lines = append(lines, strings.TrimSuffix(diff, "\n"))
+		diff := diffLines("-", details.OldString) + diffLines("+", details.NewString)
+		lines = append(lines, details.Path, strings.TrimSuffix(diff, "\n"))
 	case "write":
-		lines = append(lines, takeArgument(args, "path"), takeArgument(args, "content"))
+		lines = append(lines, details.Path, details.Content)
 	}
-	var keys []string
-	for key := range args {
-		keys = append(keys, key)
-	}
-	slices.Sort(keys)
-	for _, key := range keys {
-		lines = append(lines, key+": "+takeArgument(args, key))
+	for _, arg := range details.Extra {
+		lines = append(lines, arg.Name+": "+arg.Value)
 	}
 	return strings.Join(lines, "\n")
-}
-
-func takeArgument(args map[string]jsontext.Value, key string) string {
-	raw := args[key]
-	delete(args, key)
-	if raw.Kind() == '"' {
-		var value string
-		if err := json.Unmarshal(raw, &value); err == nil {
-			return value
-		}
-	}
-	return string(raw)
 }
 
 func diffLines(prefix, text string) string {

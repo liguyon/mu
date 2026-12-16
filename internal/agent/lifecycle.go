@@ -764,7 +764,7 @@ func pendingInterruptResults(events []core.Event) []core.ToolResult {
 		}
 		for _, call := range assistant.ToolCalls {
 			if calls[call.ID] {
-				pending = append(pending, core.ToolResult{CallID: call.ID, Text: message, Summary: message, IsError: true})
+				pending = append(pending, core.ToolResult{CallID: call.ID, Text: message, Summary: message, IsError: true, Outcome: core.ToolFailed})
 				delete(calls, call.ID)
 			}
 		}

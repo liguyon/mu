@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/liguyon/mu/internal/core"
 )
 
 type inspection struct {
@@ -149,13 +150,16 @@ func (m *model) onToolDetailKey(key string) {
 
 func (b *block) toolDetails() string {
 	parts := []string{b.target, b.argumentText}
-	switch b.status {
+	switch b.outcome {
 	case "":
 		parts = append(parts, "pending")
-	case "⊘":
+	case core.ToolDenied:
 		parts = append(parts, "denied by you", b.denialReason)
-	default:
+	case core.ToolSucceeded, core.ToolFailed:
 		parts = append(parts, b.result)
+	}
+	if b.truncation != "" {
+		parts = append(parts, "Result capped")
 	}
 	if b.counted {
 		parts = append(parts, "Retained tokens "+strconv.Itoa(b.retainedTokens))

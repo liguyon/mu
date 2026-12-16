@@ -262,7 +262,7 @@ func (a *Agent) recordTruncatedCalls(completion core.Completion, cut string) tur
 		return failed(PersistenceError, fmt.Errorf("append assistant: %w", err))
 	}
 	for i, call := range assistant.ToolCalls {
-		a.events <- ToolCall{Call: call, Description: a.tools.Describe(call)}
+		a.events <- ToolCall{Call: call}
 		if stop := a.recordResult(&results[i], ToolDone{}); stop.reason != "" {
 			return stop
 		}

@@ -167,26 +167,26 @@ func checkSchema(t *testing.T, schema core.ToolSchema, properties map[string]str
 	}
 }
 
-func TestDescribe(t *testing.T) {
+func TestDecodeCallDetails(t *testing.T) {
 	t.Parallel()
-	runner := tool.New(t.TempDir(), nil)
+	workspace := t.TempDir()
 	for _, tc := range []struct {
 		name string
 		args map[string]any
 		want string
 	}{
-		{name: readTool, args: map[string]any{pathArg: "./" + notesFile, startLineArg: 2, endLineArg: 4}, want: "read notes.txt 2-4"},
-		{name: readTool, args: map[string]any{pathArg: "@a1"}, want: "read @a1"},
-		{name: editTool, args: map[string]any{pathArg: notesFile, oldStringArg: "old\ntext", newStringArg: "new\ntext"}, want: "edit notes.txt"},
-		{name: writeTool, args: map[string]any{pathArg: notesFile, contentArg: "first\nsecond"}, want: "write notes.txt"},
-		{name: bashTool, args: map[string]any{commandArg: "echo first\necho second"}, want: "bash echo first echo second"},
-		{name: grepTool, args: map[string]any{patternArg: "token [0-9]+", pathArg: "./docs"}, want: "grep token [0-9]+ docs"},
-		{name: globTool, args: map[string]any{patternArg: "*.txt", pathArg: "./docs"}, want: "glob *.txt docs"},
-		{name: globTool, args: map[string]any{pathArg: "./docs"}, want: "glob docs"},
+		{name: readTool, args: map[string]any{pathArg: "./" + notesFile, startLineArg: 2, endLineArg: 4}, want: "notes.txt 2-4"},
+		{name: readTool, args: map[string]any{pathArg: "@a1"}, want: "@a1"},
+		{name: editTool, args: map[string]any{pathArg: notesFile, oldStringArg: "old\ntext", newStringArg: "new\ntext"}, want: "notes.txt"},
+		{name: writeTool, args: map[string]any{pathArg: notesFile, contentArg: "first\nsecond"}, want: "notes.txt"},
+		{name: bashTool, args: map[string]any{commandArg: "echo first\necho second"}, want: "echo first\necho second"},
+		{name: grepTool, args: map[string]any{patternArg: "token [0-9]+", pathArg: "./docs"}, want: "token [0-9]+ docs"},
+		{name: globTool, args: map[string]any{patternArg: "*.txt", pathArg: "./docs"}, want: "*.txt docs"},
+		{name: globTool, args: map[string]any{pathArg: "./docs"}, want: "docs"},
 	} {
-		got := runner.Describe(call(t, tc.name, tc.args))
+		got := tool.DecodeCallDetails(workspace, call(t, tc.name, tc.args)).Target
 		if got != tc.want {
-			t.Errorf("Describe(%s, %v) = %q, want %q", tc.name, tc.args, got, tc.want)
+			t.Errorf("DecodeCallDetails(%s, %v) = %q, want %q", tc.name, tc.args, got, tc.want)
 		}
 	}
 }

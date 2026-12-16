@@ -142,11 +142,11 @@ func checkCutResult(t *testing.T, f fixture, result *core.ToolResult, live agent
 	t.Helper()
 	summary := "partial read"
 	if result.ArtifactID != "" {
-		summary = "exit 0 · capped"
+		summary = "exit 0"
 	}
 	want := agent.ToolDone{
 		CallID: result.CallID, Summary: summary, ArtifactID: result.ArtifactID,
-		Counted: true, RetainedTokens: len(result.Text),
+		Counted: true, RetainedTokens: len(result.Text), Outcome: core.ToolSucceeded, Truncation: result.Truncation,
 	}
 	if result.Display != summary || result.RetainedTokens == nil || *result.RetainedTokens != want.RetainedTokens {
 		t.Errorf("saved result display = %q (%v), want %q (%d tokens)", result.Display, result.RetainedTokens, summary, want.RetainedTokens)
@@ -299,6 +299,8 @@ func TestLongFileFailureDisplay(t *testing.T) {
 	}
 	model := &scriptedModel{steps: []modelStep{reply("", calls...), reply("Done")}}
 	f := newFixture(t, model, 2)
+	f.opts.Budget.PerResultCap = 160
+	f.agent = agent.New(model, f.log, f.tools, agent.PromptPolicy{}, f.opts)
 	submit(t, f.agent, agent.Input{Text: "Try the missing paths"})
 	transcript := collectTurn(t, f, calls...)
 	checkStop(t, f, transcript.done, agent.ModelFinished, "model finished")
@@ -308,20 +310,20 @@ func TestLongFileFailureDisplay(t *testing.T) {
 	}
 
 	for i, want := range []string{
-		"the file does not exist. Check the path.",
-		"the file does not exist. Check the path.",
-		"parent directory does not exist. Create the directory first.",
+		"File does not exist. Check the path.",
+		"File does not exist. Check the path.",
+		"Parent directory does not exist. Create the directory first.",
 	} {
 		result := saved[i]
 		done, ok := transcript.tools[2*i+1].(agent.ToolDone)
-		if !ok || !done.IsError || done.Summary != want || done.ArtifactID == "" || !done.Counted {
+		if !ok || done.Outcome != core.ToolFailed || done.Summary != want || done.ArtifactID == "" || done.Truncation == "" || !done.Counted {
 			t.Errorf("%s live result = %#v, want %q with error metadata", calls[i].Name, transcript.tools[2*i+1], want)
 		}
-		if result.Display != want || result.ArtifactID != done.ArtifactID || result.RetainedTokens == nil ||
+		if result.Outcome != done.Outcome || result.Display != want || result.Truncation != done.Truncation || result.ArtifactID != done.ArtifactID || result.RetainedTokens == nil ||
 			*result.RetainedTokens != done.RetainedTokens {
 			t.Errorf("%s saved result = %#v, want live display and metadata", calls[i].Name, result)
 		}
-		checkSummaryParts(t, result.Text, path, want)
+		checkSummaryParts(t, readFile(t, f.log.ArtifactPath(result.ArtifactID)), path, want)
 		checkSummaryParts(t, result.Summary, path, want)
 	}
 }

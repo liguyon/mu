@@ -23,12 +23,12 @@ func TestInspectionKeyboardAndResize(t *testing.T) {
 	}
 	m.Update(tea.PasteMsg{Content: "draft"})
 	first := core.ToolCall{ID: "one", Name: "bash", Arguments: `{"command":"echo 🐈é\necho \u001b[31m\necho last"}`}
-	m.Update(agent.ToolCall{Call: first, Description: agent.DescribeToolCall("", first)})
+	m.Update(agent.ToolCall{Call: first})
 	b := m.transcript.calls[first.ID]
 	for range 8 {
 		m.transcript.recordTrace("info", "between calls")
 	}
-	m.Update(agent.ToolCall{Call: core.ToolCall{ID: "two", Name: "read"}, Description: "read notes"})
+	m.Update(agent.ToolCall{Call: core.ToolCall{ID: "two", Name: "read", Arguments: `{"path":"notes"}`}})
 	last := m.transcript.calls["two"]
 	key(tea.KeyF6, 0)
 	if m.inspection.selected != last || m.View().Cursor != nil {
@@ -47,7 +47,7 @@ func TestInspectionKeyboardAndResize(t *testing.T) {
 	if view := ansi.Strip(m.View().Content); !strings.Contains(view, "echo 🐈é\necho \\x1b[31m") {
 		t.Fatalf("detail lost the command's line breaks or escaped controls: %q", view)
 	}
-	m.Update(agent.ToolDone{CallID: "one", Summary: "exit 0", Counted: true, RetainedTokens: 25, ArtifactID: "a1"})
+	m.Update(agent.ToolDone{CallID: "one", Summary: "exit 0", Counted: true, RetainedTokens: 25, ArtifactID: "a1", Outcome: core.ToolSucceeded})
 	if m.inspection.selected != b {
 		t.Fatal("result replaced the selection")
 	}
@@ -82,7 +82,7 @@ func TestInspectionApprovalAndSessionReplacement(t *testing.T) {
 	m.interaction = &runningTurn{}
 	m.Update(agent.UserRecorded{Display: "run a tool"})
 	call := core.ToolCall{ID: "one", Name: "bash", Arguments: `{"command":"echo first\necho second"}`}
-	m.Update(agent.ToolCall{Call: call, Description: agent.DescribeToolCall("", call)})
+	m.Update(agent.ToolCall{Call: call})
 	for _, key := range []rune{tea.KeyF6, tea.KeyEnter} {
 		m.Update(tea.KeyPressMsg{Code: key})
 	}
@@ -109,7 +109,7 @@ func TestInspectionApprovalAndSessionReplacement(t *testing.T) {
 func TestToolLineWidths(t *testing.T) {
 	t.Parallel()
 	b := block{
-		toolName: "bash", status: "✓", target: "echo 🐈é\necho \x1b[31m",
+		toolName: "bash", outcome: core.ToolSucceeded, target: "echo 🐈é\necho \x1b[31m",
 		result: "exit 0\r\nextra details", counted: true, retainedTokens: 25, artifact: "a1",
 	}
 	for width := 1; width <= 45; width++ {
@@ -138,8 +138,8 @@ func TestToolViewportOffsets(t *testing.T) {
 	tr := transcript{width: 36}
 	tr.addUser("prompt")
 	call := core.ToolCall{ID: "first", Name: "bash", Arguments: `{"command":"echo first\necho last"}`}
-	tr.recordCall(call, agent.DescribeToolCall("", call))
-	tr.recordCall(core.ToolCall{ID: "next", Name: "read"}, "read notes")
+	tr.recordCall(call)
+	tr.recordCall(core.ToolCall{ID: "next", Name: "read", Arguments: `{"path":"notes"}`})
 	tr.recordTrace("info", "after")
 	check := func() {
 		t.Helper()
@@ -160,7 +160,7 @@ func TestToolViewportOffsets(t *testing.T) {
 	check()
 	tr.resize(11)
 	check()
-	tr.recordResult(agent.ToolDone{CallID: call.ID, Summary: "exit 0"})
+	tr.recordResult(agent.ToolDone{CallID: call.ID, Summary: "exit 0", Outcome: core.ToolSucceeded})
 	tr.follow = false
 	check()
 	if tr.blocks[3].offset != tr.blocks[2].offset+2 {
@@ -175,27 +175,28 @@ func TestToolViewportOffsets(t *testing.T) {
 
 func TestLongToolTargetKeepsFailureVisible(t *testing.T) {
 	t.Parallel()
-	const width = 68
+	const width = 78
 	path := "missing-" + strings.Repeat("a", 160)
-	call := core.ToolCall{ID: "read", Name: "read"}
-	const summary = "the file does not exist. Check the path."
+	call := core.ToolCall{ID: "read", Name: "read", Arguments: `{"path":"` + path + `"}`}
+	const summary = "File does not exist. Check the path."
+	const cut = "[tool result cut]"
 	tokens := 25
 	live := transcript{width: width}
-	live.recordCall(call, "read "+path)
+	live.recordCall(call)
 	liveCall := live.calls[call.ID]
-	live.recordResult(agent.ToolDone{CallID: call.ID, Summary: summary, IsError: true, Counted: true, RetainedTokens: tokens, ArtifactID: "a1"})
+	live.recordResult(agent.ToolDone{CallID: call.ID, Summary: summary, Truncation: cut, Outcome: core.ToolFailed, Counted: true, RetainedTokens: tokens, ArtifactID: "a1"})
 	saved := transcript{width: width}
-	saved.recordCall(call, "read "+path)
+	saved.recordCall(call)
 	savedCall := saved.calls[call.ID]
-	saved.replayResult(&core.ToolResult{CallID: call.ID, Display: summary, IsError: true, RetainedTokens: &tokens, ArtifactID: "a1"}, nil)
+	saved.replayResult(&core.ToolResult{CallID: call.ID, Display: summary, Truncation: cut, Outcome: core.ToolFailed, IsError: true, RetainedTokens: &tokens, ArtifactID: "a1"}, nil)
 
 	for _, row := range []*block{liveCall, savedCall} {
 		header, result := row.toolLines(width)
 		if !strings.HasPrefix(header, "    ✗ read  missing-") || !strings.HasSuffix(header, "…") ||
-			result != "        └ File does not exist. Check the path. · 25 tok → @a1" {
+			result != "        └ File does not exist. Check the path. · capped · 25 tok → @a1" {
 			t.Errorf("tool rows = %q, %q", header, result)
 		}
-		if !strings.Contains(row.toolDetails(), summary) {
+		if !strings.Contains(row.toolDetails(), summary+"\n\nResult capped") {
 			t.Errorf("inspection lost original summary %q", summary)
 		}
 	}

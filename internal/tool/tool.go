@@ -68,48 +68,6 @@ func NewSelected(root string, resolver Resolver, selection Selection) *Runner {
 	return &Runner{root: absolute, rootErr: err, resolver: resolver, selection: selection}
 }
 
-// Describe returns a one-line transcript label without executing the call.
-func (r *Runner) Describe(call core.ToolCall) string {
-	return Describe(r.root, call)
-}
-
-// Describe formats the key arguments for a transcript call row.
-func Describe(root string, call core.ToolCall) string {
-	name := oneLine(call.Name)
-	if name == "" {
-		return "unknown tool"
-	}
-	args, err := parseArguments(call.Arguments)
-	if err != nil {
-		return name
-	}
-	if name == bashTool {
-		command, commandErr := args.text(commandArg)
-		if commandErr != nil {
-			return name
-		}
-		return oneLine(name + " " + command)
-	}
-	if name == grepTool || name == globTool {
-		return describeSearch(root, name, args)
-	}
-	if name != readTool && name != editTool && name != writeTool {
-		return name
-	}
-	path, err := args.text(pathArg)
-	if err != nil || path == "" {
-		return name
-	}
-	label := name + " " + filepath.Clean(path)
-	if relative, err := workspacePath(root, path); err == nil {
-		label = name + " " + filepath.Clean(relative)
-	}
-	if name == readTool {
-		label += args.describeBounds()
-	}
-	return oneLine(label)
-}
-
 // Run executes one tool call and returns its raw result and transcript summary.
 func (r *Runner) Run(ctx context.Context, call core.ToolCall) core.ToolOutput {
 	entry, lookupErr := r.lookup(call.Name)

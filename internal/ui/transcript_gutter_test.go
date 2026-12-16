@@ -75,7 +75,7 @@ func TestTranscriptGutterAlignsToolStates(t *testing.T) {
 	d := openUI(t)
 	d.typeText("run a tool")
 	d.key(tea.KeyEnter, 0)
-	d.event(agent.ToolCall{Call: core.ToolCall{ID: "one", Name: "bash", Arguments: `{"command":"echo first\necho last"}`}, Description: "bash echo first"})
+	d.event(agent.ToolCall{Call: core.ToolCall{ID: "one", Name: "bash", Arguments: `{"command":"echo first\necho last"}`}})
 	checkTranscriptRows(t, d, "    … bash  echo first echo last", "        └ …")
 
 	reply := make(chan agent.Answer, 1)
@@ -87,9 +87,9 @@ func TestTranscriptGutterAlignsToolStates(t *testing.T) {
 	d.key('y', 0)
 	checkReply(t, reply, agent.Answer{Allow: true})
 
-	d.event(agent.ToolDone{CallID: "one", Summary: "exit 0"})
-	d.event(agent.ToolCall{Call: core.ToolCall{ID: "two", Name: "read"}, Description: "read missing.go"})
-	d.event(agent.ToolDone{CallID: "two", Summary: "file missing", IsError: true})
+	d.event(agent.ToolDone{CallID: "one", Summary: "exit 0", Outcome: core.ToolSucceeded})
+	d.event(agent.ToolCall{Call: core.ToolCall{ID: "two", Name: "read", Arguments: `{"path":"missing.go"}`}})
+	d.event(agent.ToolDone{CallID: "two", Summary: "file missing", Outcome: core.ToolFailed})
 	checkTranscriptRows(t, d,
 		"    ✓ bash  echo first echo last",
 		"        └ exit 0",
