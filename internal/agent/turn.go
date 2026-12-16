@@ -50,7 +50,11 @@ func (a *Agent) run(ctx context.Context, input Input, delegated bool, previous <
 	}
 	stop := a.turn(ctx, input, delegated)
 	trace := Trace{Kind: "stop", Text: stop.text()}
-	if err := a.log.Append(&core.Trace{Kind: trace.Kind, Text: trace.Text}); err != nil {
+	if stop.reason == ModelFinished {
+		trace.Notice = &core.TraceNotice{Type: core.TraceModelFinished}
+	}
+	if err := a.log.Append((*core.Trace)(&trace)); err != nil {
+		trace.Notice = nil
 		stop = failed(PersistenceError, fmt.Errorf("append stop trace: %w", err))
 		trace.Text += ". " + stop.text()
 	}
@@ -220,7 +224,7 @@ func (a *Agent) handleTruncation(ctx context.Context, completion core.Completion
 				return failed(PersistenceError, fmt.Errorf("append assistant: %w", err))
 			}
 		}
-		if stop := a.recordOutputCut(cut); stop.reason != "" {
+		if stop := a.recordOutputCut(cut, nil); stop.reason != "" {
 			return stop
 		}
 		return turnStop{reason: ModelFinished, answer: &TurnAnswer{Text: completion.Content, Truncated: true}}
@@ -268,23 +272,28 @@ func (a *Agent) recordTruncatedCalls(completion core.Completion, cut string) tur
 		}
 	}
 	for _, result := range results {
-		if stop := a.recordOutputCut(fmt.Sprintf("%s · call %q · raw arguments @%s", cut, result.CallID, result.ArtifactID)); stop.reason != "" {
+		if stop := a.recordOutputCut(fmt.Sprintf("%s · call %q · raw arguments @%s", cut, result.CallID, result.ArtifactID),
+			&core.TraceNotice{Type: core.TraceRawArgumentCut, CallID: result.CallID}); stop.reason != "" {
 			return stop
 		}
 	}
 	return turnStop{}
 }
 
-func (a *Agent) recordOutputCut(text string) turnStop {
-	if err := a.recordTrace("cut", text); err != nil {
+func (a *Agent) recordOutputCut(text string, notice *core.TraceNotice) turnStop {
+	if err := a.recordNotice("cut", text, notice); err != nil {
 		return failed(PersistenceError, fmt.Errorf("append output cut trace: %w", err))
 	}
 	return turnStop{}
 }
 
 func (a *Agent) recordTrace(kind, text string) error {
-	trace := Trace{Kind: kind, Text: text}
-	if err := a.log.Append(&core.Trace{Kind: trace.Kind, Text: trace.Text}); err != nil {
+	return a.recordNotice(kind, text, nil)
+}
+
+func (a *Agent) recordNotice(kind, text string, notice *core.TraceNotice) error {
+	trace := Trace{Kind: kind, Text: text, Notice: notice}
+	if err := a.log.Append((*core.Trace)(&trace)); err != nil {
 		return err
 	}
 	a.events <- trace

@@ -3,7 +3,6 @@ package agent
 
 import (
 	"context"
-	"strings"
 	"sync"
 
 	"github.com/liguyon/mu/internal/config"
@@ -131,13 +130,21 @@ type Agent struct {
 // New attaches the agent to an initialized session.
 func New(model Model, log Log, tools Tools, policy Policy, options Options) *Agent {
 	a := newAgent(tools, policy, options)
-	a.model, a.log = model, log
+	a.model = model
+	a.initSession(log)
+	return a
+}
+
+func (a *Agent) initSession(log Log) {
+	a.log = log
+	a.foldCounts = make(map[string]int)
+	a.foldWarned = false
 	for _, event := range log.Events() {
-		if trace, ok := event.(*core.Trace); ok && trace != nil && trace.Kind == "warn" && strings.Contains(trace.Text, "fold exhausted") {
+		if trace, ok := event.(*core.Trace); ok && trace != nil && trace.Notice != nil && trace.Notice.Type == core.TraceFoldExhausted {
 			a.foldWarned = true
+			break
 		}
 	}
-	return a
 }
 
 func newAgent(tools Tools, policy Policy, options Options) *Agent {
@@ -152,7 +159,6 @@ func newAgent(tools Tools, policy Policy, options Options) *Agent {
 		tools: tools, policy: policy, options: options,
 		events: make(chan Event, 1), schemas: schemas,
 		lastPrefillRate: options.InitialPrefillRate,
-		foldCounts:      make(map[string]int),
 	}
 }
 

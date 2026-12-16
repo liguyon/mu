@@ -633,7 +633,8 @@ func (a *Agent) activate(log SessionHandle, candidate LifecycleBuild, wq int) {
 	if candidate.Start.Model != a.activeModelID {
 		rate = candidate.Options.InitialPrefillRate
 	}
-	a.log, a.model, a.options = log, candidate.Model, candidate.Options
+	a.model, a.options = candidate.Model, candidate.Options
+	a.initSession(log)
 	if candidate.SkillBodies != nil {
 		a.statsSkillBodies = candidate.SkillBodies
 	}
@@ -641,8 +642,6 @@ func (a *Agent) activate(log SessionHandle, candidate LifecycleBuild, wq int) {
 		a.options.InitialPrefillRate = rate
 	}
 	a.lastPrefillRate = rate
-	a.foldCounts = make(map[string]int)
-	a.foldWarned = false
 	a.lastCache = core.Timings{}
 	a.activeModelID = candidate.Start.Model
 	a.activeID, a.activeModelAlias, a.activeQuant, a.activeWq = log.ID(), candidate.ModelAlias, candidate.Quant, wq

@@ -97,7 +97,7 @@ func (a *Agent) processCalls(ctx context.Context, calls []preparedCall, state *t
 			return a.finishPending(calls[i:], stop)
 		}
 		if cut != "" {
-			if err := a.recordTrace("cut", cut); err != nil {
+			if err := a.recordNotice("cut", cut, &core.TraceNotice{Type: core.TraceToolResultCut, CallID: call.call.ID, RetainedTokens: result.event.RetainedTokens}); err != nil {
 				stop := failed(PersistenceError, fmt.Errorf("append tool cut trace for %q: %w", call.call.ID, err))
 				return a.finishPending(calls[i+1:], stop)
 			}
@@ -210,7 +210,7 @@ func (a *Agent) askApproval(ctx context.Context, call core.ToolCall, canSave boo
 func (a *Agent) prepareOutput(ctx context.Context, id string, output core.ToolOutput, executed bool) (callResult, string, turnStop) {
 	if output.OverwritePath != "" {
 		warning := fmt.Sprintf("call %q · overwrote %q", id, output.OverwritePath)
-		if err := a.recordTrace("warn", warning); err != nil {
+		if err := a.recordNotice("warn", warning, &core.TraceNotice{Type: core.TraceOverwrite, CallID: id, Path: output.OverwritePath}); err != nil {
 			return callResult{}, "", failed(PersistenceError, fmt.Errorf("append overwrite warning for %q: %w", id, err))
 		}
 	}

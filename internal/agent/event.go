@@ -36,10 +36,7 @@ type ToolDone struct {
 }
 
 // Trace carries a transcript notice and its kind, such as "stop".
-type Trace struct {
-	Kind string
-	Text string
-}
+type Trace core.Trace
 
 // Metrics carries turn speeds, cache measurements from the last completed
 // request, and the active request's context usage.

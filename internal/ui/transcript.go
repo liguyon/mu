@@ -2,6 +2,7 @@ package ui
 
 import (
 	"cmp"
+	"fmt"
 	"regexp"
 	"slices"
 	"sort"
@@ -138,7 +139,7 @@ func (t *transcript) project(event agent.Event) {
 	case agent.ToolDone:
 		t.recordResult(event)
 	case agent.Trace:
-		t.recordTrace(event.Kind, event.Text)
+		t.recordNotice(event.Kind, event.Text, event.Notice)
 	case agent.ReasoningProgress:
 		t.reasoning(event)
 	case agent.State:
@@ -155,13 +156,8 @@ func (t *transcript) project(event agent.Event) {
 func (t *transcript) replay(events []core.Event) {
 	retained := make(map[string]int)
 	for _, event := range events {
-		if trace, ok := event.(*core.Trace); ok && trace != nil && trace.Kind == "cut" {
-			if match := toolCutTrace.FindStringSubmatch(trace.Text); match != nil {
-				id, _ := strconv.Unquote(match[1])
-				if count, err := strconv.Atoi(match[2]); err == nil {
-					retained[id] = count
-				}
-			}
+		if trace, ok := event.(*core.Trace); ok && trace != nil && trace.Notice != nil && trace.Notice.Type == core.TraceToolResultCut {
+			retained[trace.Notice.CallID] = trace.Notice.RetainedTokens
 		}
 	}
 	for _, event := range events {
@@ -188,7 +184,7 @@ func (t *transcript) replayEvent(event core.Event, retained map[string]int) {
 		}
 	case *core.Trace:
 		if event != nil {
-			t.recordTrace(event.Kind, event.Text)
+			t.recordNotice(event.Kind, event.Text, event.Notice)
 		}
 	}
 }
@@ -645,27 +641,25 @@ func (t *transcript) toggleReasoning() {
 }
 
 var (
-	toolCutTrace     = regexp.MustCompile(`^call ("(?:[^"\\]|\\.)*") · [0-9]+ tok to ([0-9]+) tok · `)
-	overwriteTrace   = regexp.MustCompile(`^call ("(?:[^"\\]|\\.)*") · overwrote "`)
-	argumentCutTrace = regexp.MustCompile(`^output cut off at [0-9]+ tokens · call "(?:[^"\\]|\\.)*" · raw arguments @`)
 	legacyResultSize = regexp.MustCompile(`^(.*) · ([0-9]+) tok(?: · cut(?: · .*)?)?$`)
 	legacyErrorSize  = regexp.MustCompile(`^([0-9]+) tok · (?:cut · )?(.*)$`)
 )
 
 func (t *transcript) recordTrace(kind, text string) {
-	if kind == "stop" && text == "model finished" {
-		return
-	}
-	if kind == "cut" && (toolCutTrace.MatchString(text) || argumentCutTrace.MatchString(text)) {
-		return
-	}
-	if kind == "warn" {
-		if match := overwriteTrace.FindStringSubmatch(text); match != nil {
-			id, _ := strconv.Unquote(match[1])
-			if b := t.calls[id]; b != nil {
-				_, b.overwrite, _ = strings.Cut(text, " · ")
+	t.recordNotice(kind, text, nil)
+}
+
+func (t *transcript) recordNotice(kind, text string, notice *core.TraceNotice) {
+	if notice != nil {
+		switch notice.Type {
+		case core.TraceModelFinished, core.TraceToolResultCut, core.TraceRawArgumentCut:
+			return
+		case core.TraceOverwrite:
+			if b := t.calls[notice.CallID]; b != nil {
+				b.overwrite = fmt.Sprintf("overwrote %q", notice.Path)
 				return
 			}
+		case core.TraceFoldExhausted:
 		}
 	}
 	style := traceKind

@@ -36,9 +36,9 @@ func TestTurnTranscript(t *testing.T) {
 	d.event(agent.ToolDone{CallID: "two", Summary: "file missing\nraw output", Outcome: core.ToolFailed})
 	d.event(agent.Trace{Kind: "cut", Text: "read one · 24 tok → 20 tok"})
 	d.event(agent.Trace{Kind: "warn", Text: "write overwrote notes.txt"})
-	d.event(agent.Trace{Kind: "stop", Text: "model finished"})
+	d.event(agent.Trace{Kind: "stop", Text: "completion wording changed", Notice: &core.TraceNotice{Type: core.TraceModelFinished}})
 	d.shows("inspect", "two lines", "Found the cause.", "cut: read one", "warn: write overwrote notes.txt")
-	d.hides("raw output", "queued", "stop: model finished")
+	d.hides("raw output", "queued", "stop: completion wording changed")
 	d.toolRow("✓ read  sample.go 1-3", "3 lines · capped")
 	d.toolRow("✗ read  missing.go", "file missing")
 

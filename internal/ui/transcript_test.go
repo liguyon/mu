@@ -29,7 +29,7 @@ func TestTranscriptLiveAndReplayAgree(t *testing.T) {
 	live.project(agent.ToolDone{CallID: "two", Summary: "file missing", Outcome: core.ToolFailed})
 	live.project(agent.ToolDone{CallID: "one", Summary: "3 lines", Counted: true, RetainedTokens: 24, ArtifactID: "a1", Outcome: core.ToolSucceeded})
 	live.project(agent.Trace{Kind: "info", Text: "done"})
-	live.project(agent.Trace{Kind: "stop", Text: "model finished"})
+	live.project(agent.Trace{Kind: "stop", Text: "completion wording changed", Notice: &core.TraceNotice{Type: core.TraceModelFinished}})
 
 	replay := transcript{width: 28, follow: true, workspace: workspace}
 	replay.replaceSession([]core.Event{
@@ -41,7 +41,7 @@ func TestTranscriptLiveAndReplayAgree(t *testing.T) {
 		&core.ToolResult{CallID: "two", Summary: "file missing", IsError: true},
 		&core.ToolResult{CallID: "one", Summary: "@a1 · 3 lines · 24 tok", ArtifactID: "a1"},
 		&core.Trace{Kind: "info", Text: "done"},
-		&core.Trace{Kind: "stop", Text: "model finished"},
+		savedTrace(t, core.Trace{Kind: "stop", Text: "model finished"}),
 	}, "")
 	if got := replay.exchanges[0].calls[0].target; got != "sample.go" {
 		t.Fatalf("replayed target = %q, want workspace-relative path", got)
@@ -100,8 +100,9 @@ func TestTranscriptGroupsToolResultNotices(t *testing.T) {
 	live.project(agent.ToolCall{Call: calls[0]})
 	live.project(agent.ToolCall{Call: calls[1]})
 	live.project(agent.ToolDone{CallID: "search", Truncation: "[30 lines elided]", Counted: true, RetainedTokens: 2023, ArtifactID: "a2", Outcome: core.ToolSucceeded})
-	live.project(agent.Trace{Kind: "cut", Text: cut})
-	live.project(agent.Trace{Kind: "warn", Text: overwrite})
+	live.project(agent.Trace{Kind: "cut", Text: "result cap applied", Notice: &core.TraceNotice{Type: core.TraceToolResultCut, CallID: "search"}})
+	live.project(agent.Trace{Kind: "warn", Text: "file was replaced", Notice: &core.TraceNotice{Type: core.TraceOverwrite, CallID: "write", Path: "note.txt"}})
+	live.project(agent.Trace{Kind: "cut", Text: "arguments saved", Notice: &core.TraceNotice{Type: core.TraceRawArgumentCut, CallID: "write"}})
 	live.project(agent.ToolDone{CallID: "write", Summary: "result metering unavailable", Outcome: core.ToolFailed})
 	live.project(agent.Trace{Kind: "cut", Text: "output cut off at 100 tokens"})
 
@@ -110,8 +111,9 @@ func TestTranscriptGroupsToolResultNotices(t *testing.T) {
 	replay.replaceSession([]core.Event{
 		&core.Assistant{ToolCalls: calls},
 		&core.ToolResult{CallID: "search", Summary: "@a2 · 100 matches · 2914 tok · cut", Truncation: "[30 lines elided]", ArtifactID: "a2"},
-		&core.Trace{Kind: "cut", Text: cut},
-		&core.Trace{Kind: "warn", Text: overwrite},
+		savedTrace(t, core.Trace{Kind: "cut", Text: cut}),
+		savedTrace(t, core.Trace{Kind: "warn", Text: overwrite}),
+		savedTrace(t, core.Trace{Kind: "cut", Text: `output cut off at 100 tokens · call "write" · raw arguments @a3`}),
 		&core.ToolResult{CallID: "write", Summary: "result metering unavailable", IsError: true},
 		&core.Trace{Kind: "cut", Text: "output cut off at 100 tokens"},
 	}, "")
@@ -307,4 +309,17 @@ func TestApprovalPreservesRawAndExtraArguments(t *testing.T) {
 			t.Errorf("approval preview for %q = %q, want %q", tc.arguments, got, tc.want)
 		}
 	}
+}
+
+func savedTrace(t *testing.T, trace core.Trace) core.Event {
+	t.Helper()
+	data, err := trace.MarshalJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	event, err := core.UnmarshalEvent(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return event
 }

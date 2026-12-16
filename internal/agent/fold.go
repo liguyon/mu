@@ -135,7 +135,8 @@ func (a *Agent) warnFoldExhausted(report FoldReport) turnStop {
 	if report.After <= report.Target || report.After > ceiling || a.foldWarned {
 		return turnStop{}
 	}
-	if err := a.recordTrace("warn", fmt.Sprintf("fold exhausted; %d tokens of prompt room remain", ceiling-report.After)); err != nil {
+	if err := a.recordNotice("warn", fmt.Sprintf("fold exhausted; %d tokens of prompt room remain", ceiling-report.After),
+		&core.TraceNotice{Type: core.TraceFoldExhausted}); err != nil {
 		return failed(PersistenceError, fmt.Errorf("append fold warning: %w", err))
 	}
 	a.foldWarned = true

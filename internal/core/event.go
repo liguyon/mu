@@ -131,9 +131,10 @@ type Fold struct {
 
 // Trace records a transcript notice and, for reload, the new frozen head.
 type Trace struct {
-	Head *HeadSnapshot `json:"head,omitempty"`
-	Kind string        `json:"kind"`
-	Text string        `json:"text"`
+	Head   *HeadSnapshot `json:"head,omitempty"`
+	Notice *TraceNotice  `json:"notice,omitempty"`
+	Kind   string        `json:"kind"`
+	Text   string        `json:"text"`
 }
 
 const (
@@ -233,6 +234,9 @@ func UnmarshalEvent(data []byte) (Event, error) {
 	}
 	if err := json.Unmarshal(data, event); err != nil {
 		return nil, fmt.Errorf("decode %s event: %w", header.Type, err)
+	}
+	if trace, ok := event.(*Trace); ok && trace.Notice == nil {
+		trace.Notice = decodeLegacyTrace(trace.Kind, trace.Text)
 	}
 	return event, nil
 }
