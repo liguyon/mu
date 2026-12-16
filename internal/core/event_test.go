@@ -117,3 +117,15 @@ func TestUnmarshalEventRejectsInvalidRecords(t *testing.T) {
 		}
 	}
 }
+
+func TestDecodeLegacyFoldWarning(t *testing.T) {
+	t.Parallel()
+	event, err := UnmarshalEvent([]byte(`{"type":"trace","kind":"warn","text":"fold exhausted; 123 tokens of prompt room remain"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	trace, ok := event.(*Trace)
+	if !ok || trace.Notice == nil || trace.Notice.Type != TraceFoldExhausted {
+		t.Fatalf("legacy fold warning = %#v", trace)
+	}
+}

@@ -41,7 +41,7 @@ func TestAssistantEmphasisAndRoutineStop(t *testing.T) {
 	d.event(agent.TextDelta{Text: "**bold** `*literal*` **/*.go"})
 	d.event(agent.TextDelta{Text: "\n* a bullet with *emphasis*\n```go\n"})
 	d.event(agent.TextDelta{Text: "**code**\n```"})
-	d.event(agent.Trace{Kind: "stop", Text: "model finished"})
+	d.event(agent.Trace{Kind: "stop", Text: "completion wording changed", Notice: &core.TraceNotice{Type: core.TraceModelFinished}})
 	content := d.model.View().Content
 	if !strings.Contains(content, "\x1b[1mbold\x1b[22m") {
 		t.Fatalf("bold emphasis missing: %q", content)
@@ -56,7 +56,7 @@ func TestAssistantEmphasisAndRoutineStop(t *testing.T) {
 	if strings.Contains(content, "\x1b[1mcode\x1b[22m") {
 		t.Fatalf("fenced code was styled as emphasis: %q", content)
 	}
-	if strings.Contains(plain, "stop: model finished") {
+	if strings.Contains(plain, "stop: completion wording changed") {
 		t.Fatalf("routine completion stop was rendered: %q", plain)
 	}
 	narrow := openUI(t)
