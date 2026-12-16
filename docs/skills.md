@@ -1,17 +1,14 @@
 # Skills
 
-Save a repeatable workflow in `.mu/skills/<name>/SKILL.md` for one project or
-`~/.mu/skills/<name>/SKILL.md` to share across projects. The directory
-names the skill. Use a short name like `summarize-diff`. Project skills take
-precedence over user skills with the same name.
+Save a repeatable workflow in `.mu/skills/<name>/SKILL.md` for one project
+or `~/.mu/skills/<name>/SKILL.md` to share across projects.
 
-Write the steps and expected output in Markdown. Optional YAML frontmatter
-starts on the first line and is enclosed by `---` lines. Use a one-line
+Optional YAML frontmatter starts on the first line. Use a one-line
 `description` of up to 100 characters to tell the model when to use the skill.
 Set `index: false` to hide it from the model's skill list while keeping it
 available by name.
 
-Save this as `.mu/skills/summarize-diff/SKILL.md`.
+Example: `.mu/skills/summarize-diff/SKILL.md`.
 
 ```markdown
 ---
@@ -32,8 +29,12 @@ an ordinary prompt, including with `mu run`.
 
 Put supporting files beside `SKILL.md` or in a subdirectory. List each file
 under `resources` in the frontmatter and put the full read alias in the
-instructions so the model can copy it into a tool call. For example, put
-`ticket-template.md` beside `issue/SKILL.md` and write:
+instructions so the model can copy it into a tool call.
+
+```text
+.mu/skills/issue/SKILL.md
+.mu/skills/issue/ticket-template.md
+```
 
 ```markdown
 ---
@@ -44,9 +45,3 @@ resources:
 
 Before drafting the issue, call read with {"path":"skill:issue/ticket-template.md"}.
 ```
-
-The alias works for both project and user skills. If a project skill
-shadows a user skill, resources come from the project skill. Paths use
-forward slashes and are relative to the selected skill directory. Resource
-aliases are read-only and serve declared regular UTF-8 text files of up to
-256 KiB. Symlinks must stay within the skill directory.

@@ -1,6 +1,6 @@
 # mu
 
-`mu` is a minimal coding agent-harness for small models and local deployments.
+mu is a minimal coding-agent harness for open-weight models served by llama-server. It is designed for smaller models on consumer hardware, where limited context and imperfect tool calls are everyday constraints.
 
 ## Architecture
 
