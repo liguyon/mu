@@ -53,7 +53,7 @@ func (m *model) geometry() geometry {
 		g.padding = 1
 	}
 	available := max(0, m.height-g.inputRows-2*g.padding-reserve)
-	if label := strings.TrimSpace(m.activityLine()); !picking && available > 0 && label != "" && label != "idle" {
+	if label := strings.TrimSpace(m.activityLine()); !picking && available > 0 && label != "" {
 		g.stateRows = 1
 	}
 	g.footerRows = m.footer.rowCount(m.width, available-g.stateRows)

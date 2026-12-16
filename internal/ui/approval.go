@@ -179,7 +179,7 @@ func (a *approval) paste(text string) {
 func (m *model) answer(turn *runningTurn, answer agent.Answer) {
 	reply := turn.approval.reply
 	m.clearApproval(turn)
-	m.activity = "waiting for tool result"
+	m.activity = agent.State{Phase: agent.ActivityWaitingForToolResult}
 	// The agent gives each prompt its own buffered reply channel.
 	reply <- answer
 }

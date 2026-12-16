@@ -64,8 +64,9 @@ func (m *model) onInputKey(key tea.KeyPressMsg) tea.Cmd {
 func (m *model) submit() tea.Cmd {
 	input := string(m.input.text)
 	trimmed := strings.TrimSpace(input)
-	if trimmed == "/quit" {
-		return m.quit()
+	builtin, args := parseBuiltin(input, trimmed)
+	if builtin != nil && builtin.availability == whileBusy {
+		return builtin.run(m, args)
 	}
 	if _, checking := m.interaction.(*turnAdmission); checking {
 		return nil
@@ -74,10 +75,8 @@ func (m *model) submit() tea.Cmd {
 		m.modelStatus = "Model preparation is underway"
 		return nil
 	}
-	name, args, _ := splitSkillInvocation(strings.TrimLeftFunc(input, unicode.IsSpace))
-	if name == "model" {
-		m.clearPrompt()
-		return m.startModelCatalog(strings.TrimLeftFunc(args, unicode.IsSpace))
+	if builtin != nil && builtin.availability == beforeStartup {
+		return builtin.run(m, args)
 	}
 	if _, loading := m.interaction.(*modelCatalogLookup); loading {
 		return nil
@@ -89,34 +88,11 @@ func (m *model) submit() tea.Cmd {
 		}
 		return nil
 	}
-	return m.submitReady(input, trimmed)
-}
-
-func (m *model) submitReady(input, trimmed string) tea.Cmd {
-	switch trimmed {
-	case "":
+	if trimmed == "" {
 		return nil
-	case "/resume":
-		return m.startSessionPicker()
-	case "/reload":
-		return m.startSessionOperation(reloadSession, "", nil)
 	}
-	if trimmed == "/stats" || strings.HasPrefix(trimmed, "/stats ") || strings.HasPrefix(trimmed, "/stats\t") {
-		return m.startStats(strings.TrimSpace(strings.TrimPrefix(trimmed, "/stats")))
-	}
-
-	name, args, _ := splitSkillInvocation(trimmed)
-	switch name {
-	case "new":
-		return m.startNewSession(args)
-	case "fold":
-		return m.startFold(args)
-	case "fork":
-		if args != "" {
-			m.transcript.warn(errors.New("usage: /fork"))
-			return nil
-		}
-		return m.startForkPicker()
+	if builtin != nil {
+		return builtin.run(m, args)
 	}
 	if name, args, ok := splitSkillInvocation(input); ok {
 		return m.loadSkill(&skillInvocation{input: input, name: name, args: args})
@@ -183,7 +159,7 @@ func (m *model) startTurn(agentInput agent.Input, start func(agent.Input) error)
 		display = agentInput.Invocation
 	}
 	m.transcript.startTurn()
-	m.activity = "generating"
+	m.activity = agent.State{Phase: agent.ActivityGenerating}
 	m.clearPrompt()
 	return m.history.accept(display)
 }

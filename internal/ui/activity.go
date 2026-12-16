@@ -5,6 +5,8 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+
+	"github.com/liguyon/mu/internal/agent"
 )
 
 type activityClock struct{ start time.Time }
@@ -41,7 +43,35 @@ func (m *model) activityLabel() string {
 	if op, ok := m.interaction.(*runningOperation); ok && op.activity != "" {
 		return op.activity
 	}
-	return m.activity
+	switch m.activity.Phase {
+	case agent.ActivityIdle:
+		return ""
+	case agent.ActivityGenerating:
+		return "generating"
+	case agent.ActivityAwaitingApproval:
+		return "awaiting approval"
+	case agent.ActivityRunningTool:
+		return "running " + m.activity.ToolName
+	case agent.ActivityWaitingForToolResult:
+		return "waiting for tool result"
+	default:
+		return ""
+	}
+}
+
+func (m *model) activityIdle() bool {
+	if (m.startup != nil && m.startup.phase != "") || m.activeApproval() != nil {
+		return false
+	}
+	switch op := m.interaction.(type) {
+	case *skillInvocation, *turnAdmission:
+		return false
+	case *runningOperation:
+		if op.activity != "" {
+			return false
+		}
+	}
+	return m.activity.Phase == agent.ActivityIdle
 }
 
 func (m *model) hasModelStatus() bool {

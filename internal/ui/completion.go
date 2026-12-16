@@ -63,10 +63,14 @@ func (m *model) refreshCompletion() tea.Cmd {
 }
 
 func matchCompletions(draft string, entries []skill.Entry) ([]skill.Entry, int) {
+	var entriesForBuiltins []skill.Entry
+	for _, cmd := range builtinCommands {
+		entriesForBuiltins = append(entriesForBuiltins, cmd.entry)
+	}
 	var matches []skill.Entry
 	var skillsStart int
 	seen := make(map[string]bool)
-	for _, group := range [][]skill.Entry{skill.BuiltinEntries(), entries} {
+	for _, group := range [][]skill.Entry{entriesForBuiltins, entries} {
 		skillsStart = len(matches)
 		for _, entry := range group {
 			if entry.Name != "" && strings.HasPrefix(entry.Name, draft[1:]) && !strings.ContainsFunc(entry.Name, unicode.IsSpace) && !seen[entry.Name] {
@@ -105,13 +109,9 @@ func (m *model) finishCompletion(result completionResult) {
 func (m *model) useCompletion(key string) bool {
 	menu := &m.completion
 	if key == "enter" && !menu.navigated {
-		switch menu.prefix {
-		case "/model", "/fold", "/fork":
+		cmd := lookupBuiltin(strings.TrimPrefix(menu.prefix, "/"))
+		if cmd != nil && (cmd.enter == runCommandOnEnter || cmd.enter == runDuringStartupOnEnter && m.startup != nil) {
 			return false
-		case "/quit":
-			if m.startup != nil {
-				return false
-			}
 		}
 	}
 	return m.isEditing() && m.onCompletionKey(key)

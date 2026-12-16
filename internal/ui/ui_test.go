@@ -26,7 +26,7 @@ func TestTurnTranscript(t *testing.T) {
 
 	d.typeText("queued")
 	d.key(tea.KeyEnter, 0)
-	d.event(agent.State{Activity: "generating"})
+	d.event(agent.State{Phase: agent.ActivityGenerating})
 	d.shows("generating")
 	d.event(agent.TextDelta{Text: "Found "})
 	d.event(agent.TextDelta{Text: "the cause."})
@@ -42,7 +42,7 @@ func TestTurnTranscript(t *testing.T) {
 	d.toolRow("✓ read  sample.go 1-3", "3 lines · capped")
 	d.toolRow("✗ read  missing.go", "file missing")
 
-	d.event(agent.State{Activity: "idle"})
+	d.event(agent.State{Phase: agent.ActivityIdle})
 	d.typeText("still busy")
 	d.key(tea.KeyEnter, 0)
 	if len(d.agent.inputs) != 1 {
@@ -211,7 +211,7 @@ func TestInterruptAndQuit(t *testing.T) {
 		t.Fatalf("interrupt calls = %d, want one", d.agent.interrupts)
 	}
 	d.event(agent.Trace{Kind: "stop", Text: "user interrupt"})
-	d.event(agent.State{Activity: "idle"})
+	d.event(agent.State{Phase: agent.ActivityIdle})
 	d.event(agent.Done{Reason: agent.UserInterrupt})
 	d.hides("needs approval", "Allow tool call?")
 	d.shows("… bash  echo unfinished")
@@ -330,7 +330,7 @@ func (d *uiDriver) approvalWithOptions(name, arguments string, canSave bool) <-c
 	d.t.Helper()
 	d.typeText("try a tool")
 	d.key(tea.KeyEnter, 0)
-	d.event(agent.State{Activity: "awaiting approval"})
+	d.event(agent.State{Phase: agent.ActivityAwaitingApproval})
 	reply := make(chan agent.Answer, 2)
 	d.event(agent.Ask{
 		Kind: agent.Approval, Reply: reply,

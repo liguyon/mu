@@ -153,7 +153,7 @@ func (a *Agent) processCall(ctx context.Context, prepared preparedCall, state *t
 			return result, cut, stop
 		}
 	}
-	a.events <- State{Activity: "running " + call.Name}
+	a.events <- State{Phase: ActivityRunningTool, ToolName: call.Name}
 	if ctx.Err() != nil {
 		return callResult{}, "", turnStop{reason: UserInterrupt}
 	}
@@ -190,7 +190,7 @@ func (a *Agent) approve(ctx context.Context, call core.ToolCall) (Answer, string
 
 func (a *Agent) askApproval(ctx context.Context, call core.ToolCall, canSave bool) Answer {
 	reply := make(chan Answer, 1)
-	a.events <- State{Activity: "awaiting approval"}
+	a.events <- State{Phase: ActivityAwaitingApproval}
 	select {
 	case a.events <- Ask{Kind: Approval, Done: ctx.Done(), Call: call, Reply: reply, CanAllowAlways: canSave}:
 	case <-ctx.Done():

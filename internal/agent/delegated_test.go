@@ -209,14 +209,14 @@ func delegatedTurn(t *testing.T, a *agent.Agent, text string) (agent.Done, []age
 		case agent.Ask:
 			t.Fatalf("delegated turn asked for approval: %+v", event)
 		case agent.Done:
-			if n := len(events); n < 2 || events[n-1] != (agent.State{Activity: "idle"}) {
+			if n := len(events); n < 2 || events[n-1] != (agent.State{Phase: agent.ActivityIdle}) {
 				t.Errorf("expected idle before Done, got %+v", events)
 			} else if trace, ok := events[n-2].(agent.Trace); !ok || trace.Kind != "stop" {
 				t.Errorf("expected stop trace before idle, got %+v", events[n-2])
 			}
 			return event, events
 		default:
-			if event == (agent.State{Activity: "awaiting approval"}) {
+			if event == (agent.State{Phase: agent.ActivityAwaitingApproval}) {
 				t.Fatal("delegated turn entered awaiting approval")
 			}
 			events = append(events, event)

@@ -143,7 +143,7 @@ func (t *transcript) project(event agent.Event) {
 	case agent.ReasoningProgress:
 		t.reasoning(event)
 	case agent.State:
-		if event.Activity == "generating" {
+		if event.Phase == agent.ActivityGenerating {
 			t.generationStart = len(t.blocks)
 		}
 	case agent.Done:

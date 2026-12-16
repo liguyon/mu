@@ -20,7 +20,7 @@ func TestTranscriptLiveAndReplayAgree(t *testing.T) {
 	read := core.ToolCall{ID: "one", Name: "read", Arguments: fmt.Sprintf(`{"path":%q}`, filepath.Join(workspace, "sample.go"))}
 	live := transcript{width: 28, follow: true, workspace: workspace}
 	live.project(agent.UserRecorded{Display: "/inspect file"})
-	live.project(agent.State{Activity: "generating"})
+	live.project(agent.State{Phase: agent.ActivityGenerating})
 	for _, delta := range []string{"Checking **this sample**.", "\n", "\nSecond line with a", " long word.", "\n"} {
 		live.project(agent.TextDelta{Text: delta})
 	}
