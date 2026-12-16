@@ -61,7 +61,7 @@ func TestForkCopiesHistoryAndArtifacts(t *testing.T) {
 	assertHeld(t, forkDir)
 	assertHeld(t, dir)
 
-	infos, err := session.List(workspace)
+	infos, _, err := session.List(workspace)
 	if err != nil || len(infos) != 2 || infos[0].Dir != forkDir || !infos[0].StartedAt.After(start.StartedAt) {
 		t.Fatalf("List = %+v, %v, want the new fork first", infos, err)
 	}
@@ -90,14 +90,14 @@ func TestForkCopiesHistoryAndArtifacts(t *testing.T) {
 	assertHeld(t, dir)
 	closeSession(t, source)
 
-	reopened, err := session.OpenByID(workspace, filepath.Base(forkDir))
+	reopened, err := session.OpenForResume(workspace, filepath.Base(forkDir))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { closeSession(t, reopened) })
 	assertEvents(t, reopened.Events(), want)
 	assertNextArtifact(t, reopened, "a5")
-	original, err := session.OpenByID(workspace, filepath.Base(dir))
+	original, err := session.OpenForResume(workspace, filepath.Base(dir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,16 +221,14 @@ func TestForkStagingIsHidden(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	infos, err := session.List(workspace)
+	infos, _, err := session.List(workspace)
 	if err != nil || len(infos) != 2 || infos[0].Dir != filepath.Join(root, ".legacy") || infos[1].Dir != dir {
 		t.Fatalf("List with leftover staging = %+v, %v", infos, err)
 	}
-	for _, open := range []func(string, string) (*session.Session, error){session.OpenByID, session.OpenForResume} {
-		for _, id := range []string{".fork-staging", ".fork-staging/abandoned"} {
-			if reopened, err := open(workspace, id); err == nil {
-				closeSession(t, reopened)
-				t.Errorf("lookup opened %q", id)
-			}
+	for _, id := range []string{".fork-staging", ".fork-staging/abandoned"} {
+		if reopened, err := session.OpenForResume(workspace, id); err == nil {
+			closeSession(t, reopened)
+			t.Errorf("lookup opened %q", id)
 		}
 	}
 	if _, err := os.Stat(filepath.Join(staging, "session.lock")); !errors.Is(err, os.ErrNotExist) {

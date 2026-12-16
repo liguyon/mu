@@ -2,7 +2,7 @@ package session
 
 import (
 	"errors"
-	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -21,35 +21,44 @@ type Info struct {
 	PeakTokens    int
 }
 
-// List returns workspace sessions in descending start time order.
-func List(workspace string) ([]Info, error) {
+// ListFailure identifies a session whose log could not be read.
+type ListFailure struct {
+	Err error
+	ID  string
+}
+
+// List returns sessions in descending start time order and any per-session failures.
+func List(workspace string) (infos []Info, failures []ListFailure, err error) {
 	root, err := filepath.Abs(filepath.Join(workspace, ".mu", "sessions"))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	entries, err := os.ReadDir(root)
+	archive, err := os.Open(root)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-
-	infos := make([]Info, 0, len(entries))
-	for _, entry := range entries {
-		if !entry.IsDir() || entry.Name() == forkStagingDir {
-			continue
+	defer func() { err = errors.Join(err, archive.Close()) }()
+	for {
+		entries, readErr := archive.ReadDir(64)
+		for _, entry := range entries {
+			if !entry.IsDir() || entry.Name() == forkStagingDir {
+				continue
+			}
+			info, hasStart, infoErr := readSessionInfo(filepath.Join(root, entry.Name()))
+			if infoErr != nil {
+				failures = append(failures, ListFailure{ID: entry.Name(), Err: infoErr})
+			} else if hasStart {
+				infos = append(infos, info)
+			}
 		}
-		dir := filepath.Join(root, entry.Name())
-		info, hasStart, err := readSessionInfo(dir)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
+		if errors.Is(readErr, io.EOF) {
+			break
 		}
-		if err != nil {
-			return nil, fmt.Errorf("list session %s: %w", dir, err)
-		}
-		if hasStart {
-			infos = append(infos, info)
+		if readErr != nil {
+			return nil, nil, readErr
 		}
 	}
 	slices.SortFunc(infos, func(a, b Info) int {
@@ -58,18 +67,15 @@ func List(workspace string) ([]Info, error) {
 		}
 		return strings.Compare(a.Dir, b.Dir)
 	})
-	return infos, nil
+	slices.SortFunc(failures, func(a, b ListFailure) int { return strings.Compare(a.ID, b.ID) })
+	return infos, failures, nil
 }
 
 func readSessionInfo(dir string) (Info, bool, error) {
-	events, _, _, err := scanEvents(filepath.Join(dir, eventLogName))
-	if err != nil {
-		return Info{}, false, err
-	}
 	info := Info{Dir: dir}
 	foundStart := false
 	foundUser := false
-	for _, event := range events {
+	_, _, err := walkEvents(filepath.Join(dir, eventLogName), func(event core.Event) {
 		switch event := event.(type) {
 		case *core.SessionStart:
 			if !foundStart {
@@ -87,14 +93,18 @@ func readSessionInfo(dir string) (Info, bool, error) {
 		case *core.RequestMetrics:
 			info.PeakTokens = max(info.PeakTokens, event.UsedContext)
 		}
-	}
-	return info, foundStart, nil
+	})
+	return info, foundStart, err
 }
 
 func truncatePreview(text string) string {
-	runes := []rune(text)
-	if len(runes) <= 80 {
-		return text
+	count, last := 0, 0
+	for start := range text {
+		if count == 80 {
+			return text[:last] + "…"
+		}
+		count++
+		last = start
 	}
-	return string(runes[:79]) + "…"
+	return strings.Clone(text)
 }

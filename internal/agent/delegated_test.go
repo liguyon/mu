@@ -96,7 +96,7 @@ func TestDelegatedApprovalStopAndReplay(t *testing.T) {
 	if err := f.log.Close(); err != nil {
 		t.Fatal(err)
 	}
-	reopened, err := session.OpenByID(f.root, id)
+	reopened, err := session.OpenForResume(f.root, id)
 	if err != nil {
 		t.Fatal(err)
 	}

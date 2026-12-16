@@ -21,8 +21,8 @@ func TestSessionWriterLock(t *testing.T) {
 	workspace := t.TempDir()
 	log, dir := createSession(t, workspace)
 	assertHeld(t, dir)
-	if _, err := session.OpenByID(workspace, filepath.Base(dir)); !errors.Is(err, session.ErrBusy) {
-		t.Fatalf("OpenByID while held = %v", err)
+	if _, err := session.OpenForResume(workspace, filepath.Base(dir)); !errors.Is(err, session.ErrBusy) {
+		t.Fatalf("OpenForResume while held = %v", err)
 	}
 	lockPath := filepath.Join(dir, "session.lock")
 	pid := strconv.Itoa(os.Getpid())
@@ -38,7 +38,7 @@ func TestSessionWriterLock(t *testing.T) {
 	if _, statErr := os.Stat(lockPath); !os.IsNotExist(statErr) {
 		t.Fatalf("released lock stat = %v, want no lockfile", statErr)
 	}
-	reopened, err := session.OpenByID(workspace, filepath.Base(dir))
+	reopened, err := session.OpenForResume(workspace, filepath.Base(dir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,8 @@ func TestAbandonedLockFixture(t *testing.T) {
 
 func TestSessionRecoversTornTail(t *testing.T) {
 	t.Parallel()
-	log, dir := createSession(t, t.TempDir())
+	workspace := t.TempDir()
+	log, dir := createSession(t, workspace)
 	before := &core.User{Text: "complete record"}
 	appendEvents(t, log, before)
 	id, err := log.ReserveArtifact()
@@ -139,11 +140,15 @@ func TestSessionRecoversTornTail(t *testing.T) {
 	path := filepath.Join(dir, "events.jsonl")
 	prefix := readFile(t, path)
 	appendLogBytes(t, path, `{"type":"user","text":"part`)
-	reopened, err := session.Open(dir)
+	torn := readFile(t, path)
+	reopened, err := session.OpenForResume(workspace, filepath.Base(dir))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { closeSession(t, reopened) })
+	if data := readFile(t, path); !bytes.Equal(data, torn) {
+		t.Fatalf("resume opened with modified log: %q, want %q", data, torn)
+	}
 	assertEvents(t, reopened.Events(), []core.Event{before})
 	if got := readFile(t, reopened.ArtifactPath(id)); !bytes.Equal(got, payload) {
 		t.Errorf("saved artifact = %v, want %v", got, payload)
@@ -158,7 +163,7 @@ func TestSessionRecoversTornTail(t *testing.T) {
 	}
 	closeSession(t, reopened)
 
-	replayed, err := session.Open(dir)
+	replayed, err := session.OpenForResume(workspace, filepath.Base(dir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +200,7 @@ func TestSessionKeepsCorruptCompleteRecord(t *testing.T) {
 func TestSessionListing(t *testing.T) {
 	t.Parallel()
 	workspace := t.TempDir()
-	if got, err := session.List(workspace); err != nil || len(got) != 0 {
+	if got, _, err := session.List(workspace); err != nil || len(got) != 0 {
 		t.Fatalf("List of new workspace = %+v, %v, want no sessions", got, err)
 	}
 	older, olderDir := createSession(t, workspace)
@@ -209,7 +214,7 @@ func TestSessionListing(t *testing.T) {
 	later := start.Add(time.Hour)
 	appendEvents(t, older,
 		&core.SessionStart{StartedAt: start, Model: "first-model"},
-		&core.User{Text: strings.Repeat("ø", 100) + "\nignored second line", Display: "alternate display"},
+		&core.User{Text: strings.Repeat("ø", 100) + "\n" + strings.Repeat("ignored", 16384), Display: "alternate display"},
 		&core.RequestMetrics{UsedContext: 300},
 		&core.User{Text: "later user input"},
 		&core.RequestMetrics{UsedContext: 100},
@@ -220,9 +225,19 @@ func TestSessionListing(t *testing.T) {
 	appendLogBytes(t, olderPath, `{"type":"request_metrics","used_context":9999}`)
 	tornLog := readFile(t, olderPath)
 
-	got, err := session.List(workspace)
+	broken := filepath.Join(filepath.Dir(olderDir), "broken")
+	if mkdirErr := os.Mkdir(broken, 0o700); mkdirErr != nil {
+		t.Fatal(mkdirErr)
+	}
+	if writeErr := os.WriteFile(filepath.Join(broken, "events.jsonl"), []byte("{bad}\n"), 0o600); writeErr != nil {
+		t.Fatal(writeErr)
+	}
+	got, failures, err := session.List(workspace)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(failures) != 1 || failures[0].ID != "broken" || !strings.Contains(failures[0].Err.Error(), "events.jsonl:1:") {
+		t.Errorf("List failures = %+v, want the broken session and record location", failures)
 	}
 	want := []session.Info{
 		{Dir: newerDir, StartedAt: later, Model: "second-model"},
@@ -259,7 +274,7 @@ func appendLogBytes(t *testing.T, path, suffix string) {
 	}
 }
 
-func TestOpenByID(t *testing.T) {
+func TestOpenForResume(t *testing.T) {
 	t.Parallel()
 	workspace := t.TempDir()
 	log, dir := createSession(t, workspace)
@@ -281,19 +296,19 @@ func TestOpenByID(t *testing.T) {
 	if err := os.Symlink(filepath.Join(root, opaque), filepath.Join(root, "alias")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := session.OpenByID(workspace, "unknown"); !errors.Is(err, session.ErrNotFound) || !errors.Is(err, os.ErrNotExist) {
+	if _, err := session.OpenForResume(workspace, "unknown"); !errors.Is(err, session.ErrNotFound) || !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("unknown session error = %v, want both ErrNotFound and os.ErrNotExist", err)
 	}
 	for _, id := range []string{"", ".", "..", "../sessions", dir, "part/child", "nul\x00", "alias", filepath.Base(corruptDir)} {
-		got, err := session.OpenByID(workspace, id)
+		got, err := session.OpenForResume(workspace, id)
 		if err == nil {
 			closeSession(t, got)
-			t.Errorf("OpenByID(%q) succeeded", id)
+			t.Errorf("OpenForResume(%q) succeeded", id)
 		} else if errors.Is(err, session.ErrBusy) {
-			t.Errorf("OpenByID(%q) reported writer contention: %v", id, err)
+			t.Errorf("OpenForResume(%q) reported writer contention: %v", id, err)
 		}
 	}
-	reopened, err := session.OpenByID(workspace, opaque)
+	reopened, err := session.OpenForResume(workspace, opaque)
 	if err != nil {
 		t.Fatal(err)
 	}

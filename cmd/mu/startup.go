@@ -110,16 +110,20 @@ func (workspaceSessionStore) Fork(ctx context.Context, source agent.SessionHandl
 	}
 	return &workspaceLog{Session: fork, id: filepath.Base(logDir(fork))}, nil
 }
-func (s workspaceSessionStore) List() ([]agent.SessionInfo, error) {
-	list, err := session.List(s.workspace)
+func (s workspaceSessionStore) List() ([]agent.SessionInfo, []agent.SessionFailure, error) {
+	list, failures, err := session.List(s.workspace)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	result := make([]agent.SessionInfo, 0, len(list))
 	for _, info := range list {
 		result = append(result, agent.SessionInfo{ID: filepath.Base(info.Dir), StartedAt: info.StartedAt, Model: info.Model, FirstUserLine: info.FirstUserLine, PeakTokens: info.PeakTokens})
 	}
-	return result, nil
+	warnings := make([]agent.SessionFailure, 0, len(failures))
+	for _, failure := range failures {
+		warnings = append(warnings, agent.SessionFailure{ID: failure.ID, Err: failure.Err})
+	}
+	return result, warnings, nil
 }
 
 func logDir(log *session.Session) string { return log.Directory() }

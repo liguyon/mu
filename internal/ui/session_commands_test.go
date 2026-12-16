@@ -432,14 +432,14 @@ func (a *sessionUIAgent) NewWithSelection(ctx context.Context, selection agent.T
 	return a.New(ctx)
 }
 
-func (a *sessionUIAgent) Sessions(context.Context) ([]agent.SessionInfo, error) {
+func (a *sessionUIAgent) Sessions(context.Context) ([]agent.SessionInfo, []agent.SessionFailure, error) {
 	if a.sessions != nil {
-		return a.sessions, nil
+		return a.sessions, nil, nil
 	}
 	return []agent.SessionInfo{
 		{ID: "first", StartedAt: time.Date(2026, 12, 10, 14, 30, 0, 0, time.UTC), Model: "first-model", FirstUserLine: "first session preview", PeakTokens: 913},
 		{ID: "second", StartedAt: time.Date(2026, 10, 9, 15, 20, 0, 0, time.UTC), Model: "second-model", FirstUserLine: "second session preview", PeakTokens: 827},
-	}, nil
+	}, nil, nil
 }
 
 func (a *sessionUIAgent) Resume(ctx context.Context, id string) (agent.SessionOutcome, error) {

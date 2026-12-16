@@ -37,8 +37,8 @@ func (historyAgent) New(context.Context) (agent.SessionOutcome, error) {
 func (a historyAgent) NewWithSelection(ctx context.Context, _ agent.ToolSelection) (agent.SessionOutcome, error) {
 	return a.New(ctx)
 }
-func (historyAgent) Sessions(context.Context) ([]agent.SessionInfo, error) {
-	return []agent.SessionInfo{{ID: "previous"}}, nil
+func (historyAgent) Sessions(context.Context) ([]agent.SessionInfo, []agent.SessionFailure, error) {
+	return []agent.SessionInfo{{ID: "previous"}}, nil, nil
 }
 func (historyAgent) Resume(context.Context, string) (agent.SessionOutcome, error) {
 	return agent.SessionOutcome{Committed: true}, nil

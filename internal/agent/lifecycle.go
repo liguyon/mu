@@ -21,6 +21,12 @@ type SessionInfo struct {
 	PeakTokens    int
 }
 
+// SessionFailure identifies an unavailable session in a discovery result.
+type SessionFailure struct {
+	Err error
+	ID  string
+}
+
 // SessionView contains the active session metadata and replayable events.
 type SessionView struct {
 	ID              string
@@ -57,7 +63,7 @@ type SessionStore interface {
 	Open(id string) (SessionHandle, error)
 	// Fork returns the published writer on success. The caller retains the source.
 	Fork(ctx context.Context, source SessionHandle, cutoff int, tail ...core.Event) (SessionHandle, error)
-	List() ([]SessionInfo, error)
+	List() ([]SessionInfo, []SessionFailure, error)
 }
 
 // LifecycleBuild is a validated, measured candidate produced by the startup
@@ -540,18 +546,18 @@ func rebuildHead(ctx context.Context, l Lifecycle, modelID string, events []core
 }
 
 // Sessions lists the workspace sessions.
-func (a *Agent) Sessions(parent context.Context) ([]SessionInfo, error) {
+func (a *Agent) Sessions(parent context.Context) ([]SessionInfo, []SessionFailure, error) {
 	ctx, finish, err := a.beginLifecycle(parent)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer finish()
 	l := a.lifecycleConfig()
 	if l.Store == nil {
-		return nil, errors.New("session lifecycle is unavailable")
+		return nil, nil, errors.New("session lifecycle is unavailable")
 	}
-	sessions, err := l.Store.List()
-	return sessions, errors.Join(err, ctx.Err())
+	sessions, failures, err := l.Store.List()
+	return sessions, failures, errors.Join(err, ctx.Err())
 }
 
 // CurrentSession returns a view of the active session.
