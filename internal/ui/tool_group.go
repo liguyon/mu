@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/liguyon/mu/internal/core"
 )
 
 type toolOutcome struct {
@@ -40,11 +41,12 @@ func (e *exchange) summary(width int) string {
 	var failed, denied toolOutcome
 	for _, call := range e.calls {
 		counts[call.toolName]++
-		switch call.status {
-		case "✗":
+		switch call.outcome {
+		case core.ToolFailed:
 			failed.add(call.toolName)
-		case "⊘":
+		case core.ToolDenied:
 			denied.add(call.toolName)
+		case core.ToolSucceeded:
 		}
 	}
 	total := len(e.calls)

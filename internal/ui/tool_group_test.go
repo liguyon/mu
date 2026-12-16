@@ -23,23 +23,23 @@ func TestToolGroupReplayAndPlacement(t *testing.T) {
 	batch := func(text string, calls ...core.ToolCall) {
 		live.project(agent.TextDelta{Text: text})
 		for _, call := range calls {
-			live.recordCall(call, agent.DescribeToolCall("", call))
+			live.recordCall(call)
 		}
 		saved = append(saved, &core.Assistant{Content: text, ToolCalls: calls})
 	}
 	result := func(event agent.ToolDone) {
 		live.project(event)
-		saved = append(saved, &core.ToolResult{CallID: event.CallID, Display: event.Summary, IsError: event.IsError})
+		saved = append(saved, &core.ToolResult{CallID: event.CallID, Display: event.Summary, Outcome: event.Outcome, DenialReason: event.DenialReason})
 	}
 	user("first")
 	batch("first batch", core.ToolCall{ID: "failure", Name: "read"})
-	result(agent.ToolDone{CallID: "failure", Summary: "file missing", IsError: true})
+	result(agent.ToolDone{CallID: "failure", Summary: "file missing", Outcome: core.ToolFailed})
 	live.project(agent.Trace{Kind: "info", Text: "trying again"})
 	saved = append(saved, &core.Trace{Kind: "info", Text: "trying again"})
 	batch("second batch", core.ToolCall{ID: "retry", Name: "read"}, core.ToolCall{ID: "denial", Name: "write"},
 		core.ToolCall{ID: "pending", Name: "bash"})
-	result(agent.ToolDone{CallID: "retry", Summary: "3 lines"})
-	result(agent.ToolDone{CallID: "denial", Summary: "denied by you", Denied: true, IsError: true})
+	result(agent.ToolDone{CallID: "retry", Summary: "3 lines", Outcome: core.ToolSucceeded})
+	result(agent.ToolDone{CallID: "denial", Summary: "denied by you", Outcome: core.ToolDenied})
 	live.finishTurn()
 	first := live.exchanges[0]
 	expanded := live.visibleRows(live.total)
@@ -78,7 +78,7 @@ func TestToolGroupReplayAndPlacement(t *testing.T) {
 func TestToolGroupSummaryNarrowWidths(t *testing.T) {
 	t.Parallel()
 	group := exchange{collapsed: true, calls: []*block{
-		{toolName: "read", status: "✗"}, {toolName: "write", status: "⊘"}, {toolName: "猫\ntool"},
+		{toolName: "read", outcome: core.ToolFailed}, {toolName: "write", outcome: core.ToolDenied}, {toolName: "猫\ntool"},
 	}}
 	for width := 1; width <= 64; width++ {
 		row := group.summary(width)

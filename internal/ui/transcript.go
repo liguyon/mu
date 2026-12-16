@@ -35,7 +35,8 @@ type block struct {
 	target, argumentText    string
 	denialReason, artifact  string
 	approvalHeader, preview string
-	status, overwrite       string
+	truncation, overwrite   string
+	outcome                 core.ToolOutcome
 	rows                    []transcriptRow
 	index, offset           int
 	wrappedBytes, fixedRows int
@@ -133,7 +134,7 @@ func (t *transcript) project(event agent.Event) {
 	case agent.TextDelta:
 		t.appendProse(event.Text, true)
 	case agent.ToolCall:
-		t.recordCall(event.Call, event.Description)
+		t.recordCall(event.Call)
 	case agent.ToolDone:
 		t.recordResult(event)
 	case agent.Trace:
@@ -178,7 +179,7 @@ func (t *transcript) replayEvent(event core.Event, retained map[string]int) {
 		if event != nil {
 			t.appendProse(event.Content, false)
 			for _, call := range event.ToolCalls {
-				t.recordCall(call, agent.DescribeToolCall(t.workspace, call))
+				t.recordCall(call)
 			}
 		}
 	case *core.ToolResult:
@@ -196,21 +197,39 @@ func (t *transcript) replayEvent(event core.Event, retained map[string]int) {
 // count in a separate trace. New results carry their transcript fields.
 func (t *transcript) replayResult(result *core.ToolResult, retained map[string]int) {
 	event := agent.ToolDone{
-		CallID: result.CallID, Summary: result.Display, ArtifactID: result.ArtifactID, IsError: result.IsError,
+		CallID: result.CallID, Summary: result.Display, ArtifactID: result.ArtifactID,
+		Outcome: result.Outcome, DenialReason: result.DenialReason, Truncation: result.Truncation,
 	}
 	if result.RetainedTokens != nil {
 		event.Counted, event.RetainedTokens = true, *result.RetainedTokens
 	}
-	if event.Summary == "" {
+	if event.Summary == "" && result.Outcome == "" {
 		event.Summary, event.RetainedTokens, event.Counted = legacyResult(result, retained)
 	}
-	if event.Summary == "" {
-		event.Summary = "tool result"
+	if result.Outcome == "" {
+		event.Outcome, event.DenialReason = legacyOutcome(result.IsError, event.Summary)
+		if event.Truncation != "" {
+			event.Summary = strings.TrimSuffix(event.Summary, " · capped")
+		}
 	}
-	if result.IsError {
-		event.Denied, event.DenialReason = savedDenial(event.Summary)
+	if event.Summary == "capped" && result.Outcome == "" && event.Truncation != "" {
+		event.Summary = ""
+	}
+	if event.Summary == "" && event.Truncation == "" {
+		summary := strings.TrimPrefix(result.Summary, "@"+result.ArtifactID+" · ")
+		event.Summary = cmp.Or(summary, "tool result")
 	}
 	t.recordResult(event)
+}
+
+func legacyOutcome(isError bool, summary string) (core.ToolOutcome, string) {
+	if !isError {
+		return core.ToolSucceeded, ""
+	}
+	if denied, reason := savedDenial(summary); denied {
+		return core.ToolDenied, reason
+	}
+	return core.ToolFailed, ""
 }
 
 func legacyResult(result *core.ToolResult, retained map[string]int) (summary string, tokens int, counted bool) {
@@ -234,13 +253,12 @@ func legacyResult(result *core.ToolResult, retained map[string]int) (summary str
 	switch {
 	case strings.HasSuffix(summary, " · outline"):
 		summary = "outline"
+	case strings.HasPrefix(summary, "exit ") || result.IsError:
+		// Keep the diagnostic separate from the truncation marker.
 	case result.ArtifactID == "":
 		summary = "partial read"
-	case strings.HasPrefix(summary, "exit ") || result.IsError:
-		summary, _, _ = strings.Cut(summary, " · ")
-		summary += " · capped"
 	default:
-		summary = "capped"
+		summary = ""
 	}
 	return summary, tokens, counted
 }
@@ -280,9 +298,9 @@ func (t *transcript) callBlock(id string) *block {
 	return b
 }
 
-func (t *transcript) recordCall(call core.ToolCall, description string) {
+func (t *transcript) recordCall(call core.ToolCall) {
 	b := t.callBlock(call.ID)
-	b.projectCall(call, description)
+	b.projectCall(t.workspace, call)
 	t.prepareCall(b)
 }
 
@@ -294,14 +312,7 @@ func (t *transcript) recordResult(event agent.ToolDone) {
 	t.collapseApproval(event.CallID)
 	b.result, b.denialReason, b.artifact = event.Summary, event.DenialReason, event.ArtifactID
 	b.retainedTokens, b.counted = event.RetainedTokens, event.Counted
-	switch {
-	case event.Denied:
-		b.status = "⊘"
-	case event.IsError:
-		b.status = "✗"
-	default:
-		b.status = "✓"
-	}
+	b.outcome, b.truncation = event.Outcome, event.Truncation
 	t.prepareCall(b)
 	delete(t.calls, event.CallID)
 }
@@ -309,7 +320,7 @@ func (t *transcript) recordResult(event agent.ToolDone) {
 func (t *transcript) expandApproval(call core.ToolCall, preview string) {
 	b := t.callBlock(call.ID)
 	if b.toolName == "" {
-		b.projectCall(call, agent.DescribeToolCall(t.workspace, call))
+		b.projectCall(t.workspace, call)
 	}
 	b.approvalHeader = call.Name + " · needs approval"
 	b.preview = preview

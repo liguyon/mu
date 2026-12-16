@@ -1245,7 +1245,7 @@ func TestLifecycleSelectionEnforcement(t *testing.T) {
 		prompted, result := runApprovalDecision(t, a, action, func(agent.Ask) agent.Answer {
 			return agent.Answer{}
 		})
-		if prompted || !result.IsError || !strings.Contains(result.Summary, `disabled tool "bash"`) {
+		if prompted || result.Outcome != core.ToolFailed || !strings.Contains(result.Summary, `disabled tool "bash"`) {
 			t.Errorf("%s reached policy or execution: prompted=%t, result=%+v", action, prompted, result)
 		}
 	}
@@ -1262,7 +1262,7 @@ func TestLifecycleSelectionEnforcement(t *testing.T) {
 	prompted, failed := runApprovalDecision(t, delegated.agent, "write", func(agent.Ask) agent.Answer {
 		return agent.Answer{Allow: true}
 	})
-	if !prompted || failed.IsError {
+	if !prompted || failed.Outcome != core.ToolSucceeded {
 		t.Fatalf("enabled recorded tool did not reach policy and execute: %t, %+v", prompted, failed)
 	}
 }

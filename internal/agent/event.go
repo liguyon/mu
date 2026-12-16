@@ -18,10 +18,9 @@ type ReasoningProgress struct {
 	Budget int
 }
 
-// ToolCall carries the prepared call and the tool's transcript description.
+// ToolCall carries the prepared call for presentation.
 type ToolCall struct {
-	Call        core.ToolCall
-	Description string
+	Call core.ToolCall
 }
 
 // ToolDone carries the transcript summary for a call.
@@ -30,10 +29,10 @@ type ToolDone struct {
 	Summary        string
 	DenialReason   string
 	ArtifactID     string
+	Outcome        core.ToolOutcome
+	Truncation     string
 	RetainedTokens int
 	Counted        bool
-	Denied         bool
-	IsError        bool
 }
 
 // Trace carries a transcript notice and its kind, such as "stop".

@@ -146,7 +146,10 @@ func (a *Agent) processCall(ctx context.Context, prepared preparedCall, state *t
 			result, cut, stop := a.prepareOutput(ctx, call.ID, core.ToolOutput{
 				Kind: core.ToolOutputOther, Raw: message, Summary: message, IsError: true,
 			}, false)
-			result.event.Denied, result.event.DenialReason = !answer.Allow, answer.Reason
+			if !answer.Allow {
+				result.event.Outcome = core.ToolDenied
+				result.event.DenialReason = answer.Reason
+			}
 			return result, cut, stop
 		}
 	}
@@ -266,12 +269,9 @@ func displayOutcome(output core.ToolOutput, preview ctxmgr.Preview) string {
 		if output.OverwritePath != "" {
 			outcome = strings.Replace(outcome, "Overwrite file", "Overwrote file", 1)
 		}
-		if preview.Marker != "" {
-			outcome += " · capped"
-		}
 		return outcome
 	case preview.Marker != "":
-		return "capped"
+		return ""
 	default:
 		return summarizeOutcome(output)
 	}
@@ -331,16 +331,23 @@ func (a *Agent) announceCall(prepared preparedCall) turnStop {
 			stop = failed(PersistenceError, fmt.Errorf("append repair trace for %q: %w", call.ID, err))
 		}
 	}
-	a.events <- ToolCall{Call: call, Description: a.tools.Describe(call)}
+	a.events <- ToolCall{Call: call}
 	return stop
 }
 
 func (a *Agent) recordResult(result *core.ToolResult, event ToolDone) turnStop {
-	event.CallID, event.IsError, event.ArtifactID = result.CallID, result.IsError, result.ArtifactID
+	event.CallID, event.ArtifactID, event.Truncation = result.CallID, result.ArtifactID, result.Truncation
+	if event.Outcome == "" {
+		event.Outcome = core.ToolSucceeded
+		if result.IsError {
+			event.Outcome = core.ToolFailed
+		}
+	}
+	result.Outcome, result.DenialReason = event.Outcome, event.DenialReason
 	if !event.Counted {
 		event.Summary = result.Summary
 	}
-	if event.Denied {
+	if event.Outcome == core.ToolDenied {
 		event.Summary = "denied by you"
 		if event.DenialReason != "" {
 			event.Summary += ": " + strconv.Quote(event.DenialReason)
@@ -360,7 +367,7 @@ func (a *Agent) recordResult(result *core.ToolResult, event ToolDone) turnStop {
 	return turnStop{}
 }
 
-// DescribeToolCall formats saved calls with the same labels used during a turn.
-func DescribeToolCall(workspace string, call core.ToolCall) string {
-	return tool.Describe(workspace, call)
+// DecodeToolCall provides the tool-owned details for presenting a recorded call.
+func DecodeToolCall(workspace string, call core.ToolCall) tool.CallDetails {
+	return tool.DecodeCallDetails(workspace, call)
 }

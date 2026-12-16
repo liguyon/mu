@@ -135,8 +135,8 @@ func checkDelegatedBatch(t *testing.T, events []agent.Event, saved []*core.ToolR
 		t.Fatalf("results = %+v, want three results beginning with the successful write", saved)
 	}
 	skipped := []core.ToolResult{
-		{CallID: blockedID, Text: "Tool call was not executed: the current workspace policy requires approval for this tool call.", IsError: true},
-		{CallID: laterID, Text: "Tool call was not executed because an earlier call required approval.", IsError: true},
+		{CallID: blockedID, Text: "Tool call was not executed: the current workspace policy requires approval for this tool call.", IsError: true, Outcome: core.ToolFailed},
+		{CallID: laterID, Text: "Tool call was not executed because an earlier call required approval.", IsError: true, Outcome: core.ToolFailed},
 	}
 	for i, want := range skipped {
 		want.Summary = want.Text
@@ -159,7 +159,7 @@ func checkDelegatedBatch(t *testing.T, events []agent.Event, saved []*core.ToolR
 		t.Fatalf("announced calls = %v, completed calls = %+v, want all three in order", calls, completed)
 	}
 	for i, want := range skipped {
-		if got := completed[i+1]; got != (agent.ToolDone{CallID: want.CallID, Summary: want.Text, IsError: true}) {
+		if got := completed[i+1]; got != (agent.ToolDone{CallID: want.CallID, Summary: want.Text, Outcome: core.ToolFailed}) {
 			t.Errorf("skipped call event = %+v", got)
 		}
 	}

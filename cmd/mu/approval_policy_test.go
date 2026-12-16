@@ -198,7 +198,7 @@ func runApprovalCall(t *testing.T, a *agent.Agent, action string) (prompted, fai
 	prompted, result := runApprovalDecision(t, a, action, func(agent.Ask) agent.Answer {
 		return agent.Answer{}
 	})
-	return prompted, result.IsError
+	return prompted, result.Outcome != core.ToolSucceeded
 }
 
 func runApprovalDecision(t *testing.T, a *agent.Agent, action string, decide func(agent.Ask) agent.Answer) (bool, agent.ToolDone) {

@@ -94,7 +94,7 @@ func checkTruncatedResult(t *testing.T, f fixture, transcript turnTranscript, ca
 	}
 	if !slices.ContainsFunc(transcript.tools, func(event agent.Event) bool {
 		done, ok := event.(agent.ToolDone)
-		return ok && done.CallID == call.ID && done.IsError && done.ArtifactID == result.ArtifactID && !done.Counted
+		return ok && done.CallID == call.ID && done.Outcome == core.ToolFailed && done.ArtifactID == result.ArtifactID && !done.Counted
 	}) {
 		t.Errorf("missing tool error event for %q referencing %s", call.ID, ref)
 	}

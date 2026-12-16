@@ -32,7 +32,6 @@ type Log interface {
 type Tools interface {
 	Schemas() []core.ToolSchema
 	Repair(core.ToolCall) (core.ToolCall, []string, error)
-	Describe(core.ToolCall) string
 	Run(context.Context, core.ToolCall) core.ToolOutput
 }
 

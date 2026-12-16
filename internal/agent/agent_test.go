@@ -302,14 +302,14 @@ func checkToolTranscript(t *testing.T, f fixture, calls []core.ToolCall, transcr
 		t.Fatalf("logged %d results and emitted %d tool events for %d calls", len(toolResults), len(transcript.tools), len(calls))
 	}
 	for i, call := range calls {
-		wantCall := agent.ToolCall{Call: call, Description: f.tools.Describe(call)}
+		wantCall := agent.ToolCall{Call: call}
 		result := toolResults[i]
 		done, ok := transcript.tools[2*i+1].(agent.ToolDone)
 		wantDone := agent.ToolDone{
 			CallID: call.ID, Summary: done.Summary, ArtifactID: result.ArtifactID,
-			Counted: true, RetainedTokens: len(result.Text),
+			Counted: true, RetainedTokens: len(result.Text), Outcome: core.ToolSucceeded,
 		}
-		if result.CallID != call.ID || result.IsError || result.Summary == "" ||
+		if result.CallID != call.ID || result.Outcome != core.ToolSucceeded || result.Summary == "" ||
 			transcript.tools[2*i] != wantCall || !ok || done != wantDone {
 			t.Errorf("tool %d result and events = %#v, %v, %v", i, result, transcript.tools[2*i], transcript.tools[2*i+1])
 		}

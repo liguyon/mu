@@ -16,21 +16,6 @@ import (
 
 const grepLimit = 100
 
-func describeSearch(root, name string, args arguments) string {
-	if _, ok := args[patternArg]; ok {
-		if pattern, err := args.text(patternArg); err == nil {
-			name += " " + pattern
-		}
-	}
-	if path, err := args.text(pathArg); err == nil && path != "" {
-		if relative, err := workspacePath(root, path); err == nil {
-			path = relative
-		}
-		name += " " + filepath.Clean(path)
-	}
-	return oneLine(name)
-}
-
 func (r *Runner) runSearch(ctx context.Context, name string, args arguments) core.ToolOutput {
 	if ctx.Err() != nil {
 		return searchFailure(name, ctx.Err())

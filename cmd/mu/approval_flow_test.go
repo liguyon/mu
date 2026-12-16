@@ -40,7 +40,7 @@ func TestStartupSavesExactApproval(t *testing.T) {
 			}
 			return choice
 		})
-		if prompted != (canSave != nil) || result.IsError != wantError {
+		if prompted != (canSave != nil) || (result.Outcome != core.ToolSucceeded) != wantError {
 			t.Errorf("%s: prompted = %v, result = %+v, want prompt = %v and error = %v", action, prompted, result, canSave != nil, wantError)
 		}
 	}
@@ -79,7 +79,7 @@ func TestStartupApprovalSaveFailureLeavesCallUnrun(t *testing.T) {
 		putFile(t, allowPath, invalid)
 		return agent.Answer{Allow: true, AllowAlways: true}
 	})
-	if !prompted || !result.IsError || !strings.Contains(strings.ToLower(result.Summary), "allow once") {
+	if !prompted || result.Outcome != core.ToolFailed || !strings.Contains(strings.ToLower(result.Summary), "allow once") {
 		t.Errorf("prompted = %v, result = %+v, want a save error pointing to allow once", prompted, result)
 	}
 	if _, err := os.Stat(filepath.Join(workspace, "approval-marker")); !os.IsNotExist(err) {

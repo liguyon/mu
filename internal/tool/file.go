@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/liguyon/mu/internal/core"
 )
@@ -265,7 +267,11 @@ var (
 
 func fileCallFailure(label, reason string) core.ToolOutput {
 	output := failure(label + " failed because " + reason)
-	output.Display = oneLine(reason)
+	reason = oneLine(reason)
+	first, size := utf8.DecodeRuneInString(reason)
+	if size > 0 {
+		output.Display = string(unicode.ToUpper(first)) + reason[size:]
+	}
 	return output
 }
 
@@ -277,7 +283,9 @@ func fileFailure(label string, err error) core.ToolOutput {
 	case errors.Is(err, errMissingParent):
 		reason, next = errMissingParent.Error(), "Create the directory first"
 	case errors.Is(err, os.ErrNotExist):
-		reason, next = "the file does not exist", "Check the path"
+		output := fileCallFailure(label, "the file does not exist. Check the path.")
+		output.Display = "File does not exist. Check the path."
+		return output
 	case errors.Is(err, errDirectory), errors.Is(err, errNotFile):
 		reason, next = err.Error(), "Use a file path"
 	case errors.Is(err, errLinkLoop):

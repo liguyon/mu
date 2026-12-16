@@ -43,7 +43,7 @@ func checkApprovalDenial(t *testing.T, reason string) {
 	submit(t, f.agent, agent.Input{Text: "Edit the note"})
 	answer(t, awaitEvent[agent.Ask](t, f.agent), call, agent.Answer{Reason: reason})
 	denied := awaitEvent[agent.ToolDone](t, f.agent)
-	if denied.CallID != call.ID || !denied.IsError || !denied.Denied || denied.DenialReason != reason {
+	if denied.CallID != call.ID || denied.Outcome != core.ToolDenied || denied.DenialReason != reason {
 		t.Errorf("denial event = %+v, want denied %q with reason %q", denied, call.ID, reason)
 	}
 	checkStop(t, f, awaitEvent[agent.Done](t, f.agent), agent.ModelFinished, "model finished")
@@ -53,7 +53,7 @@ func checkApprovalDenial(t *testing.T, reason string) {
 func checkLoggedDenial(t *testing.T, f fixture, model *scriptedModel, call core.ToolCall, reason string) {
 	t.Helper()
 	got := results(f.log)
-	if len(got) != 1 || got[0].CallID != call.ID || !got[0].IsError {
+	if len(got) != 1 || got[0].CallID != call.ID || !got[0].IsError || got[0].Outcome != core.ToolDenied || got[0].DenialReason != reason {
 		t.Fatalf("results = %+v, want one paired denial error", got)
 	}
 	for _, fragment := range []string{"user denied", reason, "ask the user how to proceed"} {

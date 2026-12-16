@@ -49,10 +49,10 @@ func TestReasoningOverrunRemovesEveryRejectedProseBlock(t *testing.T) {
 	tr.project(agent.TextDelta{Text: "Rejected first"})
 	tr.project(agent.ReasoningProgress{Text: "private", Tokens: 6, Budget: 4})
 	tr.project(agent.TextDelta{Text: "Rejected second"})
-	tr.project(agent.ToolCall{Call: core.ToolCall{ID: "ok", Name: "read"}, Description: "read accepted tool"})
+	tr.project(agent.ToolCall{Call: core.ToolCall{ID: "ok", Name: "read", Arguments: `{"path":"accepted tool"}`}})
 	tr.project(agent.Trace{Kind: "stop", Text: "reasoning overrun"})
 	tr.project(agent.Done{Reason: agent.ReasoningOverrun})
-	tr.project(agent.ToolDone{CallID: "ok", Summary: "kept result"})
+	tr.project(agent.ToolDone{CallID: "ok", Summary: "kept result", Outcome: core.ToolSucceeded})
 	lines := tr.visibleRows(100)
 	rows := make([]string, len(lines))
 	for i, line := range lines {

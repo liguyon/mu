@@ -92,16 +92,28 @@ type RequestMetrics struct {
 	UsedContext     int     `json:"used_context"`
 }
 
+// ToolOutcome is the presentation-independent result of a completed call.
+type ToolOutcome string
+
+// Completed tool outcomes. The zero value indicates a legacy record.
+const (
+	ToolSucceeded ToolOutcome = "succeeded"
+	ToolFailed    ToolOutcome = "failed"
+	ToolDenied    ToolOutcome = "denied"
+)
+
 // ToolResult records the exact model-visible result of a tool call.
 type ToolResult struct {
-	RetainedTokens *int   `json:"retained_tokens,omitempty"`
-	CallID         string `json:"call_id"`
-	Text           string `json:"text"`
-	ArtifactID     string `json:"artifact_id,omitempty"`
-	Truncation     string `json:"truncation,omitempty"`
-	Summary        string `json:"summary,omitempty"`
-	Display        string `json:"display,omitempty"`
-	IsError        bool   `json:"is_error"`
+	RetainedTokens *int        `json:"retained_tokens,omitempty"`
+	Outcome        ToolOutcome `json:"outcome,omitempty"`
+	DenialReason   string      `json:"denial_reason,omitempty"`
+	CallID         string      `json:"call_id"`
+	Text           string      `json:"text"`
+	ArtifactID     string      `json:"artifact_id,omitempty"`
+	Truncation     string      `json:"truncation,omitempty"`
+	Summary        string      `json:"summary,omitempty"`
+	Display        string      `json:"display,omitempty"`
+	IsError        bool        `json:"is_error"`
 }
 
 // Mask records a substitution by zero-based event position in the log. A call
