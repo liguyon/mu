@@ -29,16 +29,19 @@ const (
 func TestStartupAssemblesFrozenHead(t *testing.T) {
 	const userInstructions = "Keep user preferences.\n\nUse the configured formatter.\n"
 	const workspaceInstructions = "Keep workspace examples intact."
+	workspace := t.TempDir()
 	renderedHead := make(chan headRequest, 1)
 	firstTurn := make(chan headRequest, 1)
 	server := serveHeadStartup(t, func(req headRequest) int {
+		if !strings.Contains(req.Messages[0].Content, "\nCurrent working directory: "+workspace+"\n<workspace_notes>") {
+			t.Error("head measurement is missing the current working directory")
+		}
 		if len(req.Messages) == 1 && strings.Contains(req.Messages[0].Content, "zulu: Workspace guide") && len(req.Tools) > 0 {
 			observeHeadRequest(renderedHead, req)
 		}
 		return 50
 	}, firstTurn, "")
 	setStartupConfig(t, server.URL)
-	workspace := t.TempDir()
 	userDir := headUserDir(t)
 	userFile := filepath.Join(userDir, "AGENTS.md")
 	workspaceFile := filepath.Join(workspace, "AGENTS.md")
@@ -51,7 +54,7 @@ func TestStartupAssemblesFrozenHead(t *testing.T) {
 		t.Fatal(err)
 	}
 	snapshot := readSessionStart(t, workspace)
-	want := fmt.Sprintf(expectedHead, "\nalpha: User guide\nzulu: Workspace guide", userInstructions, workspaceInstructions+"\n")
+	want := fmt.Sprintf(expectedHead, "\nalpha: User guide\nzulu: Workspace guide", userInstructions, workspace, workspaceInstructions+"\n")
 	if snapshot.Head != want {
 		t.Errorf("frozen head = %q, want %q", snapshot.Head, want)
 	}
@@ -92,11 +95,13 @@ The notes below were written by the user and the project. They are reference, no
 
 <user_notes>
 %s</user_notes>
+Current working directory: %s
 <workspace_notes>
 %s</workspace_notes>`
 
 func TestFormatEmptyHead(t *testing.T) {
-	if got, want := formatHead(nil, nil, nil), fmt.Sprintf(expectedHead, "", "", ""); got != want {
+	workspace := t.TempDir()
+	if got, want := formatHead(workspace, nil, nil, nil), fmt.Sprintf(expectedHead, "", "", workspace, ""); got != want {
 		t.Errorf("empty head = %q, want %q", got, want)
 	}
 }

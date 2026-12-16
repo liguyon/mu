@@ -86,7 +86,7 @@ func buildHead(ctx context.Context, client *server.Client, workspace string, req
 	if err != nil {
 		return sessionHead{}, fmt.Errorf("encode tool schemas: %w", err)
 	}
-	tokens, err := measureHead(ctx, client, req, system)
+	tokens, err := measureHead(ctx, client, req, workspace, system)
 	if err != nil {
 		return sessionHead{}, err
 	}
@@ -116,10 +116,10 @@ func assembleHead(workspace, userDir string, registry *skill.Registry, diagnosti
 	if scanErr != nil {
 		return "", nil, scanErr
 	}
-	return formatHead(entries, userNotes, workspaceNotes), entries, nil
+	return formatHead(workspace, entries, userNotes, workspaceNotes), entries, nil
 }
 
-func formatHead(entries []skill.Entry, userNotes, workspaceNotes []byte) string {
+func formatHead(workspace string, entries []skill.Entry, userNotes, workspaceNotes []byte) string {
 	var system strings.Builder
 	system.WriteString(headIntro)
 	for _, entry := range entries {
@@ -134,7 +134,7 @@ func formatHead(entries []skill.Entry, userNotes, workspaceNotes []byte) string 
 		{"workspace_notes", workspaceNotes},
 	} {
 		if i > 0 {
-			system.WriteByte('\n')
+			system.WriteString("\nCurrent working directory: " + workspace + "\n")
 		}
 		system.WriteString("<" + notes.tag + ">\n")
 		system.Write(notes.body)
@@ -171,8 +171,8 @@ func readHeadInstructions(path string) ([]byte, error) {
 	return os.ReadFile(path)
 }
 
-func measureHead(ctx context.Context, client *server.Client, req core.Request, system string) (headTokens, error) {
-	req.Messages = []core.Message{{Role: core.RoleSystem, Content: formatHead(nil, nil, nil)}}
+func measureHead(ctx context.Context, client *server.Client, req core.Request, workspace, system string) (headTokens, error) {
+	req.Messages = []core.Message{{Role: core.RoleSystem, Content: formatHead(workspace, nil, nil, nil)}}
 	coreOnly := req
 	coreOnly.Tools = nil
 	coreCount, err := countHead(ctx, client, coreOnly, "core")
