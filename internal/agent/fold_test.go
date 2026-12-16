@@ -17,6 +17,7 @@ import (
 	"github.com/liguyon/mu/internal/config"
 	"github.com/liguyon/mu/internal/core"
 	"github.com/liguyon/mu/internal/ctxmgr"
+	"github.com/liguyon/mu/internal/policy"
 	"github.com/liguyon/mu/internal/server"
 )
 
@@ -57,7 +58,7 @@ func TestAgentFoldsInPreflight(t *testing.T) {
 			f.opts.InitialPrefillRate = 1000
 			recordFoldHistory(t, f, tc.groups)
 			f.log = reopenSession(t, f.log)
-			f.agent = agent.New(model, f.log, f.tools, agent.PromptPolicy{}, f.opts)
+			f.agent = agent.New(model, f.log, f.tools, policy.PromptPolicy{}, f.opts)
 
 			var traces []agent.Trace
 			for range max(1, tc.wantTurns) {

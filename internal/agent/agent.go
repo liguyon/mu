@@ -9,6 +9,7 @@ import (
 	"github.com/liguyon/mu/internal/config"
 	"github.com/liguyon/mu/internal/core"
 	"github.com/liguyon/mu/internal/ctxmgr"
+	"github.com/liguyon/mu/internal/policy"
 )
 
 // Model renders, tokenizes, and streams a model request.
@@ -34,41 +35,6 @@ type Tools interface {
 	Repair(core.ToolCall) (core.ToolCall, []string, error)
 	Describe(core.ToolCall) string
 	Run(context.Context, core.ToolCall) core.ToolOutput
-}
-
-// Verdict decides whether a call needs approval.
-type Verdict uint8
-
-const (
-	// Prompt requires approval from the event consumer.
-	Prompt Verdict = iota
-	// Allow lets the call run immediately.
-	Allow
-)
-
-// Policy decides if the agent should prompt before executing a call.
-type Policy interface {
-	Check(core.ToolCall) Verdict
-}
-
-// permanentApprovalPolicy adds the option of saving a pending approval.
-type permanentApprovalPolicy interface {
-	Policy
-	CanAllowAlways(core.ToolCall) bool
-	AllowAlways(core.ToolCall) error
-}
-
-// PromptPolicy is the temporary policy for the MVP tools.
-type PromptPolicy struct{}
-
-// Check reports the approval requirement for a call.
-func (PromptPolicy) Check(call core.ToolCall) Verdict {
-	switch call.Name {
-	case "read", "grep", "glob":
-		return Allow
-	default:
-		return Prompt
-	}
 }
 
 // Options contains the fixed settings used to build requests and bound turns.
@@ -111,7 +77,7 @@ type Agent struct {
 	options          Options
 	mu               sync.Mutex
 	model            Model
-	policy           Policy
+	policy           policy.Approval
 	tools            Tools
 	log              Log
 	events           chan Event
@@ -130,7 +96,7 @@ type Agent struct {
 }
 
 // New attaches the agent to an initialized session.
-func New(model Model, log Log, tools Tools, policy Policy, options Options) *Agent {
+func New(model Model, log Log, tools Tools, policy policy.Approval, options Options) *Agent {
 	a := newAgent(tools, policy, options)
 	a.model, a.log = model, log
 	for _, event := range log.Events() {
@@ -141,7 +107,7 @@ func New(model Model, log Log, tools Tools, policy Policy, options Options) *Age
 	return a
 }
 
-func newAgent(tools Tools, policy Policy, options Options) *Agent {
+func newAgent(tools Tools, policy policy.Approval, options Options) *Agent {
 	if options.ToolCallCap <= 0 {
 		options.ToolCallCap = config.Defaults().ToolCallCap
 	}

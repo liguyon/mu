@@ -13,6 +13,7 @@ import (
 	"github.com/liguyon/mu/internal/agent"
 	"github.com/liguyon/mu/internal/config"
 	"github.com/liguyon/mu/internal/core"
+	"github.com/liguyon/mu/internal/policy"
 	"github.com/liguyon/mu/internal/server"
 )
 
@@ -26,7 +27,7 @@ func TestManualModeGeneration(t *testing.T) {
 			f := newFixture(t, model, 1)
 			recordFoldHistory(t, f, 1)
 			f.opts.FoldMode = config.FoldManual
-			a := agent.New(model, f.log, f.tools, agent.PromptPolicy{}, f.opts)
+			a := agent.New(model, f.log, f.tools, policy.PromptPolicy{}, f.opts)
 			submit(t, a, agent.Input{Text: foldInput})
 			stop, streams := agent.ModelFinished, 1
 			if count > config.P(window) {
@@ -70,7 +71,7 @@ func TestIdleFold(t *testing.T) {
 			f := newFixture(t, model, 1)
 			recordFoldHistory(t, f, tc.groups)
 			f.opts.FoldMode = tc.mode
-			a := agent.New(model, f.log, f.tools, agent.PromptPolicy{}, f.opts)
+			a := agent.New(model, f.log, f.tools, policy.PromptPolicy{}, f.opts)
 			before := len(f.log.Events())
 			report, err := a.Fold(t.Context())
 			want := agent.FoldReport{Before: tc.before, After: tc.after, Target: target, Folds: tc.folds, NoOp: tc.noOp}
@@ -87,7 +88,7 @@ func TestIdleFold(t *testing.T) {
 				if tc.mode == config.FoldAuto {
 					f.opts.FoldMode = config.FoldManual
 				}
-				a = agent.New(model, f.log, f.tools, agent.PromptPolicy{}, f.opts)
+				a = agent.New(model, f.log, f.tools, policy.PromptPolicy{}, f.opts)
 				submit(t, a, agent.Input{Text: foldInput})
 				collectFoldTurn(t, a, agent.ModelFinished)
 				checkFoldHTTP(t, f, script.snapshot(), 1)
@@ -158,7 +159,7 @@ func TestIdleFoldFailures(t *testing.T) {
 			case "persistence":
 				log.appendEvent = func(core.Event) error { return failure }
 			}
-			a := agent.New(model, log, f.tools, agent.PromptPolicy{}, f.opts)
+			a := agent.New(model, log, f.tools, policy.PromptPolicy{}, f.opts)
 			before := len(f.log.Events())
 			report, err := a.Fold(ctx)
 			if !errors.Is(err, want) || report != (agent.FoldReport{}) {
@@ -188,7 +189,7 @@ func TestIdleFoldFinishesCommitAfterCancellation(t *testing.T) {
 		}
 		return f.log.Append(event)
 	}}
-	a := agent.New(model, log, f.tools, agent.PromptPolicy{}, f.opts)
+	a := agent.New(model, log, f.tools, policy.PromptPolicy{}, f.opts)
 
 	before := len(f.log.Events())
 	report, err := a.Fold(ctx)

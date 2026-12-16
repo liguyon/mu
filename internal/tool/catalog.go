@@ -11,6 +11,16 @@ import (
 	"github.com/liguyon/mu/internal/core"
 )
 
+// Built-in tool names used by the catalog and approval rules.
+const (
+	ReadTool  = "read"
+	EditTool  = "edit"
+	WriteTool = "write"
+	BashTool  = "bash"
+	GrepTool  = "grep"
+	GlobTool  = "glob"
+)
+
 type catalogEntry struct {
 	handler func(*Runner, context.Context, string, arguments) core.ToolOutput
 	schema  catalogSchema
@@ -22,29 +32,29 @@ func builtins() []catalogEntry {
 	path := property{jsonString, "Workspace-relative path or absolute path inside the workspace."}
 	directory := property{jsonString, "Workspace directory to search. Defaults to the workspace root."}
 	return []catalogEntry{
-		{schema: schema(readTool, "Read numbered lines from a file, artifact, or skill. Large unbounded workspace reads may show an outline. Set start_line and end_line to read source in ranges.", []string{pathArg}, map[string]property{
+		{schema: schema(ReadTool, "Read numbered lines from a file, artifact, or skill. Large unbounded workspace reads may show an outline. Set start_line and end_line to read source in ranges.", []string{pathArg}, map[string]property{
 			pathArg:      {jsonString, path.Description + " Also accepts @a1 for an artifact, skill:<name> for a skill body, or skill:<name>/<path> for a declared skill resource."},
 			startLineArg: {jsonInteger, "First source line to return, one-based. Defaults to the start."},
 			endLineArg:   {jsonInteger, "Last source line to return, inclusive. Defaults to the end."},
 		}), handler: (*Runner).runPath},
-		{schema: schema(editTool, "Replace an exact match or a unique whole-line match with equivalent whitespace.", []string{pathArg, oldStringArg, newStringArg}, map[string]property{
+		{schema: schema(EditTool, "Replace an exact match or a unique whole-line match with equivalent whitespace.", []string{pathArg, oldStringArg, newStringArg}, map[string]property{
 			pathArg:      path,
 			oldStringArg: {jsonString, "Nonempty text that matches once. Exact matches take priority."},
 			newStringArg: {jsonString, "Replacement text. Use an empty string to delete the match."},
 		}), handler: (*Runner).runPath},
-		{schema: schema(writeTool, "Create or completely replace a file under an existing directory.", []string{pathArg, contentArg}, map[string]property{
+		{schema: schema(WriteTool, "Create or completely replace a file under an existing directory.", []string{pathArg, contentArg}, map[string]property{
 			pathArg:    path,
 			contentArg: {jsonString, "Full file contents. An empty string creates an empty file."},
 		}), handler: (*Runner).runPath},
-		{schema: schema(bashTool, "Run a Bash command in the workspace.", []string{commandArg}, map[string]property{
+		{schema: schema(BashTool, "Run a Bash command in the workspace.", []string{commandArg}, map[string]property{
 			commandArg: {jsonString, "Command to execute with Bash."},
 			timeoutArg: {jsonInteger, "Positive timeout in milliseconds. Defaults to 30000."},
 		}), handler: (*Runner).runBash},
-		{schema: schema(grepTool, "Find lines matching a regular expression in workspace files, up to 100 matches.", []string{patternArg}, map[string]property{
+		{schema: schema(GrepTool, "Find lines matching a regular expression in workspace files, up to 100 matches.", []string{patternArg}, map[string]property{
 			patternArg: {jsonString, "Nonempty Go regular expression, matched against each source line."},
 			pathArg:    directory,
 		}), handler: (*Runner).runSearch},
-		{schema: schema(globTool, "List workspace files. Omit pattern to list files at any depth.", []string{}, map[string]property{
+		{schema: schema(GlobTool, "List workspace files. Omit pattern to list files at any depth.", []string{}, map[string]property{
 			patternArg: {jsonString, "Pattern relative to the selected directory. A whole ** segment matches across directories. Use **/SKILL.md to find SKILL.md at any depth or internal/** to list files under internal. Other segments use Go filepath.Match syntax."},
 			pathArg:    directory,
 		}), handler: (*Runner).runSearch},

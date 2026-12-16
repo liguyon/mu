@@ -25,9 +25,9 @@ The tool surface is read, edit, write, bash, grep, and glob. Keep it small.
 
 ### Dependency direction
 
-`cmd/mu` is the composition root: it constructs and connects the application packages. The UI calls the agent through its public API. The agent uses `server`, `session`, `ctxmgr`, `tool`, and `skill`; these packages depend on shared types from `core` where needed. `server`, `ctxmgr`, and `agent` also read `config` for budgets and defaults. `core` is the base layer and imports no other project packages.
+`cmd/mu` is the composition root: it constructs and connects the application packages. The UI calls the agent through its public API. The agent uses `server`, `session`, `ctxmgr`, `tool`, `skill`, and `policy`; these packages depend on shared types from `core` where needed. `server`, `ctxmgr`, and `agent` also read `config` for budgets and defaults. `core` is the base layer and imports no other project packages.
 
-`policy` imports `agent` for the `Verdict` type and its prompt policy, so the agent must not import `policy`; `cmd/mu` injects the policy. Treat that as the one deliberate upward edge and do not add more.
+`policy` owns the approval interfaces, verdicts, and default rules. It uses tool names from `tool`. `cmd/mu` constructs the workspace policy and injects it into the agent.
 
 Keep the UI at the edge of the architecture. It may import `agent`, `core`, and `skill` to expand `/name` commands. It must not be imported by any other package, and `agent`, `ctxmgr`, `tool`, `policy`, `session`, `server`, and `config` must not depend on Bubble Tea either. `server` alone handles llama-server's wire format. `cmd/mu` and the UI may use `config`; tools receive skill access through the tool `Resolver` rather than importing UI code.
 

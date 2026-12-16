@@ -17,13 +17,6 @@ import (
 )
 
 const (
-	readTool  = "read"
-	editTool  = "edit"
-	writeTool = "write"
-	bashTool  = "bash"
-	grepTool  = "grep"
-	globTool  = "glob"
-
 	pathArg      = "path"
 	startLineArg = "start_line"
 	endLineArg   = "end_line"
@@ -83,17 +76,17 @@ func Describe(root string, call core.ToolCall) string {
 	if err != nil {
 		return name
 	}
-	if name == bashTool {
+	if name == BashTool {
 		command, commandErr := args.text(commandArg)
 		if commandErr != nil {
 			return name
 		}
 		return oneLine(name + " " + command)
 	}
-	if name == grepTool || name == globTool {
+	if name == GrepTool || name == GlobTool {
 		return describeSearch(root, name, args)
 	}
-	if name != readTool && name != editTool && name != writeTool {
+	if name != ReadTool && name != EditTool && name != WriteTool {
 		return name
 	}
 	path, err := args.text(pathArg)
@@ -104,7 +97,7 @@ func Describe(root string, call core.ToolCall) string {
 	if relative, err := workspacePath(root, path); err == nil {
 		label = name + " " + filepath.Clean(relative)
 	}
-	if name == readTool {
+	if name == ReadTool {
 		label += args.describeBounds()
 	}
 	return oneLine(label)

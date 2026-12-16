@@ -18,14 +18,14 @@ var errToolTimeout = errors.New("tool timeout expired")
 func (r *Runner) bash(ctx context.Context, args arguments) core.ToolOutput {
 	command, err := args.text(commandArg)
 	if err != nil {
-		return argumentFailure(bashTool, err)
+		return argumentFailure(BashTool, err)
 	}
 	if strings.TrimSpace(command) == "" {
 		return failure("bash failed because command is empty. Provide a Bash command.")
 	}
 	milliseconds, err := args.positiveInt(timeoutArg, math.MaxInt64/int64(time.Millisecond))
 	if err != nil {
-		return argumentFailure(bashTool, err)
+		return argumentFailure(BashTool, err)
 	}
 	if r.rootErr != nil {
 		return failure(fmt.Sprintf("bash failed because the workspace path is invalid (%v). Set a valid workspace root.", r.rootErr))

@@ -6,6 +6,7 @@ import (
 
 	"github.com/liguyon/mu/internal/agent"
 	"github.com/liguyon/mu/internal/core"
+	"github.com/liguyon/mu/internal/policy"
 )
 
 func TestAgentUsesRecordedContextForBothModelRequests(t *testing.T) {
@@ -45,7 +46,7 @@ func TestAgentUsesRecordedContextForBothModelRequests(t *testing.T) {
 		}
 	}
 	f.log = reopenSession(t, f.log)
-	f.agent = agent.New(model, f.log, f.tools, agent.PromptPolicy{}, f.opts)
+	f.agent = agent.New(model, f.log, f.tools, policy.PromptPolicy{}, f.opts)
 	const input = "Verify the earlier result"
 	submit(t, f.agent, agent.Input{Text: input})
 	turn := collectTurn(t, f)

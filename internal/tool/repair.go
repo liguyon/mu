@@ -138,10 +138,10 @@ func (r *Runner) repairPath(name string, args arguments) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if name == readTool && isReadAlias(path) {
+	if name == ReadTool && isReadAlias(path) {
 		return "", nil
 	}
-	if (name == editTool || name == writeTool) && strings.HasPrefix(path, skillPrefix) {
+	if (name == EditTool || name == WriteTool) && strings.HasPrefix(path, skillPrefix) {
 		return "", readOnlySkillAlias(path)
 	}
 	if path == "" {
@@ -174,8 +174,8 @@ func normalizeRepairPath(name, path string) string {
 	if path == "" {
 		return "."
 	}
-	if filepath.VolumeName(path) != "" || (name == readTool && isReadAlias(path)) ||
-		((name == editTool || name == writeTool) && strings.HasPrefix(path, skillPrefix)) {
+	if filepath.VolumeName(path) != "" || (name == ReadTool && isReadAlias(path)) ||
+		((name == EditTool || name == WriteTool) && strings.HasPrefix(path, skillPrefix)) {
 		return "." + separator + path
 	}
 	return path

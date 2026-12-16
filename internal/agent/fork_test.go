@@ -11,6 +11,7 @@ import (
 	"github.com/liguyon/mu/internal/agent"
 	"github.com/liguyon/mu/internal/core"
 	"github.com/liguyon/mu/internal/ctxmgr"
+	"github.com/liguyon/mu/internal/policy"
 	"github.com/liguyon/mu/internal/tool"
 )
 
@@ -67,7 +68,7 @@ func newForkAgent(t *testing.T, model agent.Model, source *forkLog, lifecycle ag
 		}
 	}
 	const wq = 24576
-	a := agent.New(model, source, runner, agent.PromptPolicy{}, agent.Options{Budget: ctxmgr.NewBudget(wq), IterationCap: 2})
+	a := agent.New(model, source, runner, policy.PromptPolicy{}, agent.Options{Budget: ctxmgr.NewBudget(wq), IterationCap: 2})
 	a.ConfigureLifecycle(lifecycle, source, "model alias", "Q4", wq)
 	t.Cleanup(func() {
 		if err := a.Close(); err != nil {

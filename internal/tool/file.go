@@ -23,7 +23,7 @@ var errOutside = errors.New("path is outside the workspace")
 func (r *Runner) runFile(name, requestedPath string, args arguments) core.ToolOutput {
 	label := name + " " + requestedPath
 	path := requestedPath
-	if name == readTool && isArtifact(path) {
+	if name == ReadTool && isArtifact(path) {
 		if r.resolver == nil {
 			return fileCallFailure(label, "artifact lookup is disabled. Use a workspace path.")
 		}
@@ -49,16 +49,16 @@ func (r *Runner) runFile(name, requestedPath string, args arguments) core.ToolOu
 	}
 	defer root.Close() //nolint:errcheck // Root.Close always returns nil.
 
-	if name != readTool {
+	if name != ReadTool {
 		r.mutations.Lock()
 		defer r.mutations.Unlock()
 	}
-	resolved, info, err := resolveFile(root, relative, name == writeTool)
+	resolved, info, err := resolveFile(root, relative, name == WriteTool)
 	if err != nil {
 		return fileFailure(label, err)
 	}
 	switch name {
-	case readTool:
+	case ReadTool:
 		retrieval := filepath.Clean(relative)
 		if hasParentComponent(relative) {
 			retrieval = resolved
@@ -67,7 +67,7 @@ func (r *Runner) runFile(name, requestedPath string, args arguments) core.ToolOu
 			retrieval = "." + string(filepath.Separator) + retrieval
 		}
 		return readFile(root, label, retrieval, resolved, args, !isArtifact(requestedPath))
-	case editTool:
+	case EditTool:
 		return editFile(root, label, resolved, info.Mode(), args)
 	default:
 		return writeFile(root, label, resolved, info, args)
@@ -76,7 +76,7 @@ func (r *Runner) runFile(name, requestedPath string, args arguments) core.ToolOu
 
 func (r *Runner) runSkillAlias(toolName, alias string, args arguments) core.ToolOutput {
 	label := toolName + " " + alias
-	if toolName != readTool {
+	if toolName != ReadTool {
 		output := argumentFailure(label, readOnlySkillAlias(alias))
 		output.Display = "skill alias is read-only. Use a workspace file path to change a skill."
 		return output

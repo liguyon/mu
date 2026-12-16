@@ -15,6 +15,7 @@ import (
 	"github.com/liguyon/mu/internal/agent"
 	"github.com/liguyon/mu/internal/core"
 	"github.com/liguyon/mu/internal/ctxmgr"
+	"github.com/liguyon/mu/internal/policy"
 )
 
 type reasoningModel struct {
@@ -32,7 +33,7 @@ func (m reasoningModel) TokenizeReasoning(ctx context.Context, text string) ([]c
 
 func configureReasoning(f fixture, model agent.Model, budget *int) fixture {
 	f.opts.Params.ReasoningBudget = budget
-	f.agent = agent.New(model, f.log, f.tools, agent.PromptPolicy{}, f.opts)
+	f.agent = agent.New(model, f.log, f.tools, policy.PromptPolicy{}, f.opts)
 	return f
 }
 

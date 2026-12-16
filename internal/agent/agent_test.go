@@ -14,6 +14,7 @@ import (
 	"github.com/liguyon/mu/internal/agent"
 	"github.com/liguyon/mu/internal/core"
 	"github.com/liguyon/mu/internal/ctxmgr"
+	"github.com/liguyon/mu/internal/policy"
 	"github.com/liguyon/mu/internal/session"
 	"github.com/liguyon/mu/internal/tool"
 )
@@ -116,7 +117,7 @@ func newFixture(t *testing.T, model agent.Model, iterationCap int) fixture {
 		IterationCap: iterationCap,
 	}
 	tools := tool.New(root, log)
-	return fixture{agent: agent.New(model, log, tools, agent.PromptPolicy{}, opts), log: log, tools: tools, opts: opts, root: root}
+	return fixture{agent: agent.New(model, log, tools, policy.PromptPolicy{}, opts), log: log, tools: tools, opts: opts, root: root}
 }
 
 func putFile(t *testing.T, root, name, content string) {
