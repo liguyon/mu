@@ -81,8 +81,23 @@ type Ask struct {
 	CanAllowAlways bool
 }
 
-// State carries the activity shown beside the input.
-type State struct{ Activity string }
+// ActivityPhase identifies what the agent is doing.
+type ActivityPhase uint8
+
+// Activity phases reported during a turn.
+const (
+	ActivityIdle ActivityPhase = iota
+	ActivityGenerating
+	ActivityAwaitingApproval
+	ActivityRunningTool
+	ActivityWaitingForToolResult
+)
+
+// State reports the current activity. ToolName identifies the tool being run.
+type State struct {
+	ToolName string
+	Phase    ActivityPhase
+}
 
 // UserRecorded carries the display text after a user message has been saved.
 type UserRecorded struct{ Display string }

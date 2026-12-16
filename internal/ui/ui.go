@@ -27,7 +27,7 @@ type model struct {
 	eventRead      sync.Mutex
 	ctx            context.Context //nolint:containedctx // Bubble Tea commands share the program lifetime.
 	interaction    interaction
-	activity       string
+	activity       agent.State
 	activityClock  *activityClock
 	startup        *startupState
 	catalog        func(context.Context) ([]ModelEntry, error)
@@ -64,7 +64,7 @@ func New(a Agent, info FooterInfo, skills SkillSource) tea.Model {
 func newModel(ctx context.Context, a Agent, info FooterInfo, skills SkillSource) *model {
 	const initialWidth = 80
 	m := &model{
-		ctx: ctx, interaction: editing{}, activity: "idle", width: initialWidth, height: 24,
+		ctx: ctx, interaction: editing{}, width: initialWidth, height: 24,
 		theme:      newTheme(false),
 		transcript: transcript{follow: true, width: initialWidth},
 		history:    newPromptHistory(info.Workspace),
@@ -124,7 +124,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	cmd := m.update(msg)
 	m.keepSelectionVisible()
-	if m.activityLabel() == "idle" {
+	if m.activityIdle() {
 		m.activityClock = nil
 	} else if m.activityClock == nil {
 		m.activityClock = &activityClock{start: time.Now()}
@@ -210,7 +210,7 @@ func (m *model) onEvent(event agent.Event) {
 	case agent.Metrics:
 		m.footer.metrics = event
 	case agent.State:
-		m.activity = event.Activity
+		m.activity = event
 	case agent.Ask:
 		select {
 		case <-event.Done:
@@ -227,7 +227,7 @@ func (m *model) onEvent(event agent.Event) {
 		if turn, ok := m.interaction.(*runningTurn); ok {
 			m.clearApproval(turn)
 			m.interaction = editing{}
-			m.activity = "idle"
+			m.activity = agent.State{}
 		}
 		m.transcript.finishTurn()
 	}

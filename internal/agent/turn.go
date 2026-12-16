@@ -55,7 +55,7 @@ func (a *Agent) run(ctx context.Context, input Input, delegated bool, previous <
 		trace.Text += ". " + stop.text()
 	}
 	a.events <- trace
-	a.events <- State{Activity: "idle"}
+	a.events <- State{Phase: ActivityIdle}
 
 	a.mu.Lock()
 	a.cancel()
@@ -88,7 +88,7 @@ func (a *Agent) iterate(ctx context.Context, state *turnState) turnStop {
 	events := a.log.Events()
 	req := ctxmgr.Compile(events)
 	a.applyActiveDefaults(&req, events)
-	a.events <- State{Activity: "generating"}
+	a.events <- State{Phase: ActivityGenerating}
 	pieces, err := a.countRequest(ctx, req)
 	if err != nil {
 		return modelFailure(ctx, TokenCountError, err)

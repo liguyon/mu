@@ -16,7 +16,7 @@ func TestTranscriptLiveAndReplayAgree(t *testing.T) {
 	t.Parallel()
 	live := transcript{width: 28, follow: true}
 	live.project(agent.UserRecorded{Display: "/inspect file"})
-	live.project(agent.State{Activity: "generating"})
+	live.project(agent.State{Phase: agent.ActivityGenerating})
 	for _, delta := range []string{"Checking **this sample**.", "\n", "\nSecond line with a", " long word.", "\n"} {
 		live.project(agent.TextDelta{Text: delta})
 	}

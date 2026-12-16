@@ -40,7 +40,7 @@ func TestTurnActivityTimer(t *testing.T) {
 		}
 
 		time.Sleep(58 * time.Second)
-		m.Update(agent.State{Activity: "running read"})
+		m.Update(agent.State{Phase: agent.ActivityRunningTool, ToolName: "read"})
 		checkActivityLine(t, m, "running read (59s · Ctrl+C to interrupt)")
 		time.Sleep(time.Second)
 		m.Update(agent.Ask{Kind: agent.Approval})
@@ -49,7 +49,7 @@ func TestTurnActivityTimer(t *testing.T) {
 		historyKey(m, 'c', tea.ModCtrl)
 		checkActivityLine(t, m, "running read · 2m05s")
 
-		m.Update(agent.State{Activity: "idle"})
+		m.Update(agent.State{Phase: agent.ActivityIdle})
 		checkNoIdleLine(t, m)
 		stale := nextTick()
 		if _, cmd := m.Update(stale); cmd != nil {
@@ -60,6 +60,25 @@ func TestTurnActivityTimer(t *testing.T) {
 		checkActivityLine(t, m, "generating (0s · Ctrl+C to interrupt)")
 		if _, cmd := m.Update(stale); cmd != nil {
 			t.Fatal("a tick from the previous turn scheduled another repaint")
+		}
+	})
+}
+
+func TestApprovalActivityTransitions(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		m := newModel(t.Context(), historyAgent{}, FooterInfo{}, nil)
+		historySubmit(m, "test")
+		clock := m.activityClock
+		m.Update(agent.State{Phase: agent.ActivityAwaitingApproval})
+		reply := make(chan agent.Answer, 1)
+		m.Update(agent.Ask{Kind: agent.Approval, Reply: reply})
+		historyKey(m, 'y', 0)
+		checkActivityLine(t, m, "waiting for tool result (0s · Ctrl+C to interrupt)")
+		m.Update(agent.State{Phase: agent.ActivityRunningTool, ToolName: "bash"})
+		checkActivityLine(t, m, "running bash (0s · Ctrl+C to interrupt)")
+		if m.activityClock != clock {
+			t.Fatal("approval or tool execution restarted the turn clock")
 		}
 	})
 }

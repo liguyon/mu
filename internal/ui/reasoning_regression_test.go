@@ -43,9 +43,9 @@ func TestRejectedSubmissionKeepsReasoning(t *testing.T) {
 
 func TestReasoningOverrunRemovesEveryRejectedProseBlock(t *testing.T) {
 	tr := transcript{width: 100}
-	tr.project(agent.State{Activity: "generating"})
+	tr.project(agent.State{Phase: agent.ActivityGenerating})
 	tr.project(agent.TextDelta{Text: "Earlier accepted prose"})
-	tr.project(agent.State{Activity: "generating"})
+	tr.project(agent.State{Phase: agent.ActivityGenerating})
 	tr.project(agent.TextDelta{Text: "Rejected first"})
 	tr.project(agent.ReasoningProgress{Text: "private", Tokens: 6, Budget: 4})
 	tr.project(agent.TextDelta{Text: "Rejected second"})

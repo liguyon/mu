@@ -271,7 +271,7 @@ func collectTurn(t *testing.T, f fixture, approved ...core.ToolCall) turnTranscr
 			}
 			answer(t, event, event.Call, agent.Answer{Allow: true})
 		case agent.State:
-			transcript.idle = event.Activity == "idle"
+			transcript.idle = event.Phase == agent.ActivityIdle
 		case agent.Trace:
 			transcript.addTrace(event)
 		case agent.Done:

@@ -14,6 +14,8 @@ import (
 	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/liguyon/mu/internal/core"
 )
 
 // Entry is the name and description of a skill or built-in command.
@@ -266,27 +268,14 @@ func validName(name string) bool {
 	return name != "." && filepath.IsLocal(name) && !strings.ContainsAny(name, "/\\\x00")
 }
 
-// BuiltinEntries returns the names and descriptions of reserved slash commands.
-func BuiltinEntries() []Entry {
-	return []Entry{
-		{Name: "new", Description: "Start a new session"},
-		{Name: "quit", Description: "Quit mu"},
-		{Name: "reload", Description: "Reload the session head"},
-		{Name: "model", Description: "Choose a model"},
-		{Name: "resume", Description: "Resume a session"},
-		{Name: "fold", Description: "Fold eligible session history"},
-		{Name: "fork", Description: "Fork before a user message"},
-		{Name: "stats", Description: "Show token usage and session statistics"},
-	}
-}
-
 func reserved(name string) bool {
-	for _, entry := range BuiltinEntries() {
-		if entry.Name == name {
-			return true
-		}
+	switch name {
+	case core.CommandNew, core.CommandQuit, core.CommandReload, core.CommandModel,
+		core.CommandResume, core.CommandFold, core.CommandFork, core.CommandStats:
+		return true
+	default:
+		return false
 	}
-	return false
 }
 
 func load(root *os.Root, name string) (discovered, error) {

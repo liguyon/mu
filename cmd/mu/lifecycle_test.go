@@ -650,7 +650,7 @@ func TestLifecycleRejectsActiveTurn(t *testing.T) {
 	for {
 		select {
 		case event := <-f.a.Events():
-			if state, ok := event.(agent.State); ok && state.Activity == "generating" {
+			if state, ok := event.(agent.State); ok && state.Phase == agent.ActivityGenerating {
 				outcome, err := f.a.New(t.Context())
 				checkLifecycleFailure(t, outcome, err, "busy")
 				outcome, err = f.a.Resume(t.Context(), "irrelevant")
