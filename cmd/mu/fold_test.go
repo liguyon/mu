@@ -54,7 +54,7 @@ func TestManualFoldModeSurvivesStartupAndResume(t *testing.T) {
 	t.Cleanup(router.Close)
 	setStartupConfig(t, router.URL, "fold_mode = \"manual\"\n")
 	workspace := t.TempDir()
-	fresh, _, _, err := startWithDiagnostics(t.Context(), workspace, io.Discard)
+	fresh, _, _, err := activateTestInteractive(t.Context(), workspace, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}

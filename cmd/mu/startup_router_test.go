@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/liguyon/mu/internal/tool"
+
 	"github.com/liguyon/mu/internal/agent"
 	"github.com/liguyon/mu/internal/core"
 	"github.com/liguyon/mu/internal/server"
@@ -296,7 +298,7 @@ func TestSessionOperationsKeepCanonicalModel(t *testing.T) {
 	}
 	setModel(fixtureModelID)
 	workspace := t.TempDir()
-	rt, err := startRuntime(t.Context(), workspace, io.Discard)
+	rt, err := activateTestRuntime(t.Context(), workspace, io.Discard, tool.AllSelection())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -373,7 +375,7 @@ func TestResumeRejectsInvalidModelIdentityOrWindow(t *testing.T) {
 	path := setStartupRequestConfig(t, url, "", window, nil)
 	putFile(t, path, fmt.Sprintf("server_url = %q\nmodel = %q\n", url, fixtureModelID))
 	workspace := t.TempDir()
-	rt, err := startRuntime(t.Context(), workspace, io.Discard)
+	rt, err := activateTestRuntime(t.Context(), workspace, io.Discard, tool.AllSelection())
 	if err != nil {
 		t.Fatal(err)
 	}

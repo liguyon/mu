@@ -137,7 +137,7 @@ func startSlashSkills(t *testing.T, userGuide bool) *slashSkillFixture {
 		root := filepath.Join(os.Getenv("HOME"), ".mu", "skills")
 		putStartupSkill(t, root, "guide", "---\ndescription: User description\n---\nUser guide $ARGUMENTS.\n")
 	}
-	a, info, skills, err := startWithDiagnostics(t.Context(), f.workspace, io.Discard)
+	a, info, skills, err := activateTestInteractive(t.Context(), f.workspace, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}

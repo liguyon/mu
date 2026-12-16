@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -12,6 +13,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/liguyon/mu/internal/agent"
+	"github.com/liguyon/mu/internal/core"
+	"github.com/liguyon/mu/internal/session"
 )
 
 const startupTestID = "org/model +?#&:Q4"
@@ -20,6 +23,7 @@ type startupTestAgent struct {
 	events <-chan agent.Event
 	inputs []agent.Input
 	reads  int
+	closes int
 }
 
 func (a *startupTestAgent) Events() <-chan agent.Event {
@@ -33,6 +37,10 @@ func (a *startupTestAgent) Submit(input agent.Input) error {
 }
 
 func (*startupTestAgent) Interrupt() {}
+func (a *startupTestAgent) Close() error {
+	a.closes++
+	return nil
+}
 
 func TestStartupPreservesDraftUntilExplicitSubmit(t *testing.T) {
 	t.Parallel()
@@ -59,7 +67,7 @@ func TestStartupPreservesDraftUntilExplicitSubmit(t *testing.T) {
 	if a.reads != 0 || activations != 0 || len(a.inputs) != 0 {
 		t.Fatal("startup touched the agent before activation")
 	}
-	eventRead := m.update(result)
+	eventRead := m.update(m.update(result)())
 	checkStartupView(t, m, "test-model", "diagnostic from the model check")
 	if eventRead == nil || a.reads != 1 || activations != 1 {
 		t.Fatal("startup did not activate and subscribe to the agent")
@@ -108,7 +116,7 @@ func TestStartupRetryDiscardsCanceledSuccess(t *testing.T) {
 		t.Fatal("late success activated a canceled session")
 	}
 	checkStartupView(t, m, "Checking model", startupTestID)
-	m.update(current())
+	m.update(m.update(current())())
 	if activations != 1 || attempts != 3 || string(m.input.text) != "keep me" {
 		t.Fatalf("activations = %d, attempts = %d, draft = %q", activations, attempts, m.input.text)
 	}
@@ -215,9 +223,9 @@ func (o *startupViewObserver) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func testPreparedStartup(a *startupTestAgent, activations *int) PreparedStartup {
 	return PreparedStartup{
 		Diagnostics: "diagnostic from the model check\n",
-		Activate: func(context.Context) (Agent, FooterInfo, SkillSource, error) {
+		Activate: func(context.Context) (StartupActivation, error) {
 			(*activations)++
-			return a, FooterInfo{Model: "test-model", Wq: 16384, PromptCap: 14000}, nil, nil
+			return StartupActivation{Agent: a, Info: FooterInfo{Model: "test-model", Wq: 16384, PromptCap: 14000}}, nil
 		},
 	}
 }
@@ -238,4 +246,148 @@ func firstStartupMessage(init tea.Cmd) tea.Msg {
 		return batch[0]()
 	}
 	return msg
+}
+
+func TestStartupCancelBlockedActivationAndRetry(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	started, release := make(chan struct{}), make(chan struct{})
+	abandoned := &startupTestAgent{}
+	accepted := &startupTestAgent{}
+	checks, published := 0, 0
+	m := newStartupModel(ctx, "", startupTestID, Startup{
+		WaitReady: func(context.Context, string) error { return nil },
+		Check: func(context.Context, string) (PreparedStartup, error) {
+			checks++
+			if checks == 1 {
+				return PreparedStartup{Activate: func(ctx context.Context) (StartupActivation, error) {
+					close(started)
+					<-ctx.Done()
+					<-release
+					return StartupActivation{Agent: abandoned, Accepted: func() { published++ }}, nil
+				}}, nil
+			}
+			return PreparedStartup{Activate: func(context.Context) (StartupActivation, error) {
+				return StartupActivation{Agent: accepted, Accepted: func() { published++ }}, nil
+			}}, nil
+		},
+	})
+	activate := m.update(m.update(m.update(beginStartup{})())())
+	result := make(chan tea.Msg, 1)
+	go func() { result <- activate() }()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("activation did not start")
+	}
+	m.update(tea.PasteMsg{Content: "draft during activation"})
+	m.update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
+	retry := m.update(tea.KeyPressMsg{Code: 'r', Mod: tea.ModCtrl})
+	m.update(m.update(m.update(retry())())())
+	close(release)
+	select {
+	case stale := <-result:
+		m.update(stale)
+	case <-ctx.Done():
+		t.Fatal("canceled activation did not finish")
+	}
+	if m.agent != accepted || published != 1 || abandoned.closes != 1 || accepted.closes != 0 || string(m.input.text) != "draft during activation" {
+		t.Fatalf("agent = %v, publications = %d, closes = %d / %d, draft = %q", m.agent, published, abandoned.closes, accepted.closes, m.input.text)
+	}
+}
+
+func TestStartupShutdownJoinsActivationAndReleasesWriter(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"queued", "running", "undelivered"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			workspace := t.TempDir()
+			started, release := make(chan struct{}), make(chan struct{})
+			var writer *session.Session
+			published := false
+			m := newStartupModel(ctx, workspace, startupTestID, Startup{
+				WaitReady: func(context.Context, string) error { return nil },
+				Check: func(context.Context, string) (PreparedStartup, error) {
+					return PreparedStartup{Activate: func(ctx context.Context) (StartupActivation, error) {
+						var err error
+						writer, err = session.Create(workspace)
+						if err != nil {
+							return StartupActivation{}, err
+						}
+						if err := writer.Append(&core.SessionStart{}); err != nil {
+							return StartupActivation{}, errors.Join(err, writer.Close())
+						}
+						close(started)
+						if mode == "running" {
+							<-ctx.Done()
+							<-release
+						}
+						return StartupActivation{Agent: &startupWriter{writer: writer}, Accepted: func() { published = true }}, nil
+					}}, nil
+				},
+			})
+			activate := m.update(m.update(m.update(beginStartup{})())())
+			attempt := m.startup.attempt
+			switch mode {
+			case "running":
+				go activate()
+				select {
+				case <-started:
+				case <-ctx.Done():
+					t.Fatal("activation did not start")
+				}
+			case "undelivered":
+				_ = activate()
+			}
+			done := make(chan error, 1)
+			go func() {
+				done <- runModel(m, cancel, tea.WithInput(strings.NewReader("/quit\r")), tea.WithOutput(io.Discard))
+			}()
+			if mode == "running" {
+				<-attempt.ctx.Done()
+				select {
+				case <-done:
+					close(release)
+					t.Fatal("shutdown returned while activation was blocked")
+				default:
+				}
+				close(release)
+			}
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			if m.agent != nil || published {
+				t.Fatal("abandoned activation was accepted")
+			}
+			if mode == "queued" {
+				if msg := activate(); msg != nil || writer != nil {
+					t.Fatal("queued activation touched storage after shutdown")
+				}
+				return
+			}
+			if writer == nil {
+				t.Fatal("activation did not create its writer")
+			}
+			resumed, err := session.OpenForResume(workspace, filepath.Base(writer.Directory()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resumed.Close()
+			if len(resumed.Events()) != 1 {
+				t.Fatal("shutdown removed the completed session record")
+			}
+		})
+	}
+}
+
+type startupWriter struct {
+	writer *session.Session
+	startupTestAgent
+}
+
+func (a *startupWriter) Close() error {
+	return a.writer.Close()
 }

@@ -230,7 +230,7 @@ func startStats(t *testing.T) *slashSkillFixture {
 	setStartupConfig(t, server.URL)
 	root := filepath.Join(f.workspace, ".mu", "skills")
 	putStartupSkill(t, root, "guide", "---\ndescription: Original\n---\nRead this guide.")
-	a, info, skills, err := startWithDiagnostics(t.Context(), f.workspace, io.Discard)
+	a, info, skills, err := activateTestInteractive(t.Context(), f.workspace, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}

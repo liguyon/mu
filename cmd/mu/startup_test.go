@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -14,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/liguyon/mu/internal/tool"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -32,7 +35,7 @@ func TestStartupWiresWorkspaceTurn(t *testing.T) {
 	workspace := t.TempDir()
 	putFile(t, filepath.Join(workspace, "AGENTS.md"), instruction+"\n")
 	putFile(t, filepath.Join(workspace, "sample.txt"), fileContent+"\n")
-	a, footer, _, err := start(t.Context(), workspace)
+	a, footer, _, err := activateTestInteractive(t.Context(), workspace, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +89,7 @@ func TestStartupWiresToolCallCap(t *testing.T) {
 	workspace := t.TempDir()
 	putFile(t, filepath.Join(workspace, "sample.txt"), "allowed read\n")
 	putFile(t, filepath.Join(workspace, "overflow.txt"), "overflow read\n")
-	a, _, _, err := start(t.Context(), workspace)
+	a, _, _, err := activateTestInteractive(t.Context(), workspace, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +160,7 @@ func TestStartupReportsMinimumRawWindowForDefaultCeiling(t *testing.T) {
 	workspace := t.TempDir()
 	server, requests := serveStartupRequests(t, workspace, 16_384, http.StatusOK, probeReasoningSSE+probeFinish)
 	setStartupRequestConfig(t, server.URL, "budget", config.DefaultCeiling, nil)
-	a, _, _, err := startWithDiagnostics(t.Context(), workspace, io.Discard)
+	a, _, _, err := activateTestInteractive(t.Context(), workspace, io.Discard)
 	if a != nil || err == nil || !strings.Contains(err.Error(), "18724") {
 		t.Fatalf("startup agent = %t, error = %v; want minimum raw window 18724", a != nil, err)
 	}
@@ -334,7 +337,7 @@ func checkStartupFailure(t *testing.T, url string, fragments ...string) {
 	t.Helper()
 	setStartupConfig(t, url)
 	workspace := t.TempDir()
-	a, _, _, err := start(t.Context(), workspace)
+	a, _, _, err := activateTestInteractive(t.Context(), workspace, io.Discard)
 	if err == nil || a != nil {
 		t.Fatalf("start() = (%v, %v), want an error and no agent", a, err)
 	}
@@ -383,7 +386,7 @@ func TestStartRuntimeTurn(t *testing.T) {
 	setStartupConfig(t, server.URL)
 	workspace := t.TempDir()
 	var diagnostics bytes.Buffer
-	a, _, _, err := startWithDiagnostics(t.Context(), workspace, &diagnostics)
+	a, _, _, err := activateTestInteractive(t.Context(), workspace, &diagnostics)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -473,4 +476,36 @@ func TestSessionExitReportWriteFailure(t *testing.T) {
 	if !errors.Is(err, io.ErrClosedPipe) || !errors.Is(err, uiErr) {
 		t.Fatalf("exit error = %v, want both UI and stderr errors", err)
 	}
+}
+
+func activateTestInteractive(ctx context.Context, workspace string, diagnostics io.Writer) (*agent.Agent, ui.FooterInfo, ui.SkillSource, error) {
+	rt, err := activateTestRuntime(ctx, workspace, diagnostics, tool.AllSelection())
+	if err != nil {
+		return nil, ui.FooterInfo{}, nil, err
+	}
+	return rt.agent, runtimeFooter(rt), rt.resolver, nil
+}
+
+func activateTestRuntime(ctx context.Context, workspace string, diagnostics io.Writer, selection tool.Selection) (*startupRuntime, error) {
+	target, err := discoverStartupTarget(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	if readyErr := target.client.WaitReady(ctx); readyErr != nil {
+		return nil, readyErr
+	}
+	var active *startupRuntime
+	prepared, err := prepareInteractive(ctx, target, workspace, selection.CatalogOrder(), func(rt *startupRuntime) { active = rt })
+	if _, writeErr := io.WriteString(diagnostics, prepared.Diagnostics); writeErr != nil {
+		return nil, errors.Join(err, writeErr)
+	}
+	if err != nil {
+		return nil, err
+	}
+	activated, err := prepared.Activate(ctx)
+	if err != nil {
+		return nil, err
+	}
+	activated.Accepted()
+	return active, nil
 }

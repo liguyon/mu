@@ -135,13 +135,15 @@ func prepareInteractive(ctx context.Context, target startupTarget, workspace str
 	if err != nil {
 		return prepared, err
 	}
-	prepared.Activate = func(ctx context.Context) (ui.Agent, ui.FooterInfo, ui.SkillSource, error) {
+	prepared.Activate = func(ctx context.Context) (ui.StartupActivation, error) {
 		rt, err := activateRuntime(ctx, workspace, resolver, build)
 		if err != nil {
-			return nil, ui.FooterInfo{}, nil, err
+			return ui.StartupActivation{}, err
 		}
-		activated(rt)
-		return rt.agent, runtimeFooter(rt), rt.resolver, nil
+		return ui.StartupActivation{
+			Agent: rt.agent, Info: runtimeFooter(rt), Skills: rt.resolver,
+			Accepted: func() { activated(rt) },
+		}, nil
 	}
 	return prepared, nil
 }
@@ -211,22 +213,6 @@ func groupCount(count int) string {
 		digits = digits[:i] + "," + digits[i:]
 	}
 	return digits
-}
-
-func start(ctx context.Context, workspace string) (*agent.Agent, ui.FooterInfo, ui.SkillSource, error) {
-	return startWithDiagnostics(ctx, workspace, os.Stderr)
-}
-
-func startWithDiagnostics(ctx context.Context, workspace string, diagnostics io.Writer) (*agent.Agent, ui.FooterInfo, ui.SkillSource, error) {
-	return startWithSelection(ctx, workspace, diagnostics, tool.AllSelection())
-}
-
-func startWithSelection(ctx context.Context, workspace string, diagnostics io.Writer, selection tool.Selection) (*agent.Agent, ui.FooterInfo, ui.SkillSource, error) {
-	rt, err := startRuntimeWithSelection(ctx, workspace, diagnostics, selection)
-	if err != nil {
-		return nil, ui.FooterInfo{}, nil, err
-	}
-	return rt.agent, runtimeFooter(rt), rt.resolver, nil
 }
 
 func runtimeFooter(rt *startupRuntime) ui.FooterInfo {
