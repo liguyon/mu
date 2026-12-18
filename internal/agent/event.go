@@ -121,7 +121,9 @@ const (
 // ApprovalRequirement describes the prepared call that stopped a delegated turn.
 type ApprovalRequirement struct {
 	Call        core.ToolCall
+	ID          string
 	Explanation string
+	Tools       []string
 }
 
 // TurnAnswer contains the terminal completion text and whether it hit the output limit.

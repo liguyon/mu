@@ -75,7 +75,7 @@ func newAdmissionAgent(t *testing.T, model *admissionModel) (*Agent, *session.Se
 		t.Fatal(err)
 	}
 	runner := tool.New(root, log)
-	start := &core.SessionStart{Model: admissionModelID, W: 32768, Wq: admissionWindow}
+	start := &core.SessionStart{FormatVersion: core.SessionFormatVersion, Model: admissionModelID, W: 32768, Wq: admissionWindow}
 	start.RequestSettings = &core.RequestSettings{Params: core.Params{ReasoningBudget: new(512), Slot: 7}, MaxTokens: 128}
 	if err := log.Append(start); err != nil {
 		t.Fatal(err)

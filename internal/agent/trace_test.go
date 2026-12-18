@@ -29,7 +29,9 @@ func checkFoldWarningRecovery(t *testing.T, entry string) {
 	model := traceTestModel{}
 	options := Options{Budget: ctxmgr.NewBudget(window)}
 	store := traceTestStore{workspace: t.TempDir()}
-	start := func() *core.SessionStart { return &core.SessionStart{Model: "model", Wq: window} }
+	start := func() *core.SessionStart {
+		return &core.SessionStart{FormatVersion: core.SessionFormatVersion, Model: "model", Wq: window}
+	}
 	lifecycle := Lifecycle{
 		Store: store,
 		Bind:  func(tool.Selection) (Tools, []core.ToolSchema, error) { return nil, nil, nil },

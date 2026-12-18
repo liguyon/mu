@@ -40,6 +40,9 @@ func (a *Agent) Fold(parent context.Context) (FoldReport, error) {
 	defer finish()
 
 	events := a.log.Events()
+	if historyErr := checkActiveHistory(events); historyErr != nil {
+		return FoldReport{}, historyErr
+	}
 	req := ctxmgr.Compile(events)
 	a.applyActiveDefaults(&req, events)
 	pieces, err := a.countRequest(ctx, req)

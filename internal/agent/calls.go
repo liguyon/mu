@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"encoding/json/jsontext"
 	"fmt"
 	"strconv"
 	"strings"
@@ -26,24 +25,14 @@ type callResult struct {
 	event  ToolDone
 }
 
-type toolCallKey struct {
-	name      string
-	arguments string
-}
-
 type toolLoop struct {
-	recent    []toolCallKey
+	recent    []core.ApprovalCallKey
 	corrected bool
 }
 
 func (l *toolLoop) repetition(call core.ToolCall) string {
-	key := toolCallKey{name: call.Name, arguments: call.Arguments}
-	args := jsontext.Value(call.Arguments)
-	if err := args.Format(jsontext.ReorderRawObjects(true)); err == nil {
-		key.arguments = string(args)
-	}
-
-	const windowSize = 4
+	key := core.ApprovalKey(call)
+	const windowSize = core.ApprovalRepetitionWindow
 	if len(l.recent) == windowSize {
 		copy(l.recent, l.recent[1:])
 		l.recent = l.recent[:windowSize-1]
@@ -83,7 +72,7 @@ func (a *Agent) prepareCalls(raw []core.ToolCall) []preparedCall {
 	return calls
 }
 
-func (a *Agent) processCalls(ctx context.Context, calls []preparedCall, state *turnState) turnStop {
+func (a *Agent) processCalls(ctx context.Context, calls []preparedCall, state *turnState, assistantIndex int) turnStop {
 	// Only corrections from earlier responses have been visible to the model.
 	correctionSent := state.toolLoop.corrected
 	for i, call := range calls {
@@ -91,17 +80,20 @@ func (a *Agent) processCalls(ctx context.Context, calls []preparedCall, state *t
 			return a.finishPending(calls[i:], stop)
 		}
 		result, cut, stop := a.processCall(ctx, call, state, correctionSent)
+		if stop.reason == ApprovalRequired {
+			stop = a.pauseForApproval(stop, call.call, state, assistantIndex, i)
+			if stop.reason == ApprovalRequired {
+				return stop
+			}
+		}
 		if stop.reason != "" {
 			return a.finishPending(calls[i:], stop)
 		}
 		if stop := a.recordResult(&result.record, result.event); stop.reason != "" {
 			return a.finishPending(calls[i:], stop)
 		}
-		if cut != "" {
-			if err := a.recordNotice("cut", cut, &core.TraceNotice{Type: core.TraceToolResultCut, CallID: call.call.ID, RetainedTokens: result.event.RetainedTokens}); err != nil {
-				stop := failed(PersistenceError, fmt.Errorf("append tool cut trace for %q: %w", call.call.ID, err))
-				return a.finishPending(calls[i+1:], stop)
-			}
+		if stop := a.recordToolCut(call.call.ID, cut, result.event); stop.reason != "" {
+			return a.finishPending(calls[i+1:], stop)
 		}
 	}
 	return turnStop{}
@@ -132,11 +124,7 @@ func (a *Agent) processCall(ctx context.Context, prepared preparedCall, state *t
 		if ctx.Err() != nil {
 			return callResult{}, "", turnStop{reason: UserInterrupt}
 		}
-		return callResult{}, "", turnStop{
-			reason:   ApprovalRequired,
-			detail:   approvalExplanation,
-			approval: &ApprovalRequirement{Call: call, Explanation: approvalExplanation},
-		}
+		return callResult{}, "", turnStop{reason: ApprovalRequired, detail: approvalExplanation}
 	}
 	if verdict == policy.Prompt {
 		answer, message, stop := a.approve(ctx, call)
@@ -144,21 +132,41 @@ func (a *Agent) processCall(ctx context.Context, prepared preparedCall, state *t
 			return callResult{}, "", stop
 		}
 		if message != "" {
-			result, cut, stop := a.prepareOutput(ctx, call.ID, core.ToolOutput{
-				Kind: core.ToolOutputOther, Raw: message, Summary: message, IsError: true,
-			}, false)
-			if !answer.Allow {
-				result.event.Outcome = core.ToolDenied
-				result.event.DenialReason = answer.Reason
-			}
-			return result, cut, stop
+			return a.rejectedOutput(ctx, call.ID, answer, message)
 		}
+	} else if verdict != policy.Allow {
+		return a.rejectedOutput(ctx, call.ID, Answer{}, policyProhibition)
 	}
+	return a.executeCall(ctx, call)
+}
+
+func (a *Agent) executeCall(ctx context.Context, call core.ToolCall) (callResult, string, turnStop) {
 	a.events <- State{Phase: ActivityRunningTool, ToolName: call.Name}
 	if ctx.Err() != nil {
 		return callResult{}, "", turnStop{reason: UserInterrupt}
 	}
 	return a.prepareOutput(ctx, call.ID, a.tools.Run(ctx, call), true)
+}
+
+const policyProhibition = "The current workspace policy prohibits this tool call."
+
+func denialMessage(reason string) string {
+	message := "The user denied this tool call. Ask the user how to proceed."
+	if reason != "" {
+		message += "\nUser's reason: " + reason
+	}
+	return message
+}
+
+func (a *Agent) rejectedOutput(ctx context.Context, id string, answer Answer, message string) (callResult, string, turnStop) {
+	result, cut, stop := a.prepareOutput(ctx, id, core.ToolOutput{
+		Kind: core.ToolOutputOther, Raw: message, Summary: message, IsError: true,
+	}, false)
+	if !answer.Allow {
+		result.event.Outcome = core.ToolDenied
+		result.event.DenialReason = answer.Reason
+	}
+	return result, cut, stop
 }
 
 func (a *Agent) approve(ctx context.Context, call core.ToolCall) (Answer, string, turnStop) {
@@ -172,10 +180,7 @@ func (a *Agent) approve(ctx context.Context, call core.ToolCall) (Answer, string
 	var message string
 	switch {
 	case !answer.Allow:
-		message = "The user denied this tool call. Ask the user how to proceed."
-		if answer.Reason != "" {
-			message += "\nUser's reason: " + answer.Reason
-		}
+		message = denialMessage(answer.Reason)
 	case answer.AllowAlways:
 		if !canSave {
 			message = "Permanent approval is unavailable for this call. Request allow once."
@@ -298,10 +303,6 @@ func (a *Agent) finishPending(calls []preparedCall, stop turnStop) turnStop {
 	if stop.reason == ToolLoop {
 		firstMessage = stop.detail
 	}
-	if stop.reason == ApprovalRequired {
-		firstMessage = "Tool call was not executed: the current workspace policy requires approval for this tool call."
-		message = "Tool call was not executed because an earlier call required approval."
-	}
 	for i, prepared := range calls {
 		resultMessage := message
 		if i == 0 {
@@ -321,6 +322,15 @@ func (a *Agent) finishPending(calls []preparedCall, stop turnStop) turnStop {
 		}
 	}
 	return stop
+}
+
+func (a *Agent) recordToolCut(id, cut string, event ToolDone) turnStop {
+	if cut != "" {
+		if err := a.recordNotice("cut", cut, &core.TraceNotice{Type: core.TraceToolResultCut, CallID: id, RetainedTokens: event.RetainedTokens}); err != nil {
+			return failed(PersistenceError, fmt.Errorf("append tool cut trace for %q: %w", id, err))
+		}
+	}
+	return turnStop{}
 }
 
 func (a *Agent) announceCall(prepared preparedCall) turnStop {

@@ -119,6 +119,15 @@ func AllSelection() Selection {
 	return Selection{entries: catalog}
 }
 
+// Names returns the enabled tools in selection order.
+func (s Selection) Names() []string {
+	names := make([]string, len(s.entries))
+	for i, entry := range s.entries {
+		names[i] = entry.schema.name
+	}
+	return names
+}
+
 // CatalogOrder returns the same tools ordered for a fresh head.
 func (s Selection) CatalogOrder() Selection {
 	entries := slices.Clone(s.entries)

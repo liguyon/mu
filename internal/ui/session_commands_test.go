@@ -209,7 +209,7 @@ func TestForkPicker(t *testing.T) {
 	t.Parallel()
 	d, a := openSessionUI(t)
 	a.current.Events = []core.Event{
-		&core.SessionStart{},
+		&core.SessionStart{FormatVersion: core.SessionFormatVersion},
 		&core.User{Text: "duplicate"},
 		&core.Assistant{Content: "answer"},
 		(*core.User)(nil),
@@ -448,7 +448,7 @@ func (a *sessionUIAgent) Resume(ctx context.Context, id string) (agent.SessionOu
 	}
 	if a.confirm(ctx, id, "Resume") {
 		a.current = agent.SessionView{ID: id, Model: "resumed-model", Wq: 24576, ToolNames: []string{"glob", "read"}, Events: []core.Event{
-			&core.SessionStart{Model: "saved-model", W: 32768, Wq: 24576, Ceiling: 24576},
+			&core.SessionStart{FormatVersion: core.SessionFormatVersion, Model: "saved-model", W: 32768, Wq: 24576, Ceiling: 24576},
 			&core.User{Text: "saved user message"},
 			&core.Assistant{Content: "saved assistant reply", ToolCalls: []core.ToolCall{
 				{ID: "saved-call", Name: "read", Arguments: `{"path":"note.txt"}`},

@@ -317,7 +317,7 @@ func TestStartupShutdownJoinsActivationAndReleasesWriter(t *testing.T) {
 						if err != nil {
 							return StartupActivation{}, err
 						}
-						if err := writer.Append(&core.SessionStart{}); err != nil {
+						if err := writer.Append(&core.SessionStart{FormatVersion: core.SessionFormatVersion}); err != nil {
 							return StartupActivation{}, errors.Join(err, writer.Close())
 						}
 						close(started)

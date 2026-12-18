@@ -10,6 +10,7 @@ import (
 	"github.com/liguyon/mu/internal/core"
 	"github.com/liguyon/mu/internal/ctxmgr"
 	"github.com/liguyon/mu/internal/policy"
+	"github.com/liguyon/mu/internal/session"
 	"github.com/liguyon/mu/internal/tool"
 )
 
@@ -96,6 +97,7 @@ type Lifecycle struct {
 	Rebuild     func(context.Context, string, core.HeadSnapshot, tool.Selection) (LifecycleBuild, error)
 	Bind        func(tool.Selection) (Tools, []core.ToolSchema, error)
 	Probe       LifecycleProbe
+	MeasureHead func(context.Context, Model, core.HeadSnapshot) (core.HeadSnapshot, error)
 	SkillBodies func() ([]SkillBody, error)
 	Activate    func(SessionHandle)
 }
@@ -245,22 +247,28 @@ func (a *Agent) commitFreshSession(ctx context.Context, store SessionStore, acti
 
 // Resume prepares a workspace session and waits for cache cost confirmation.
 func (a *Agent) Resume(parent context.Context, id string) (SessionOutcome, error) {
-	return a.resume(parent, id, true)
+	return a.resume(parent, id, true, ResumeIntent{})
 }
 
 // StartResumed activates an existing session using the supplied ID as authorization.
 func StartResumed(ctx context.Context, id string, lifecycle Lifecycle, policy policy.Approval, options Options) (*Agent, error) {
+	return StartResumedWithIntent(ctx, id, lifecycle, policy, options, ResumeIntent{})
+}
+
+// StartResumedWithIntent activates a session for a task or starts a delegated
+// continuation after the requested approval decision has been committed.
+func StartResumedWithIntent(ctx context.Context, id string, lifecycle Lifecycle, policy policy.Approval, options Options, intent ResumeIntent) (*Agent, error) {
 	a := newAgent(nil, policy, options)
 	a.lifecycle = lifecycle
 	a.statsSkillBodies = lifecycle.SkillBodies
-	if _, err := a.resume(ctx, id, false); err != nil {
+	if _, err := a.resume(ctx, id, false, intent); err != nil {
 		return nil, err
 	}
 	return a, nil
 }
 
 //nolint:gocognit,cyclop // The ordered validation and commit steps are part of the lifecycle boundary.
-func (a *Agent) resume(parent context.Context, id string, confirm bool) (_ SessionOutcome, result error) {
+func (a *Agent) resume(parent context.Context, id string, confirm bool, intent ResumeIntent) (_ SessionOutcome, result error) {
 	ctx, finish, err := a.beginLifecycle(parent)
 	if err != nil {
 		return SessionOutcome{}, err
@@ -278,10 +286,27 @@ func (a *Agent) resume(parent context.Context, id string, confirm bool) (_ Sessi
 	keep := false
 	defer func() {
 		if !keep {
-			result = errors.Join(result, target.Close())
+			if closeErr := target.Close(); closeErr != nil {
+				result = errors.Join(result, fmt.Errorf("%w: %w", ErrSessionClose, closeErr))
+			}
+		}
+		if result != nil {
+			result = &OpenedSessionError{ID: target.ID(), Err: result}
 		}
 	}()
-	recorded, err := prepareRecordedSession(target.Events(), l.Bind)
+	events := target.Events()
+	pending, err := session.ReadApproval(target.ID(), events)
+	if err != nil {
+		return SessionOutcome{}, err
+	}
+	if intentErr := intent.validate(pending); intentErr != nil {
+		return SessionOutcome{}, intentErr
+	}
+	head, err := narrowedResumeHead(events, intent.Selection, pending, intent.Mode)
+	if err != nil {
+		return SessionOutcome{}, err
+	}
+	recorded, err := prepareRecordedSession(events, head, l.Bind, pending != nil)
 	if err != nil {
 		return SessionOutcome{}, err
 	}
@@ -290,46 +315,76 @@ func (a *Agent) resume(parent context.Context, id string, confirm bool) (_ Sessi
 	if err != nil {
 		return SessionOutcome{}, err
 	}
+	if model == nil {
+		return SessionOutcome{}, errors.New("resume model is unavailable")
+	}
 	if ctx.Err() != nil {
 		return SessionOutcome{}, ctx.Err()
 	}
 	if windowErr := validateSessionWindow(serverWindow, recorded.wq, recorded.request.Params.ReasoningBudget); windowErr != nil {
 		return SessionOutcome{}, fmt.Errorf("validate resume window for model %q: %w", modelID, windowErr)
 	}
-	estimateCtx, cancelEstimate := context.WithTimeout(ctx, 30*time.Second)
-	estimate, err := a.estimate(estimateCtx, modelID, model, nil, recorded.request)
-	cancelEstimate()
+	head, err = measureResumeHead(ctx, model, l, head)
 	if err != nil {
-		return SessionOutcome{}, fmt.Errorf("estimate resume prefill for model %q: %w", modelID, err)
-	}
-	message := estimateMessage("Resume", estimate)
-	if confirm && !awaitConfirm(ctx, a.events, message) {
-		return SessionOutcome{}, ctx.Err()
-	}
-	if ctx.Err() != nil {
-		return SessionOutcome{}, ctx.Err()
-	}
-	if !confirm {
-		message = fmt.Sprintf("Activated session by ID · %d prefill tokens", estimate.Tokens)
-	}
-	for i := range recorded.results {
-		if err := target.Append(&recorded.results[i]); err != nil {
-			return SessionOutcome{}, err
-		}
-	}
-	if err := target.Append(&core.Trace{Kind: "resume", Text: message}); err != nil {
 		return SessionOutcome{}, err
 	}
 	a.mu.Lock()
 	options := a.options
 	a.mu.Unlock()
-	a.activate(target, recorded.build(options, model, modelAlias, quant), recorded.wq)
+	build := recorded.build(options, model, modelAlias, quant)
+	if pending != nil {
+		if build.Runner == nil || a.policy == nil {
+			return SessionOutcome{}, errors.New("delegated continuation services are unavailable")
+		}
+		decision := core.ApprovalDecision{ID: pending.Stop.ID, Allow: intent.Mode == ResumeApprove, Reason: intent.Reason}
+		if commitErr := commitApprovalDecision(ctx, target, recorded, build, head, decision); commitErr != nil {
+			return SessionOutcome{}, commitErr
+		}
+		a.activate(target, build, recorded.wq)
+		keep = true
+		a.startDelegatedContinuation(parent, pending, decision)
+		return SessionOutcome{Committed: true}, nil
+	}
+	committed, err := a.commitOrdinaryResume(ctx, target, recorded, build, head, confirm)
+	if !committed {
+		return SessionOutcome{}, err
+	}
 	keep = true
 	outcome := SessionOutcome{Committed: true, View: a.CurrentSession()}
 	if active != nil && active.ID() != id {
 		return outcome, active.Close()
 	}
 	return outcome, nil
+}
+
+func (a *Agent) commitOrdinaryResume(ctx context.Context, target SessionHandle, recorded recordedSession, build LifecycleBuild, head *core.HeadSnapshot, confirm bool) (bool, error) {
+	modelID := recorded.start.Model
+	estimateCtx, cancelEstimate := context.WithTimeout(ctx, 30*time.Second)
+	estimate, err := a.estimate(estimateCtx, modelID, build.Model, nil, recorded.request)
+	cancelEstimate()
+	if err != nil {
+		return false, fmt.Errorf("estimate resume prefill for model %q: %w", modelID, err)
+	}
+	message := estimateMessage("Resume", estimate)
+	if confirm && !awaitConfirm(ctx, a.events, message) {
+		return false, ctx.Err()
+	}
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	if !confirm {
+		message = fmt.Sprintf("Activated session by ID · %d prefill tokens", estimate.Tokens)
+	}
+	for i := range recorded.results {
+		if err := target.Append(&recorded.results[i]); err != nil {
+			return false, err
+		}
+	}
+	if err := target.Append(&core.Trace{Kind: "resume", Text: message, Head: head}); err != nil {
+		return false, err
+	}
+	a.activate(target, build, recorded.wq)
+	return true, nil
 }
 
 // Fork activates a copy of the active session before the selected user event.
@@ -353,7 +408,7 @@ func (a *Agent) Fork(parent context.Context, sourceID string, eventIndex int) (S
 	if err != nil {
 		return SessionOutcome{}, err
 	}
-	recorded, err := prepareRecordedSession(events[:eventIndex], l.Bind)
+	recorded, err := prepareRecordedSession(events[:eventIndex], nil, l.Bind, false)
 	if err != nil {
 		return SessionOutcome{}, err
 	}
@@ -402,7 +457,7 @@ type recordedSession struct {
 	wq      int
 }
 
-func prepareRecordedSession(events []core.Event, bind func(tool.Selection) (Tools, []core.ToolSchema, error)) (recordedSession, error) {
+func prepareRecordedSession(events []core.Event, head *core.HeadSnapshot, bind func(tool.Selection) (Tools, []core.ToolSchema, error), deciding bool) (recordedSession, error) {
 	start, ok := firstStart(events)
 	if !ok {
 		return recordedSession{}, errors.New("session has no start record")
@@ -411,7 +466,16 @@ func prepareRecordedSession(events []core.Event, bind func(tool.Selection) (Tool
 		return recordedSession{}, errors.New("session has no recorded model ID")
 	}
 	wq := recordedWq(events, start)
-	request, results := prepareResume(events)
+	var request core.Request
+	var results []core.ToolResult
+	if deciding {
+		request = ctxmgr.Compile(sessionHeadEvents(events, head))
+	} else {
+		request, results = prepareResume(events)
+		if head != nil {
+			request.Tools = head.ToolSchemas
+		}
+	}
 	selection, err := selectionForSchemas(request.Tools)
 	if err != nil {
 		return recordedSession{}, err
@@ -486,14 +550,17 @@ func (a *Agent) Reload(parent context.Context) (SessionOutcome, error) {
 	}
 	defer finish()
 	l := a.lifecycleConfig()
-	if l.Build == nil {
-		return SessionOutcome{}, errors.New("session lifecycle is unavailable")
-	}
 	active, modelID := a.snapshotState()
 	if active == nil {
 		return SessionOutcome{}, errors.New("active session is unavailable")
 	}
 	events := active.Events()
+	if pendingErr := checkActiveHistory(events); pendingErr != nil {
+		return SessionOutcome{}, pendingErr
+	}
+	if l.Build == nil {
+		return SessionOutcome{}, errors.New("session lifecycle is unavailable")
+	}
 	previous := ctxmgr.Compile(events)
 	selection, err := selectionForSchemas(previous.Tools)
 	if err != nil {
@@ -610,6 +677,9 @@ func (a *Agent) Close() error {
 // FinalSession returns the session and its estimated resume cost after Close completes.
 func (a *Agent) FinalSession() (SessionView, *PrefillEstimate) {
 	view := a.CurrentSession()
+	if unavailableWhilePending(view.Events) != nil {
+		return view, nil
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	req, _ := prepareResume(view.Events)
@@ -743,31 +813,69 @@ func recordedWq(events []core.Event, start *core.SessionStart) int {
 }
 
 func pendingInterruptResults(events []core.Event) []core.ToolResult {
-	const message = "interrupted before completion; the command may or may not have run"
 	var pending []core.ToolResult
 	for i, event := range events {
-		assistant, ok := event.(*core.Assistant)
-		if !ok || assistant == nil {
-			continue
-		}
-		calls := map[string]bool{}
-		for _, call := range assistant.ToolCalls {
-			calls[call.ID] = true
-		}
-		for _, later := range events[i+1:] {
-			if _, next := later.(*core.Assistant); next {
-				break
-			}
-			if result, ok := later.(*core.ToolResult); ok && result != nil {
-				delete(calls, result.CallID)
-			}
-		}
-		for _, call := range assistant.ToolCalls {
-			if calls[call.ID] {
-				pending = append(pending, core.ToolResult{CallID: call.ID, Text: message, Summary: message, IsError: true, Outcome: core.ToolFailed})
-				delete(calls, call.ID)
-			}
+		if assistant, ok := event.(*core.Assistant); ok && assistant != nil && len(assistant.ToolCalls) != 0 {
+			pending = append(pending, interruptedBatch(assistant.ToolCalls, events[i+1:])...)
 		}
 	}
 	return pending
+}
+
+func interruptedBatch(calls []core.ToolCall, events []core.Event) []core.ToolResult {
+	const message = "interrupted before completion; the command may or may not have run"
+	answered, pause, decision := interruptedBatchState(events, len(calls))
+	var pending []core.ToolResult
+	for index, call := range calls {
+		if answered[call.ID] {
+			continue
+		}
+		result := failedToolResult(call.ID, message)
+		if decision != nil && index >= pause.CallIndex {
+			result = interruptedApprovalResult(call.ID, decision, index > pause.CallIndex)
+		}
+		pending = append(pending, result)
+		answered[call.ID] = true
+	}
+	return pending
+}
+
+func interruptedBatchState(events []core.Event, callCount int) (map[string]bool, *core.ApprovalStop, *core.ApprovalDecision) {
+	answered := make(map[string]bool, callCount)
+	var pause *core.ApprovalStop
+	var decision *core.ApprovalDecision
+scan:
+	for _, event := range events {
+		switch record := event.(type) {
+		case *core.Assistant:
+			break scan
+		case *core.ToolResult:
+			if record != nil {
+				answered[record.CallID] = true
+			}
+		case *core.Trace:
+			if record != nil && record.Approval != nil {
+				pause = record.Approval
+			}
+			if record != nil && record.Decision != nil && pause != nil && record.Decision.ID == pause.ID {
+				decision = record.Decision
+			}
+		}
+	}
+	return answered, pause, decision
+}
+
+func interruptedApprovalResult(id string, decision *core.ApprovalDecision, skipped bool) core.ToolResult {
+	switch {
+	case skipped:
+		return skippedAfterApproval(id)
+	case decision.Allow:
+		const uncertain = "The approved call was interrupted and may or may not have run. Ask the user to inspect its side effects before requesting more work."
+		return failedToolResult(id, uncertain)
+	default:
+		result := failedToolResult(id, denialMessage(decision.Reason))
+		result.Outcome = core.ToolDenied
+		result.DenialReason = decision.Reason
+		return result
+	}
 }

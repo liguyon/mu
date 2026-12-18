@@ -104,7 +104,7 @@ func checkForkRecordedContext(t *testing.T, schemas []core.ToolSchema) {
 	done, pending := readCall("done"), writeCall()
 	const cutoff = 7
 	source := &forkLog{id: "source", events: []core.Event{
-		&core.SessionStart{Model: "org/model", Wq: 12000},
+		&core.SessionStart{FormatVersion: core.SessionFormatVersion, Model: "org/model", Wq: 12000},
 		&core.User{Text: "first request"},
 		&core.Assistant{ToolCalls: []core.ToolCall{done, pending}},
 		&core.ToolResult{CallID: done.ID, Text: "unfolded result"},
@@ -230,7 +230,7 @@ func TestForkLifecycleBoundaries(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			source := &forkLog{id: "source", events: []core.Event{
-				&core.SessionStart{Model: "org/model", Wq: 16000}, &core.User{Text: "request"},
+				&core.SessionStart{FormatVersion: core.SessionFormatVersion, Model: "org/model", Wq: 16000}, &core.User{Text: "request"},
 			}}
 			if tc.name == "source close failure" {
 				source.closeErr = errors.New(tc.wantError)

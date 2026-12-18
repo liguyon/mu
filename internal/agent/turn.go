@@ -9,11 +9,12 @@ import (
 	"github.com/liguyon/mu/internal/config"
 	"github.com/liguyon/mu/internal/core"
 	"github.com/liguyon/mu/internal/ctxmgr"
+	"github.com/liguyon/mu/internal/session"
 )
 
 type turnStop struct {
 	answer   *TurnAnswer
-	approval *ApprovalRequirement
+	approval *session.PendingApproval
 	reason   StopReason
 	detail   string
 }
@@ -21,6 +22,7 @@ type turnStop struct {
 type turnState struct {
 	toolLoop     toolLoop
 	timings      turnTimings
+	iterations   int
 	retriedEmpty bool
 	cutToolCalls bool
 	delegated    bool
@@ -44,17 +46,21 @@ func modelFailure(ctx context.Context, reason StopReason, err error) turnStop {
 	return failed(reason, err)
 }
 
-func (a *Agent) run(ctx context.Context, input Input, delegated bool, previous <-chan struct{}, notified chan<- struct{}) {
+func (a *Agent) run(ctx context.Context, turn func(context.Context) turnStop, previous <-chan struct{}, notified chan<- struct{}) {
 	if previous != nil {
 		<-previous
 	}
-	stop := a.turn(ctx, input, delegated)
+	stop := turn(ctx)
 	trace := Trace{Kind: "stop", Text: stop.text()}
 	if stop.reason == ModelFinished {
 		trace.Notice = &core.TraceNotice{Type: core.TraceModelFinished}
 	}
+	if stop.approval != nil {
+		trace.Approval = &stop.approval.Stop
+	}
 	if err := a.log.Append((*core.Trace)(&trace)); err != nil {
 		trace.Notice = nil
+		trace.Approval = nil
 		stop = failed(PersistenceError, fmt.Errorf("append stop trace: %w", err))
 		trace.Text += ". " + stop.text()
 	}
@@ -66,7 +72,7 @@ func (a *Agent) run(ctx context.Context, input Input, delegated bool, previous <
 	a.cancel = nil
 	a.mu.Unlock()
 	// A submission during this handoff waits for Done before it can emit events.
-	a.events <- Done{Reason: stop.reason, Answer: stop.answer, Approval: stop.approval}
+	a.events <- Done{Reason: stop.reason, Answer: stop.answer, Approval: approvalRequirement(stop.approval)}
 	close(notified)
 }
 
@@ -74,9 +80,13 @@ func (a *Agent) turn(ctx context.Context, input Input, delegated bool) turnStop 
 	if stop := a.recordInput(ctx, input); stop.reason != "" {
 		return stop
 	}
-	state := turnState{delegated: delegated}
-	for range a.options.IterationCap {
-		if stop := a.iterate(ctx, &state); stop.reason != "" {
+	return a.continueTurn(ctx, &turnState{delegated: delegated})
+}
+
+func (a *Agent) continueTurn(ctx context.Context, state *turnState) turnStop {
+	for state.iterations < a.options.IterationCap {
+		state.iterations++
+		if stop := a.iterate(ctx, state); stop.reason != "" {
 			return stop
 		}
 	}
@@ -194,10 +204,14 @@ func (a *Agent) handleCompletion(ctx context.Context, completion core.Completion
 	for _, prepared := range calls {
 		assistant.ToolCalls = append(assistant.ToolCalls, prepared.call)
 	}
+	assistantIndex := -1
+	if state.delegated && len(calls) != 0 {
+		assistantIndex = len(a.log.Events())
+	}
 	if err := a.log.Append(assistant); err != nil {
 		return failed(PersistenceError, fmt.Errorf("append assistant: %w", err))
 	}
-	if stop := a.processCalls(ctx, calls, state); stop.reason != "" {
+	if stop := a.processCalls(ctx, calls, state, assistantIndex); stop.reason != "" {
 		return stop
 	}
 	if ctx.Err() != nil {

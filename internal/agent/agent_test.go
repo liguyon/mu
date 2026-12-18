@@ -94,6 +94,16 @@ type fixture struct {
 
 func newFixture(t *testing.T, model agent.Model, iterationCap int) fixture {
 	t.Helper()
+	return newFixtureWithSchemaRecord(t, model, iterationCap, false)
+}
+
+func newApprovalFixture(t *testing.T, model agent.Model, iterationCap int) fixture {
+	t.Helper()
+	return newFixtureWithSchemaRecord(t, model, iterationCap, true)
+}
+
+func newFixtureWithSchemaRecord(t *testing.T, model agent.Model, iterationCap int, recordSchemas bool) fixture {
+	t.Helper()
 	root := t.TempDir()
 	log, err := session.Create(root)
 	if err != nil {
@@ -105,8 +115,12 @@ func newFixture(t *testing.T, model agent.Model, iterationCap int) fixture {
 		}
 	})
 	const window = 16384
-	start := &core.SessionStart{W: window, Wq: window}
+	start := &core.SessionStart{FormatVersion: core.SessionFormatVersion, Model: "scripted", W: window, Wq: window}
 	start.Head = "System prompt"
+	tools := tool.New(root, log)
+	if recordSchemas {
+		start.ToolSchemas = tools.Schemas()
+	}
 	if err := log.Append(start); err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +130,6 @@ func newFixture(t *testing.T, model agent.Model, iterationCap int) fixture {
 		Budget:       ctxmgr.NewBudget(window),
 		IterationCap: iterationCap,
 	}
-	tools := tool.New(root, log)
 	return fixture{agent: agent.New(model, log, tools, policy.PromptPolicy{}, opts), log: log, tools: tools, opts: opts, root: root}
 }
 
@@ -210,8 +223,12 @@ func checkTurnAnswer(t *testing.T, done agent.Done, want agent.TurnAnswer) {
 }
 
 func results(log *session.Session) []*core.ToolResult {
+	return eventResults(log.Events())
+}
+
+func eventResults(events []core.Event) []*core.ToolResult {
 	var found []*core.ToolResult
-	for _, event := range log.Events() {
+	for _, event := range events {
 		if result, ok := event.(*core.ToolResult); ok {
 			found = append(found, result)
 		}

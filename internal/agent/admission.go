@@ -7,6 +7,7 @@ import (
 
 	"github.com/liguyon/mu/internal/core"
 	"github.com/liguyon/mu/internal/ctxmgr"
+	"github.com/liguyon/mu/internal/session"
 )
 
 type turnModel interface {
@@ -49,6 +50,9 @@ func (a *Agent) prepareTurn(parent context.Context, delegated bool) (func(Input)
 		return nil, err
 	}
 	defer finish()
+	if historyErr := checkActiveHistory(a.log.Events()); historyErr != nil {
+		return nil, historyErr
+	}
 	a.mu.Lock()
 	version := a.admissionVersion
 	model, routerBacked := a.model.(turnModel)
@@ -86,8 +90,12 @@ func (a *Agent) checkTurn(ctx context.Context, model turnModel) error {
 	}
 	req := ctxmgr.Compile(events)
 	a.applyActiveDefaults(&req, events)
-	if err := validateSessionWindow(window, recordedWq(events, start), req.Params.ReasoningBudget); err != nil {
-		return fmt.Errorf("validate turn window for model %q: %w", start.Model, err)
+	return validateTurnWindow(start.Model, window, recordedWq(events, start), req.Params.ReasoningBudget)
+}
+
+func validateTurnWindow(modelID string, window, wq int, reasoningBudget *int) error {
+	if err := validateSessionWindow(window, wq, reasoningBudget); err != nil {
+		return fmt.Errorf("validate turn window for model %q: %w", modelID, err)
 	}
 	return nil
 }
@@ -101,12 +109,28 @@ func (a *Agent) startPreparedTurn(parent context.Context, version uint64, input 
 	if a.closed || a.lifecycleBusy || a.cancel != nil || a.admissionVersion != version {
 		return errors.New("turn preparation is no longer current")
 	}
+	a.startTurnLocked(context.WithoutCancel(parent), func(ctx context.Context) turnStop {
+		return a.turn(ctx, input, delegated)
+	})
+	return nil
+}
+
+// startDelegatedContinuation uses the lifecycle's exclusive reservation to
+// hand off the committed decision to a turn without admitting another operation.
+func (a *Agent) startDelegatedContinuation(parent context.Context, pending *session.PendingApproval, decision core.ApprovalDecision) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.startTurnLocked(parent, func(ctx context.Context) turnStop {
+		return a.continueApprovedTurn(ctx, pending, decision)
+	})
+}
+
+func (a *Agent) startTurnLocked(parent context.Context, turn func(context.Context) turnStop) {
 	a.admissionVersion++
-	ctx, cancel := context.WithCancel(context.WithoutCancel(parent))
+	ctx, cancel := context.WithCancel(parent)
 	a.cancel = cancel
 	previous := a.notified
 	notified := make(chan struct{})
 	a.notified = notified
-	go a.run(ctx, input, delegated, previous, notified)
-	return nil
+	go a.run(ctx, turn, previous, notified)
 }

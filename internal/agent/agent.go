@@ -103,6 +103,9 @@ func New(model Model, log Log, tools Tools, policy policy.Approval, options Opti
 
 func (a *Agent) initSession(log Log) {
 	a.log = log
+	if handle, ok := log.(SessionHandle); ok {
+		a.activeID = handle.ID()
+	}
 	a.foldCounts = make(map[string]int)
 	a.foldWarned = false
 	for _, event := range log.Events() {

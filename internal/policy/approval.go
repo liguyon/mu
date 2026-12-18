@@ -13,6 +13,8 @@ const (
 	Prompt Verdict = iota
 	// Allow lets the call run immediately.
 	Allow
+	// Deny prevents execution regardless of any user approval.
+	Deny
 )
 
 // Approval decides if the agent should prompt before executing a call.
