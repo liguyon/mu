@@ -29,6 +29,13 @@ func (s *Session) Fork(ctx context.Context, cutoff int, tail ...core.Event) (_ *
 	if err != nil {
 		return nil, err
 	}
+	pending, err := ReadApproval(s.ID(), prefix)
+	if err != nil {
+		return nil, err
+	}
+	if pending != nil {
+		return nil, fmt.Errorf("%w: fork prefix has a pending approval", ErrInvalidSession)
+	}
 	if err = ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -48,6 +55,9 @@ func (s *Session) Fork(ctx context.Context, cutoff int, tail ...core.Event) (_ *
 		}
 	}()
 
+	if err = rebindForkApprovals(prefix, fork.ID()); err != nil {
+		return nil, err
+	}
 	if err = s.populateFork(fork, prefix, tail); err != nil {
 		return nil, err
 	}
@@ -104,7 +114,11 @@ func forkPrefix(events []core.Event, cutoff int, startedAt time.Time) ([]core.Ev
 func (s *Session) populateFork(fork *Session, prefix, tail []core.Event) error {
 	copied := make(map[string]struct{})
 	for _, event := range prefix {
-		if err := fork.Append(event); err != nil {
+		appendEvent := fork.Append
+		if trace, ok := event.(*core.Trace); ok && trace.Decision != nil {
+			appendEvent = fork.AppendSynced
+		}
+		if err := appendEvent(event); err != nil {
 			return err
 		}
 		var id string
@@ -131,6 +145,35 @@ func (s *Session) populateFork(fork *Session, prefix, tail []core.Event) error {
 		if err := fork.Append(event); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// rebindForkApprovals preserves the validated, consumed decisions in the
+// prefix. Its event positions are unchanged and its tokens belong to the fork.
+func rebindForkApprovals(prefix []core.Event, id string) error {
+	for i, event := range prefix {
+		trace, ok := event.(*core.Trace)
+		if !ok || trace.Approval == nil {
+			continue
+		}
+		stop := *trace.Approval
+		assistant, _ := prefix[stop.AssistantIndex].(*core.Assistant)
+		token, err := core.ApprovalID(id, stop.AssistantIndex, stop.CallIndex, assistant.ToolCalls[stop.CallIndex])
+		if err != nil {
+			return err
+		}
+		stop.SessionID, stop.ID = id, token
+		stopTrace := *trace
+		stopTrace.Approval = &stop
+		prefix[i] = &stopTrace
+
+		record, _ := prefix[i+1].(*core.Trace)
+		decisionTrace := *record
+		decision := *decisionTrace.Decision
+		decision.ID = token
+		decisionTrace.Decision = &decision
+		prefix[i+1] = &decisionTrace
 	}
 	return nil
 }

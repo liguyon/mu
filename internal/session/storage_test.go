@@ -183,6 +183,8 @@ func TestSessionKeepsCorruptCompleteRecord(t *testing.T) {
 	if reopened, err := session.Open(dir); err == nil {
 		closeSession(t, reopened)
 		t.Fatal("Open accepted a corrupt newline-terminated record")
+	} else if !errors.Is(err, session.ErrInvalidSession) {
+		t.Fatalf("corrupt newline-terminated record returned %v, want invalid session", err)
 	}
 	if got := readFile(t, path); !bytes.Equal(got, corrupt) {
 		t.Errorf("failed Open changed the log: %q, want %q", got, corrupt)

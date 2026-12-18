@@ -39,6 +39,9 @@ type Session struct {
 // Directory returns the session directory owned by this writer.
 func (s *Session) Directory() string { return s.dir }
 
+// ID returns the session directory name used to reopen this log.
+func (s *Session) ID() string { return filepath.Base(s.dir) }
+
 // Create initializes an empty session under the workspace.
 func Create(workspace string) (*Session, error) {
 	root, err := filepath.Abs(filepath.Join(workspace, ".mu", "sessions"))
@@ -184,7 +187,7 @@ func walkEvents(path string, visit func(core.Event)) (completeBytes int64, torn 
 		}
 		event, err := core.UnmarshalEvent(part[:len(part)-1])
 		if err != nil {
-			return 0, false, fmt.Errorf("%s:%d: %w", path, line, err)
+			return 0, false, fmt.Errorf("%s:%d: %w: %w", path, line, ErrInvalidSession, err)
 		}
 		visit(event)
 		completeBytes += int64(len(part))
@@ -194,6 +197,15 @@ func walkEvents(path string, visit func(core.Event)) (completeBytes int64, torn 
 
 // Append writes a complete JSON line before updating the event mirror.
 func (s *Session) Append(event core.Event) error {
+	return s.append(event, false)
+}
+
+// AppendSynced syncs the complete JSON line before updating the event mirror.
+func (s *Session) AppendSynced(event core.Event) error {
+	return s.append(event, true)
+}
+
+func (s *Session) append(event core.Event, durable bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
@@ -210,6 +222,9 @@ func (s *Session) Append(event core.Event) error {
 	if err != nil {
 		return fmt.Errorf("validate event: %w", err)
 	}
+	if err = s.checkApprovalAppend(stored, durable); err != nil {
+		return err
+	}
 
 	file, err := os.OpenFile(filepath.Join(s.dir, eventLogName), os.O_WRONLY|os.O_APPEND, 0)
 	if err != nil {
@@ -221,15 +236,56 @@ func (s *Session) Append(event core.Event) error {
 		}
 		s.truncateOnAppend = nil
 	}
-	n, writeErr := file.Write(append(record, '\n'))
-	if err := errors.Join(writeErr, file.Close()); err != nil {
-		if n > 0 {
-			s.appendErr = fmt.Errorf("event log append left the file state uncertain: %w", err)
-		}
+	record = append(record, '\n')
+	if err = s.writeRecord(file, record, durable); err != nil {
 		return err
 	}
 	s.events = append(s.events, stored)
 	return nil
+}
+
+func (s *Session) writeRecord(file *os.File, record []byte, durable bool) error {
+	n, writeErr := file.Write(record)
+	if writeErr == nil && n != len(record) {
+		writeErr = io.ErrShortWrite
+	}
+	var syncErr error
+	if writeErr == nil && durable {
+		syncErr = file.Sync()
+	}
+	if err := errors.Join(writeErr, syncErr, file.Close()); err != nil {
+		if durable || n > 0 {
+			s.appendErr = fmt.Errorf("event log append left the file state uncertain: %w", err)
+			return s.appendErr
+		}
+		return err
+	}
+	return nil
+}
+
+func (s *Session) checkApprovalAppend(event core.Event, durable bool) error {
+	trace, _ := event.(*core.Trace)
+	decision := isApprovalDecision(trace)
+	if decision && !durable {
+		return errors.New("approval decision requires a synced append")
+	}
+	last := s.lastTrace()
+	waiting := last != nil && last.Approval != nil
+	if waiting || decision || (trace != nil && trace.Approval != nil) {
+		events := slices.Clip(s.events)
+		events = append(events, event)
+		_, err := ReadApproval(s.ID(), events)
+		return err
+	}
+	return nil
+}
+
+func (s *Session) lastTrace() *core.Trace {
+	if len(s.events) == 0 {
+		return nil
+	}
+	trace, _ := s.events[len(s.events)-1].(*core.Trace)
+	return trace
 }
 
 // Events returns a copy of the ordered event slice. Its entries are read-only.

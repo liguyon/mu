@@ -24,8 +24,9 @@ func TestForkCopiesHistoryAndArtifacts(t *testing.T) {
 		}
 	}
 	start := &core.SessionStart{
-		StartedAt: time.Date(2025, time.January, 20, 1, 0, 0, 0, time.UTC),
-		Model:     "test-model",
+		StartedAt:     time.Date(2025, time.January, 20, 1, 0, 0, 0, time.UTC),
+		Model:         "test-model",
+		FormatVersion: core.SessionFormatVersion,
 	}
 	start.Head = "system"
 	call := core.ToolCall{ID: "call-1", Name: "read", Arguments: "{}"}
@@ -109,7 +110,7 @@ func TestForkBeforeFirstUser(t *testing.T) {
 	t.Parallel()
 	source, _ := createSession(t, t.TempDir())
 	setup := &core.Trace{Kind: "setup"}
-	appendEvents(t, source, &core.SessionStart{}, setup, &core.User{Text: "first"})
+	appendEvents(t, source, &core.SessionStart{FormatVersion: core.SessionFormatVersion}, setup, &core.User{Text: "first"})
 	fork, err := source.Fork(t.Context(), 2)
 	if err != nil {
 		t.Fatal(err)
@@ -148,7 +149,7 @@ func TestForkFailuresLeaveOnlySource(t *testing.T) {
 			t.Parallel()
 			source, dir := createSession(t, t.TempDir())
 			if tc.start {
-				appendEvents(t, source, &core.SessionStart{})
+				appendEvents(t, source, &core.SessionStart{FormatVersion: core.SessionFormatVersion})
 			}
 			appendEvents(t, source, &core.User{ArtifactID: tc.artifact}, &core.User{Text: "selected"})
 			if tc.artifactDir {
@@ -171,7 +172,7 @@ func TestForkFailuresLeaveOnlySource(t *testing.T) {
 func TestForkCancellation(t *testing.T) {
 	t.Parallel()
 	source, dir := createSession(t, t.TempDir())
-	appendEvents(t, source, &core.SessionStart{}, &core.User{Text: "selected"})
+	appendEvents(t, source, &core.SessionStart{FormatVersion: core.SessionFormatVersion}, &core.User{Text: "selected"})
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	if fork, err := source.Fork(ctx, 1); fork != nil || !errors.Is(err, context.Canceled) {
@@ -208,7 +209,7 @@ func TestForkStagingIsHidden(t *testing.T) {
 	t.Parallel()
 	workspace := t.TempDir()
 	source, dir := createSession(t, workspace)
-	appendEvents(t, source, &core.SessionStart{})
+	appendEvents(t, source, &core.SessionStart{FormatVersion: core.SessionFormatVersion})
 	root := filepath.Dir(dir)
 	staging := filepath.Join(root, ".fork-staging")
 	for _, name := range []string{".legacy", ".fork-staging", ".fork-staging/abandoned"} {

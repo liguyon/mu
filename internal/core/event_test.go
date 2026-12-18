@@ -20,10 +20,11 @@ func TestEventJSONRoundTrip(t *testing.T) {
 		{
 			name: "session_start",
 			event: &SessionStart{
-				StartedAt: time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC),
-				Model:     "local", W: 65_536, Ceiling: 32_768, Wq: 32_768, HeadSnapshot: head,
+				StartedAt:     time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC),
+				FormatVersion: SessionFormatVersion,
+				Model:         "local", W: 65_536, Ceiling: 32_768, Wq: 32_768, HeadSnapshot: head,
 			},
-			json: `{"type":"session_start","started_at":"2026-12-09T20:00:00Z","model":"local","w":65536,"ceiling":32768,"wq":32768,"head":"system instructions\n","tool_schema_hash":"abcdef"}`,
+			json: `{"type":"session_start","started_at":"2026-12-09T20:00:00Z","model":"local","format_version":1,"w":65536,"ceiling":32768,"wq":32768,"head":"system instructions\n","tool_schema_hash":"abcdef"}`,
 		},
 		{
 			name:  "user",
@@ -58,6 +59,20 @@ func TestEventJSONRoundTrip(t *testing.T) {
 			name:  "trace",
 			event: &Trace{Kind: "warn", Text: "reloaded head", Head: &head},
 			json:  `{"type":"trace","kind":"warn","text":"reloaded head","head":{"head":"system instructions\n","tool_schema_hash":"abcdef"}}`,
+		},
+		{
+			name: "approval pause",
+			event: &Trace{Kind: "stop", Text: "approval required", Approval: &ApprovalStop{
+				ID: "token", SessionID: "session", AssistantIndex: 2, CallIndex: 0, Iterations: 3,
+				Recent: []ApprovalCallKey{{Name: "bash", Arguments: "{}"}}, Corrected: true,
+			}},
+			json: `{"type":"trace","kind":"stop","text":"approval required","approval":{"id":"token","session_id":"session","assistant_index":2,"call_index":0,"iterations":3,"recent":[{"name":"bash","arguments":"{}"}],"corrected":true}}`,
+		},
+		{
+			name: "approval decision",
+			event: &Trace{Kind: ApprovalDecisionTraceKind, Head: &HeadSnapshot{ToolSchemas: []ToolSchema{}},
+				Decision: &ApprovalDecision{ID: "token", Reason: " Review the diff.\n"}},
+			json: `{"type":"trace","kind":"approval_decision","text":"","head":{"head":"","tool_schema_hash":"","tool_schemas":[]},"decision":{"id":"token","allow":false,"reason":" Review the diff.\n"}}`,
 		},
 	}
 	for _, tc := range cases {
@@ -111,6 +126,7 @@ func TestUnmarshalEventRejectsInvalidRecords(t *testing.T) {
 		`{}`,
 		`{"type":"unknown"}`,
 		`{"type":"user","text":1}`,
+		`{"type":"trace","kind":"approval_decision","decision":{"id":"token"}}`,
 	} {
 		if _, err := UnmarshalEvent([]byte(input)); err == nil {
 			t.Errorf("expected an error for %s", input)

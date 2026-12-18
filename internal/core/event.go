@@ -60,8 +60,9 @@ type RequestSettings struct {
 //
 //nolint:govet // Keep duplicated top-level limits beside the start timestamp for readability.
 type SessionStart struct {
-	StartedAt time.Time `json:"started_at"`
-	Model     string    `json:"model"` // Canonical router catalog ID.
+	StartedAt     time.Time `json:"started_at"`
+	Model         string    `json:"model"` // Canonical router catalog ID.
+	FormatVersion int       `json:"format_version"`
 	HeadSnapshot
 	W       int `json:"w"`
 	Ceiling int `json:"ceiling"`
@@ -131,10 +132,12 @@ type Fold struct {
 
 // Trace records a transcript notice and, for reload, the new frozen head.
 type Trace struct {
-	Head   *HeadSnapshot `json:"head,omitempty"`
-	Notice *TraceNotice  `json:"notice,omitempty"`
-	Kind   string        `json:"kind"`
-	Text   string        `json:"text"`
+	Head     *HeadSnapshot     `json:"head,omitempty"`
+	Notice   *TraceNotice      `json:"notice,omitempty"`
+	Approval *ApprovalStop     `json:"approval,omitempty"`
+	Decision *ApprovalDecision `json:"decision,omitempty"`
+	Kind     string            `json:"kind"`
+	Text     string            `json:"text"`
 }
 
 const (
