@@ -95,6 +95,9 @@ func (s workspaceSessionStore) Create() (agent.SessionHandle, error) {
 func (s workspaceSessionStore) Open(id string) (agent.SessionHandle, error) {
 	log, err := session.OpenForResume(s.workspace, id)
 	if err != nil {
+		if errors.Is(err, session.ErrInvalidSession) {
+			return nil, &agent.OpenedSessionError{ID: id, Err: err}
+		}
 		return nil, err
 	}
 	return &workspaceLog{Session: log, id: id}, nil
@@ -169,6 +172,10 @@ func activateRuntime(ctx context.Context, workspace string, resolver *startupRes
 }
 
 func startResumedRuntime(ctx context.Context, workspace, id string) (*startupRuntime, error) {
+	return startResumedRuntimeWithIntent(ctx, workspace, id, agent.ResumeIntent{})
+}
+
+func startResumedRuntimeWithIntent(ctx context.Context, workspace, id string, intent agent.ResumeIntent) (*startupRuntime, error) {
 	cfg, err := config.Load()
 	if err != nil {
 		return nil, err
@@ -181,7 +188,7 @@ func startResumedRuntime(ctx context.Context, workspace, id string) (*startupRun
 	resolver := &startupResolver{}
 	lifecycle := workspaceLifecycle(workspace, resolver, captureSkillBodies(registry), activateResolver(resolver, registry))
 	options := agent.Options{FoldMode: cfg.FoldMode, IterationCap: cfg.IterationCap, ToolCallCap: cfg.ToolCallCap}
-	a, err := agent.StartResumed(ctx, id, lifecycle, policy.ForWorkspace(workspace), options)
+	a, err := agent.StartResumedWithIntent(ctx, id, lifecycle, policy.ForWorkspace(workspace), options, intent)
 	if err != nil {
 		return nil, err
 	}
@@ -204,6 +211,9 @@ func workspaceLifecycle(workspace string, resolver *startupResolver, bodies func
 			runner := tool.NewSelected(workspace, resolver, selection)
 			schemas, err := normalizeSchemas(runner.Schemas())
 			return runner, schemas, err
+		},
+		MeasureHead: func(ctx context.Context, model agent.Model, snapshot core.HeadSnapshot) (core.HeadSnapshot, error) {
+			return measureFrozenHead(ctx, model, workspace, snapshot)
 		},
 		Probe: func(ctx context.Context, modelID string) (agent.Model, string, string, int, error) {
 			target, err := discoverStartupTarget(ctx, &modelID)
@@ -371,7 +381,7 @@ func (t startupTarget) check(ctx context.Context, workspace string, resolver *st
 	if err != nil {
 		return agent.LifecycleBuild{}, fmt.Errorf("startup probe for model %q: %w", t.id, err)
 	}
-	start := &core.SessionStart{Head: head.system, ToolSchemaHash: head.schemaHash, ToolSchemas: req.Tools,
+	start := &core.SessionStart{FormatVersion: core.SessionFormatVersion, Head: head.system, ToolSchemaHash: head.schemaHash, ToolSchemas: req.Tools,
 		Diagnostics:     head.tokens.diagnostics(head.index),
 		RequestSettings: &settings, StartedAt: time.Now().UTC(),
 		Model: t.id, W: props.Window, Ceiling: ceiling, Wq: window}

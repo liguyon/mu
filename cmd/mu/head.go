@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/liguyon/mu/internal/agent"
 	"github.com/liguyon/mu/internal/config"
 	"github.com/liguyon/mu/internal/core"
 	"github.com/liguyon/mu/internal/server"
@@ -82,9 +83,9 @@ func buildHead(ctx context.Context, client *server.Client, workspace string, req
 	if err != nil {
 		return sessionHead{}, err
 	}
-	schemas, err := json.Marshal(req.Tools, json.Deterministic(true))
+	hash, err := schemaHash(req.Tools)
 	if err != nil {
-		return sessionHead{}, fmt.Errorf("encode tool schemas: %w", err)
+		return sessionHead{}, err
 	}
 	tokens, err := measureHead(ctx, client, req, workspace, system)
 	if err != nil {
@@ -94,7 +95,39 @@ func buildHead(ctx context.Context, client *server.Client, workspace string, req
 	for _, entry := range entries {
 		index = append(index, core.SkillIndexEntry{Name: entry.Name, Description: entry.Description})
 	}
-	return sessionHead{skills: registry, index: index, system: system, schemaHash: fmt.Sprintf("%x", sha256.Sum256(schemas)), tokens: tokens}, nil
+	return sessionHead{skills: registry, index: index, system: system, schemaHash: hash, tokens: tokens}, nil
+}
+
+func schemaHash(schemas []core.ToolSchema) (string, error) {
+	encoded, err := json.Marshal(schemas, json.Deterministic(true))
+	if err != nil {
+		return "", fmt.Errorf("encode tool schemas: %w", err)
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(encoded)), nil
+}
+
+func measureFrozenHead(ctx context.Context, model agent.Model, workspace string, snapshot core.HeadSnapshot) (core.HeadSnapshot, error) {
+	hash, err := schemaHash(snapshot.ToolSchemas)
+	if err != nil {
+		return core.HeadSnapshot{}, err
+	}
+	req := core.Request{Tools: snapshot.ToolSchemas}
+	if settings := snapshot.RequestSettings; settings != nil {
+		req.Params, req.MaxTokens = settings.Params, settings.MaxTokens
+	}
+	headCtx, cancelHead := context.WithTimeout(ctx, headCheckTimeout)
+	defer cancelHead()
+	tokens, err := measureHead(headCtx, model, req, workspace, snapshot.Head)
+	if err != nil {
+		return core.HeadSnapshot{}, fmt.Errorf("measure narrowed session head: %w", err)
+	}
+	var index []core.SkillIndexEntry
+	if snapshot.Diagnostics != nil {
+		index = snapshot.Diagnostics.SkillIndex
+	}
+	snapshot.ToolSchemaHash = hash
+	snapshot.Diagnostics = tokens.diagnostics(index)
+	return snapshot, nil
 }
 
 func assembleHead(workspace, userDir string, registry *skill.Registry, diagnostics io.Writer) (string, []skill.Entry, error) {
@@ -171,7 +204,7 @@ func readHeadInstructions(path string) ([]byte, error) {
 	return os.ReadFile(path)
 }
 
-func measureHead(ctx context.Context, client *server.Client, req core.Request, workspace, system string) (headTokens, error) {
+func measureHead(ctx context.Context, client agent.Model, req core.Request, workspace, system string) (headTokens, error) {
 	req.Messages = []core.Message{{Role: core.RoleSystem, Content: formatHead(workspace, nil, nil, nil)}}
 	coreOnly := req
 	coreOnly.Tools = nil
@@ -203,7 +236,7 @@ func measureHead(ctx context.Context, client *server.Client, req core.Request, w
 	return headTokens{core: coreCount, coreWithSchemas: coreWithSchemas, total: total, schemaCosts: schemaCosts}, nil
 }
 
-func countHead(ctx context.Context, client *server.Client, req core.Request, part string) (int, error) {
+func countHead(ctx context.Context, client agent.Model, req core.Request, part string) (int, error) {
 	prompt, err := client.Render(ctx, req)
 	if err != nil {
 		return 0, fmt.Errorf("render %s head: %w", part, err)

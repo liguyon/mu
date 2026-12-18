@@ -583,7 +583,7 @@ func createLifecycleHistory(t *testing.T, workspace string) *session.Session {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { closeLifecycleLog(t, log) })
-	start := &core.SessionStart{Model: fixtureModelID, W: 32768, Wq: 24576, Ceiling: 24576}
+	start := &core.SessionStart{FormatVersion: core.SessionFormatVersion, Model: fixtureModelID, W: 32768, Wq: 24576, Ceiling: 24576}
 	start.Head = "recorded head"
 	start.ToolSchemas = []core.ToolSchema{{Name: "read", Parameters: map[string]any{"type": "object"}}}
 	start.RequestSettings = &core.RequestSettings{MaxTokens: 3072}
@@ -1190,7 +1190,7 @@ func createToolSnapshot(t *testing.T, workspace string, initial, latest []core.T
 		t.Fatal(err)
 	}
 	defer closeLifecycleLog(t, log)
-	start := &core.SessionStart{Model: fixtureModelID, W: 32768, Ceiling: 16384, Wq: 16384}
+	start := &core.SessionStart{FormatVersion: core.SessionFormatVersion, Model: fixtureModelID, W: 32768, Ceiling: 16384, Wq: 16384}
 	start.Head, start.ToolSchemas = "original head", initial
 	if err := log.Append(start); err != nil {
 		t.Fatal(err)

@@ -225,6 +225,85 @@ func TestStartupSelectionOrder(t *testing.T) {
 	}
 }
 
+func TestDelegatedNarrowsOrdinaryResumeInRecordedOrder(t *testing.T) {
+	workspace := t.TempDir()
+	t.Chdir(workspace)
+	server, requests := serveStartupRequests(t, workspace, 32768, http.StatusOK, probeFinish)
+	setStartupConfig(t, server.URL)
+	schemas := []core.ToolSchema{
+		{Name: "glob", Description: "frozen glob", Parameters: map[string]any{}},
+		{Name: "bash", Description: "frozen bash", Parameters: map[string]any{}},
+		{Name: "read", Description: "frozen read", Parameters: map[string]any{}},
+	}
+	id := createToolSnapshot(t, workspace, schemas, nil)
+	want := []core.ToolSchema{schemas[0], schemas[2]}
+	finished := delegatedResult{Outcome: "finished", SessionID: id, Answer: new("Done."), Truncated: new(false)}
+	status, output, diag, _ := invokeDelegated(t, "--resume", id, "--tools", "read,glob", "narrow the tool set")
+	if status != 0 {
+		t.Fatalf("ordinary narrowing failed: %s%s", output, diag)
+	}
+	checkDelegatedResult(t, status, output, finished)
+	checkNarrowedResumeRequests(t, requests, want, true)
+	log := checkDelegatedLock(t, workspace, id)
+	fingerprint, err := schemaHash(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := log.Events()
+	resume, ok := events[1].(*core.Trace)
+	if !ok || resume.Kind != "resume" || resume.Head == nil || resume.Head.ToolSchemaHash != fingerprint ||
+		resume.Head.Head != "original head" || !reflect.DeepEqual(resume.Head.ToolSchemas, want) ||
+		resume.Head.Diagnostics == nil || len(resume.Head.Diagnostics.SchemaCosts) != len(want) {
+		t.Fatalf("narrowing did not persist the measured frozen head: %+v", events[1])
+	}
+	for _, args := range [][]string{
+		{"--resume", id, "inherit the set"},
+		{"--tools", "glob,read", "--resume", id, "select the same set"},
+	} {
+		status, output, _, _ := invokeDelegated(t, args...)
+		checkDelegatedResult(t, status, output, finished)
+		checkNarrowedResumeRequests(t, requests, want, false)
+	}
+	log = checkDelegatedLock(t, workspace, id)
+	var headChanges int
+	for _, event := range log.Events() {
+		if trace, ok := event.(*core.Trace); ok && trace.Head != nil {
+			headChanges++
+		}
+	}
+	if headChanges != 1 {
+		t.Errorf("inherited or equivalent selection wrote a new head, got %d head changes", headChanges)
+	}
+}
+
+func checkNarrowedResumeRequests(t *testing.T, requests <-chan observedStartupRequest, want []core.ToolSchema, measured bool) {
+	t.Helper()
+	var renders, headOnly int
+	var turn bool
+	for len(requests) > 0 {
+		observed := <-requests
+		req := observed.request
+		if len(req.Messages) < 1 || req.Messages[0].Content != "original head" {
+			continue
+		}
+		names := wireToolNames(t, req.headRequest)
+		checkToolNames(t, names, []string{want[0].Name, want[1].Name})
+		switch observed.path {
+		case "/apply-template":
+			renders++
+			if len(req.Messages) == 1 {
+				headOnly++
+			}
+		case "/v1/chat/completions":
+			turn = true
+		}
+	}
+	// The initial resume estimates the frozen head and measures it separately.
+	if renders == 0 || !turn || (measured && headOnly < 2) {
+		t.Fatalf("narrowed requests for measured=%t: renders=%d, head-only=%d, completion=%t", measured, renders, headOnly, turn)
+	}
+}
+
 func parseTestSelection(t *testing.T, list string) tool.Selection {
 	t.Helper()
 	selection, err := tool.ParseSelection(list)

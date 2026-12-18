@@ -20,9 +20,11 @@ type delegatedResult struct {
 	SessionID   string         `json:"session_id,omitzero"`
 	Answer      *string        `json:"answer,omitzero"`
 	Truncated   *bool          `json:"truncated,omitzero"`
+	ApprovalID  string         `json:"approval_id,omitzero"`
 	Action      *core.ToolCall `json:"action,omitzero"`
 	Explanation *string        `json:"explanation,omitzero"`
 	Reason      string         `json:"reason,omitzero"`
+	Tools       []string       `json:"tools,omitzero"`
 }
 
 func runDelegated(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -58,11 +60,7 @@ func delegate(ctx context.Context, args []string, stdin io.Reader, stderr io.Wri
 		delegatedDiagnostic(stderr, "%v\n", err)
 		return delegatedFailure("", "invalid_input")
 	}
-	task, reason, err := delegatedInput(ctx, args, stdin)
-	if err == nil {
-		err = ctx.Err()
-		reason = "cancelled"
-	}
+	task, reason, err := options.task(ctx, args, stdin)
 	if err != nil {
 		delegatedDiagnostic(stderr, "%v\n", err)
 		return delegatedFailure("", reason)
@@ -73,37 +71,51 @@ func delegate(ctx context.Context, args []string, stdin io.Reader, stderr io.Wri
 		delegatedDiagnostic(stderr, "locate workspace: %v\n", err)
 		return delegatedFailure("", "workspace_error")
 	}
-	var rt *startupRuntime
 	id := options.resumeID
-	if id == "" {
-		rt, err = startRuntimeWithSelection(ctx, workspace, stderr, options.selection)
-	} else {
-		rt, err = startResumedRuntime(ctx, workspace, id)
-	}
-	if err != nil {
-		delegatedDiagnostic(stderr, "activate session: %v\n", err)
-		if errors.Is(err, ctx.Err()) {
-			return delegatedFailure("", "cancelled")
+	if options.pending {
+		approval, lookupErr := agent.LookupPending(workspaceSessionStore{workspace: workspace}, id)
+		if lookupErr != nil {
+			return delegatedActivationFailure(ctx, lookupErr, stderr)
 		}
-		return delegatedFailure("", delegatedStartupCode(err))
+		return delegatedApproval(id, approval)
+	}
+	rt, err := options.start(ctx, workspace, stderr)
+	if err != nil {
+		return delegatedActivationFailure(ctx, err, stderr)
 	}
 
 	a := rt.agent
-	id = a.CurrentSession().ID
+	if id == "" {
+		id = a.CurrentSession().ID
+	}
 	defer func() {
 		if closeErr := a.Close(); closeErr != nil {
 			delegatedDiagnostic(stderr, "close session: %v\n", closeErr)
 			result = delegatedFailure(id, "shutdown_error")
 		}
 	}()
-	if err := a.SubmitDelegatedContext(ctx, agent.Input{Text: task}); err != nil {
-		delegatedDiagnostic(stderr, "submit turn: %v\n", err)
-		if ctx.Err() != nil {
-			return delegatedFailure(id, "cancelled")
+	if options.intent.Mode == agent.ResumeTask {
+		if err := a.SubmitDelegatedContext(ctx, agent.Input{Text: task}); err != nil {
+			delegatedDiagnostic(stderr, "submit turn: %v\n", err)
+			if ctx.Err() != nil {
+				return delegatedFailure(id, "cancelled")
+			}
+			return delegatedFailure(id, "submit_error")
 		}
-		return delegatedFailure(id, "submit_error")
 	}
 	return awaitDelegated(ctx, a, id, stderr)
+}
+
+func delegatedActivationFailure(ctx context.Context, err error, stderr io.Writer) delegatedResult {
+	var id string
+	if opened, ok := errors.AsType[*agent.OpenedSessionError](err); ok {
+		id = opened.ID
+	}
+	delegatedDiagnostic(stderr, "activate session: %v\n", err)
+	if errors.Is(err, ctx.Err()) {
+		return delegatedFailure(id, "cancelled")
+	}
+	return delegatedFailure(id, delegatedStartupCode(err))
 }
 
 func delegatedStartupCode(err error) string {
@@ -114,60 +126,147 @@ func delegatedStartupCode(err error) string {
 		return "session_not_found"
 	case errors.Is(err, session.ErrBusy):
 		return "session_busy"
+	case errors.Is(err, agent.ErrApprovalPending):
+		return "approval_pending"
+	case errors.Is(err, agent.ErrNoPendingApproval):
+		return "no_pending_approval"
+	case errors.Is(err, agent.ErrStaleApproval):
+		return "stale_approval"
+	case errors.Is(err, agent.ErrInvalidToolSelection):
+		return "invalid_tool_selection"
+	case errors.Is(err, session.ErrInvalidSession):
+		return "invalid_session"
+	case errors.Is(err, agent.ErrDecisionPersistence):
+		return "persistence_error"
+	case errors.Is(err, agent.ErrSessionClose):
+		return "shutdown_error"
 	default:
 		return "startup_error"
 	}
 }
 
 type delegatedOptions struct {
-	resumeID  string
-	selection tool.Selection
+	resumeID string
+	intent   agent.ResumeIntent
+	pending  bool
+}
+
+func (o delegatedOptions) task(ctx context.Context, args []string, stdin io.Reader) (task, reason string, err error) {
+	if !o.pending && o.intent.Mode == agent.ResumeTask {
+		task, reason, err = delegatedInput(ctx, args, stdin)
+		if err != nil {
+			return "", reason, err
+		}
+	}
+	return task, "cancelled", ctx.Err()
+}
+
+func (o delegatedOptions) start(ctx context.Context, workspace string, stderr io.Writer) (*startupRuntime, error) {
+	if o.resumeID != "" {
+		return startResumedRuntimeWithIntent(ctx, workspace, o.resumeID, o.intent)
+	}
+	selection := tool.AllSelection()
+	if o.intent.Selection != nil {
+		selection = *o.intent.Selection
+	}
+	return startRuntimeWithSelection(ctx, workspace, stderr, selection)
 }
 
 func parseDelegatedOptions(args []string) (delegatedOptions, []string, error) {
-	options := delegatedOptions{selection: tool.AllSelection()}
-	if len(args) == 0 {
-		return options, nil, nil
-	}
-
-	option := args[0]
-	switch option {
-	case "--resume":
-		if len(args) < 2 || strings.TrimSpace(args[1]) == "" || args[1] == "--" || args[1] == "--tools" {
-			return delegatedOptions{}, nil, errors.New("--resume requires a session ID")
+	values := make(map[string]string)
+	separated := false
+	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
+		name := args[0]
+		args = args[1:]
+		if name == "--" {
+			separated = true
+			break
 		}
-		options.resumeID = args[1]
-		args = args[2:]
-	case "--tools":
-		selection, err := parseToolsOption(args)
+		if _, seen := values[name]; seen {
+			return delegatedOptions{}, nil, fmt.Errorf("%s may only be specified once", name)
+		}
+		if name == "--pending" {
+			values[name] = ""
+			continue
+		}
+		value, err := delegatedOptionValue(name, args)
 		if err != nil {
 			return delegatedOptions{}, nil, err
 		}
-		options.selection = selection
-		args = args[2:]
+		values[name] = value
+		args = args[1:]
 	}
-
-	taskArgs, err := delegatedTaskArgs(args, option)
-	return options, taskArgs, err
+	options, err := delegatedOptionModes(values, separated || len(args) != 0)
+	return options, args, err
 }
 
-func delegatedTaskArgs(args []string, option string) ([]string, error) {
-	if len(args) == 0 {
-		return nil, nil
+func delegatedOptionValue(name string, args []string) (string, error) {
+	var expected string
+	switch name {
+	case "--resume":
+		expected = "a session ID"
+	case "--approve", "--deny":
+		expected = "an approval ID"
+	case "--reason":
+		expected = "nonblank feedback"
+	case "--tools":
+		expected = "a tool list"
+	default:
+		return "", fmt.Errorf("unknown option %q", name)
+	}
+	if len(args) == 0 || strings.TrimSpace(args[0]) == "" {
+		return "", fmt.Errorf("%s requires %s", name, expected)
 	}
 	switch args[0] {
-	case "--":
-		return args[1:], nil
-	case "--tools", "--resume":
-		if args[0] == option {
-			return nil, fmt.Errorf("%s may only be specified once", option)
+	case "--", "--resume", "--approve", "--deny", "--reason", "--tools", "--pending":
+		return "", fmt.Errorf("%s requires %s", name, expected)
+	}
+	return args[0], nil
+}
+
+func delegatedOptionModes(values map[string]string, hasTask bool) (delegatedOptions, error) {
+	options, err := delegatedMode(values)
+	if err != nil {
+		return delegatedOptions{}, err
+	}
+	if options.pending || options.intent.Mode != agent.ResumeTask {
+		if options.resumeID == "" {
+			return delegatedOptions{}, errors.New("--pending, --approve, and --deny require --resume")
 		}
-		return nil, errors.New("--resume and --tools are mutually exclusive")
+		if hasTask {
+			return delegatedOptions{}, errors.New("--pending, --approve, and --deny accept neither -- nor a task")
+		}
 	}
-	if strings.HasPrefix(args[0], "-") {
-		return nil, fmt.Errorf("unknown option %q", args[0])
+	if tools := values["--tools"]; tools != "" {
+		if options.pending {
+			return delegatedOptions{}, errors.New("--pending does not accept --tools")
+		}
+		selection, err := tool.ParseSelection(tools)
+		if err != nil {
+			return delegatedOptions{}, fmt.Errorf("--tools: %w", err)
+		}
+		options.intent.Selection = &selection
 	}
-	return args, nil
+	return options, nil
+}
+
+func delegatedMode(values map[string]string) (delegatedOptions, error) {
+	_, pending := values["--pending"]
+	approve, deny, reason := values["--approve"], values["--deny"], values["--reason"]
+	options := delegatedOptions{resumeID: values["--resume"], pending: pending}
+	switch {
+	case (pending && (approve != "" || deny != "")) || (approve != "" && deny != ""):
+		return delegatedOptions{}, errors.New("use only one of --pending, --approve, and --deny")
+	case reason != "" && deny == "":
+		return delegatedOptions{}, errors.New("--reason requires --deny")
+	case approve != "":
+		options.intent = agent.ResumeIntent{Mode: agent.ResumeApprove, ApprovalID: approve}
+	case deny != "":
+		options.intent = agent.ResumeIntent{Mode: agent.ResumeDeny, ApprovalID: deny, Reason: reason}
+	default:
+		options.intent.Mode = agent.ResumeTask
+	}
+	return options, nil
 }
 
 func delegatedInput(ctx context.Context, args []string, stdin io.Reader) (task, reason string, err error) {
@@ -264,12 +363,17 @@ func delegatedTerminal(id string, done agent.Done) delegatedResult {
 		return delegatedResult{Outcome: "finished", SessionID: id, Answer: &done.Answer.Text, Truncated: &done.Answer.Truncated}
 	}
 	if done.Reason == agent.ApprovalRequired && done.Approval != nil && done.Answer == nil {
-		return delegatedResult{Outcome: "approval_required", SessionID: id, Action: &done.Approval.Call, Explanation: &done.Approval.Explanation}
+		return delegatedApproval(id, done.Approval)
 	}
 	if done.Answer == nil && done.Approval == nil {
 		return delegatedFailure(id, delegatedStopCode(done.Reason))
 	}
 	return delegatedFailure(id, "internal_error")
+}
+
+func delegatedApproval(id string, approval *agent.ApprovalRequirement) delegatedResult {
+	return delegatedResult{Outcome: "approval_required", SessionID: id, ApprovalID: approval.ID,
+		Action: &approval.Call, Tools: approval.Tools, Explanation: &approval.Explanation}
 }
 
 func delegatedFailure(id, reason string) delegatedResult {

@@ -398,7 +398,7 @@ func TestResumeRejectsInvalidModelIdentityOrWindow(t *testing.T) {
 			}
 			dir := log.Directory()
 			id := filepath.Base(dir)
-			start := &core.SessionStart{Model: tc.id, W: window, Wq: window}
+			start := &core.SessionStart{FormatVersion: core.SessionFormatVersion, Model: tc.id, W: window, Wq: window}
 			start.RequestSettings = &core.RequestSettings{Params: core.Params{ReasoningBudget: tc.budget}}
 			if appendErr := log.Append(start); appendErr != nil {
 				t.Fatal(appendErr)

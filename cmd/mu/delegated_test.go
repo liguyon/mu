@@ -32,6 +32,7 @@ func TestDelegatedInput(t *testing.T) {
 		{name: "stdin to EOF", stdin: "one\ntwo\n\n", task: "one\ntwo\n\n"},
 		{name: "option terminator", args: []string{"--resume", "opaque id", "--", "-task"}, id: "opaque id", task: "-task"},
 		{name: "resume from stdin", args: []string{"--resume", "opaque id"}, stdin: "/literal\n", id: "opaque id", task: "/literal\n"},
+		{name: "resume and narrow from stdin", args: []string{"--tools", "none", "--resume", "opaque id"}, stdin: "follow-up\n", id: "opaque id", task: "follow-up\n"},
 		{name: "selected tools with stdin", args: []string{"--tools", "all"}, stdin: "  task\n\n", task: "  task\n\n"},
 		{name: "literal help task", args: []string{"--tools", "none", "--", "--help"}, task: "--help"},
 		{name: "unknown option", args: []string{"--unknown"}, reason: "invalid_input"},
@@ -72,7 +73,7 @@ func TestDelegatedInput(t *testing.T) {
 type unreadStdin struct{ t *testing.T }
 
 func (r unreadStdin) Read([]byte) (int, error) {
-	r.t.Error("invalid options triggered a stdin read")
+	r.t.Error("unexpected stdin read")
 	return 0, io.EOF
 }
 
@@ -81,9 +82,29 @@ func TestDelegatedRejectsInvalidToolOptions(t *testing.T) {
 	t.Chdir(workspace)
 	rejectStartupRequests(t)
 	tests := append(invalidToolOptions(),
-		[]string{"--resume", "id", "--tools", "none"},
-		[]string{"--tools", "none", "--resume", "id"},
 		[]string{"task", "--tools", "none"},
+		[]string{"--resume", "id", "--resume", "other", "task"},
+		[]string{"--resume", "--approve", "token"},
+		[]string{"--pending"},
+		[]string{"--approve", "token"},
+		[]string{"--deny", "token"},
+		[]string{"--pending", "--resume", "id", "--pending"},
+		[]string{"--resume", "id", "--approve", "token", "--approve", "next"},
+		[]string{"--resume", "id", "--deny", "token", "--deny", "next"},
+		[]string{"--resume", "id", "--deny", "token", "--reason", "one", "--reason", "two"},
+		[]string{"--resume", "id", "--approve", "token", "--deny", "token"},
+		[]string{"--resume", "id", "--pending", "--approve", "token"},
+		[]string{"--resume", "id", "--pending", "--deny", "token"},
+		[]string{"--resume", "id", "--approve"},
+		[]string{"--resume", "id", "--deny", "--tools", "none"},
+		[]string{"--resume", "id", "--deny", "token", "--reason"},
+		[]string{"--resume", "id", "--deny", "token", "--reason", " \t\n"},
+		[]string{"--resume", "id", "--approve", "token", "--reason", "feedback"},
+		[]string{"--resume", "id", "--reason", "feedback"},
+		[]string{"--resume", "id", "--pending", "--tools", "none"},
+		[]string{"--resume", "id", "--pending", "--"},
+		[]string{"--resume", "id", "--approve", "token", "--"},
+		[]string{"--resume", "id", "--deny", "token", "extra"},
 	)
 	for _, args := range tests {
 		var stdout, stderr bytes.Buffer
@@ -253,20 +274,89 @@ func checkDelegatedReplay(t *testing.T, requests <-chan []turnMessage, first, fi
 func TestDelegatedApproval(t *testing.T) {
 	workspace := t.TempDir()
 	t.Chdir(workspace)
-	const arguments = `{"command":"touch approval-marker"}`
+	const arguments = `{"command":"printf a >> approval-marker"}`
 	server := serveApprovalCalls(t, map[string]core.ToolCall{"create": {Name: "bash", Arguments: arguments}})
 	setStartupConfig(t, server.URL)
-	var stdout bytes.Buffer
-	status := runDelegated(t.Context(), []string{"create"}, nil, &stdout, io.Discard)
-	id := delegatedID(t, stdout.Bytes())
-	checkDelegatedResult(t, status, stdout.Bytes(), delegatedResult{
-		Outcome: "approval_required", SessionID: id,
+	status, stdout, _, pending := invokeDelegated(t, "create")
+	id, token := pending.SessionID, pending.ApprovalID
+	checkApprovalToken(t, token)
+	checkDelegatedResult(t, status, stdout, delegatedResult{
+		Outcome: "approval_required", SessionID: id, ApprovalID: token,
 		Action:      &core.ToolCall{ID: "call-2", Name: "bash", Arguments: arguments},
+		Tools:       []string{"read", "edit", "write", "bash", "grep", "glob"},
 		Explanation: new("The current workspace policy requires approval for this tool call."),
 	})
-	checkDelegatedLock(t, workspace, id)
+	log := checkDelegatedLock(t, workspace, id)
+	before := lifecycleLog(t, log.Directory())
 	if _, err := os.Stat("approval-marker"); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("blocked action reached the filesystem: %v", err)
+	}
+
+	rejectStartupRequests(t)
+	writer, err := session.OpenForResume(workspace, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, output, _, _ := invokeDelegated(t, "--pending", "--resume", id)
+	checkDelegatedResult(t, status, output, delegatedFailure("", "session_busy"))
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	status, lookup, _, _ := invokeDelegated(t, "--pending", "--resume", id)
+	if status != 1 || !bytes.Equal(lookup, stdout) {
+		t.Errorf("lookup result = %d %q, want exit 1 and %q", status, lookup, stdout)
+	}
+	status, output, diagnostic, _ := invokeDelegated(t, "--resume", id, "while waiting")
+	checkDelegatedResult(t, status, output, delegatedFailure(id, "approval_pending"))
+	if !strings.Contains(diagnostic, "--pending") {
+		t.Errorf("follow-up diagnostic = %q, want lookup guidance", diagnostic)
+	}
+	status, output, _, _ = invokeDelegated(t, "--resume", id, "--approve", strings.Repeat("0", 64))
+	checkDelegatedResult(t, status, output, delegatedFailure(id, "stale_approval"))
+	status, output, _, _ = invokeDelegated(t, "--tools", "read", "--approve", token, "--resume", id)
+	checkDelegatedResult(t, status, output, delegatedFailure(id, "invalid_tool_selection"))
+
+	setStartupConfig(t, "http://127.0.0.1:1")
+	status, output, _, _ = invokeDelegated(t, "--approve", token, "--resume", id)
+	checkDelegatedResult(t, status, output, delegatedFailure(id, "startup_error"))
+	status, lookup, _, _ = invokeDelegated(t, "--pending", "--resume", id)
+	if status != 1 || !bytes.Equal(lookup, stdout) {
+		t.Errorf("lookup after model setup failure = %d %q, want exit 1 and %q", status, lookup, stdout)
+	}
+	if after := lifecycleLog(t, log.Directory()); after != before {
+		t.Fatal("lookup, rejected invocation, or failed model startup wrote to the log")
+	}
+
+	setStartupConfig(t, server.URL)
+	status, output, _, _ = invokeDelegated(t, "--approve", token, "--resume", id)
+	checkDelegatedResult(t, status, output, delegatedResult{
+		Outcome: "finished", SessionID: id, Answer: new("Done."), Truncated: new(false),
+	})
+	rejectStartupRequests(t)
+	status, output, _, _ = invokeDelegated(t, "--resume", id, "--approve", token)
+	checkDelegatedResult(t, status, output, delegatedFailure(id, "stale_approval"))
+	status, output, _, _ = invokeDelegated(t, "--resume", id, "--pending")
+	checkDelegatedResult(t, status, output, delegatedFailure(id, "no_pending_approval"))
+	checkDelegatedLock(t, workspace, id)
+	if content, err := os.ReadFile("approval-marker"); err != nil || string(content) != "a" {
+		t.Errorf("approved command marker = %q, error = %v, want exactly one execution", content, err)
+	}
+}
+
+func invokeDelegated(t *testing.T, args ...string) (exit int, output []byte, diagnostic string, result delegatedResult) {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	exit = runDelegated(t.Context(), args, unreadStdin{t}, &stdout, &stderr)
+	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
+		t.Fatalf("%q produced invalid result %q: %v; stderr: %s", args, stdout.Bytes(), err, stderr.String())
+	}
+	return exit, stdout.Bytes(), stderr.String(), result
+}
+
+func checkApprovalToken(t *testing.T, token string) {
+	t.Helper()
+	if len(token) != 64 || strings.Trim(token, "0123456789abcdef") != "" {
+		t.Fatalf("approval ID = %q, want lowercase SHA-256 hex", token)
 	}
 }
 
@@ -301,6 +391,35 @@ func TestDelegatedActivationFailure(t *testing.T) {
 	check([]string{"--resume", id, "task"}, "startup_error")
 }
 
+func TestDelegatedRejectsInvalidSession(t *testing.T) {
+	workspace := t.TempDir()
+	t.Chdir(workspace)
+	rejectStartupRequests(t)
+	for _, contents := range []string{
+		"{\"type\":\"session_start\"}\n",
+		"{invalid JSON}\n",
+	} {
+		log, err := session.Create(workspace)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := log.Close(); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(log.Directory(), "events.jsonl")
+		putFile(t, path, contents)
+		id := filepath.Base(log.Directory())
+
+		status, output, _, _ := invokeDelegated(t, "--resume", id, "--pending")
+		checkDelegatedResult(t, status, output, delegatedFailure(id, "invalid_session"))
+		status, output, _, _ = invokeDelegated(t, "--resume", id, "follow up")
+		checkDelegatedResult(t, status, output, delegatedFailure(id, "invalid_session"))
+		if got := lifecycleLog(t, log.Directory()); got != contents {
+			t.Errorf("invalid session was modified: %q, want %q", got, contents)
+		}
+	}
+}
+
 func TestDelegatedColdModel(t *testing.T) {
 	workspace := t.TempDir()
 	t.Chdir(workspace)
@@ -322,9 +441,8 @@ func TestDelegatedColdModel(t *testing.T) {
 		return want.SessionID
 	}
 
-	failure := delegatedFailure("", "startup_error")
 	router.reject.Store(true)
-	run([]string{"task"}, failure)
+	run([]string{"task"}, delegatedFailure("", "startup_error"))
 	checkNoStartupSession(t, workspace)
 	if requests.Load() != 0 {
 		t.Fatal("model checks ran after failed readiness")
@@ -339,7 +457,7 @@ func TestDelegatedColdModel(t *testing.T) {
 	router.state.Store(coldUnloaded)
 	router.reject.Store(true)
 	args := []string{"--resume", id, "follow up"}
-	run(args, failure)
+	run(args, delegatedFailure(id, "startup_error"))
 	checkResumeWriterAvailable(t, workspace, id)
 	if lifecycleLog(t, log.Directory()) != before {
 		t.Fatal("failed delegated resume modified the session log")
@@ -390,7 +508,7 @@ func TestDelegatedTurnAdmission(t *testing.T) {
 					t.Fatal(err)
 				}
 				resumedID = filepath.Base(log.Directory())
-				start := &core.SessionStart{Model: fixtureModelID, W: 32768, Wq: 16384}
+				start := &core.SessionStart{FormatVersion: core.SessionFormatVersion, Model: fixtureModelID, W: 32768, Wq: 16384}
 				if err := errors.Join(log.Append(start), log.Close()); err != nil {
 					t.Fatal(err)
 				}
@@ -522,7 +640,7 @@ func TestDelegatedStopCodes(t *testing.T) {
 		agent.RepeatedTruncation: "repeated_truncation",
 		agent.ReasoningOverrun:   "reasoning_overrun",
 	} {
-		if got := delegatedTerminal("id", agent.Done{Reason: reason}); got != delegatedFailure("id", code) {
+		if got := delegatedTerminal("id", agent.Done{Reason: reason}); !reflect.DeepEqual(got, delegatedFailure("id", code)) {
 			t.Errorf("stop %q mapped to %+v, want %q", reason, got, code)
 		}
 	}
@@ -535,7 +653,7 @@ func TestDelegatedMalformedTerminal(t *testing.T) {
 		{Reason: agent.ContextFull, Answer: &agent.TurnAnswer{}},
 		{Reason: "unexpected"},
 	} {
-		if got := delegatedTerminal("id", done); got != delegatedFailure("id", "internal_error") {
+		if got := delegatedTerminal("id", done); !reflect.DeepEqual(got, delegatedFailure("id", "internal_error")) {
 			t.Errorf("terminal %+v mapped to %+v", done, got)
 		}
 	}
@@ -619,8 +737,14 @@ func checkDelegatedResult(t *testing.T, status int, data []byte, want delegatedR
 	case "finished":
 		expected["answer"], expected["truncated"] = *want.Answer, *want.Truncated
 	case "approval_required":
+		expected["approval_id"] = want.ApprovalID
 		expected["action"] = map[string]any{"id": want.Action.ID, "name": want.Action.Name, "arguments": want.Action.Arguments}
 		expected["explanation"] = *want.Explanation
+		names := make([]any, len(want.Tools))
+		for i, name := range want.Tools {
+			names[i] = name
+		}
+		expected["tools"] = names
 	case "failed":
 		expected["reason"] = want.Reason
 	}
