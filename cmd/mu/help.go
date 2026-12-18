@@ -4,8 +4,12 @@ const rootHelp = `mu - local coding agent
 
 Usage
   mu [--tools LIST]                 Open the interactive terminal UI
-  mu run [--resume ID | --tools LIST] [--] [TASK]
-                                    Delegate one task and exit
+  mu run [--tools LIST] [--] [TASK]  Delegate one task and exit
+  mu run --resume ID [--tools LIST] [--] [TASK]
+                                    Continue a delegated session
+  mu run --resume ID --pending      Recover an outstanding approval
+  mu run --resume ID --approve TOKEN [--tools LIST]
+  mu run --resume ID --deny TOKEN [--reason TEXT] [--tools LIST]
   mu generate-config                Create config.example.toml and allow.example.toml
   mu help [run | generate-config]   Show help
   mu -h, --help                     Show this help
@@ -27,13 +31,19 @@ session. LIST is one comma-separated argument with case-sensitive names
 read, edit, write, bash, grep, and glob. Use all or none on its own.
 Fresh sessions enable all six tools by default.
 
-For automation, use mu run. See mu run --help.
+For automation, use mu run. Review each pending action and pass its
+session and approval IDs to continue. See mu run --help for the review
+loop, failure reasons, and recovery.
 `
 
 const runHelp = `mu run - delegate one turn to the local coding agent
 
 Usage
-  mu run [--resume ID | --tools LIST] [--] [TASK]
+  mu run [--tools LIST] [--] [TASK]
+  mu run --resume ID [--tools LIST] [--] [TASK]
+  mu run --resume ID --pending
+  mu run --resume ID --approve TOKEN [--tools LIST]
+  mu run --resume ID --deny TOKEN [--reason TEXT] [--tools LIST]
   mu run -h, --help
 
 Launch from the intended workspace directory. Pass TASK as one argument,
@@ -42,10 +52,15 @@ contain non-whitespace text. Input is passed through verbatim, including
 leading slashes and trailing newlines. Use -- before a task that starts
 with a hyphen. Slash commands belong to the interactive UI.
 
-Place --tools LIST or --resume ID before -- and before TASK. The two
-options are mutually exclusive. LIST is one comma-separated argument
-with case-sensitive names read, edit, write, bash, grep, and glob.
-Use all or none on its own. Fresh sessions enable all six tools by default.
+Place all options before -- and before TASK. Options may appear in any
+order. Lookup and decisions take no TASK or -- separator and skip stdin.
+Pass nonblank --reason TEXT with --deny to give the model verbatim feedback.
+
+LIST is one comma-separated argument with case-sensitive names
+read, edit, write, bash, grep, and glob. Use all or none on its own.
+Fresh sessions enable all six tools by default. Omit --tools on resume to
+inherit the recorded selection. An explicit selection may only keep or
+remove tools. Approval requires the blocked tool to stay enabled.
 
 Give the delegated agent a concrete goal, the relevant paths or symptoms,
 any limits on changes, and what you want back. See mu --help for server
@@ -54,30 +69,43 @@ setup, configuration, and skill discovery.
 Examples
   mu run 'Find the cause of the failing parser test and report file paths.'
   mu run < task.txt
-  mu run --resume "$session_id" 'Check whether the same bug affects stdin.'
+  mu run --resume "$session_id" --tools read,grep 'Check whether stdin is affected.'
+  mu run --resume "$session_id" --pending
+  mu run --resume "$session_id" --approve "$approval_id"
+  mu run --resume "$session_id" --deny "$approval_id" --reason 'Leave the diff for review.' --tools none
 
 Results
-  A task invocation writes one newline-terminated JSON object to stdout.
+  Task, lookup, and decision invocations write one newline-terminated
+  JSON object to stdout.
   Capture stderr separately for diagnostics. Parse stdout even on exit 1.
-  Every result has an outcome and includes session_id once a session is active.
+  Every result has an outcome and includes session_id once a session is opened.
 
   finished           Exit 0. answer is the final model response.
                      truncated is a boolean and is always present.
-  approval_required  Exit 1. action has string fields id, name, and
-                     arguments. arguments contains the prepared tool
-                     arguments as JSON text. explanation describes the stop.
+  approval_required  Exit 1. approval_id identifies the pending action.
+                     action has string fields id, name, and arguments.
+                     Decode arguments as JSON text for review. tools lists
+                     the active tools in order. explanation describes the stop.
   failed             Exit 1. reason is a machine-readable string.
 
-  CLI and session reasons include invalid_input, stdin_error,
-  workspace_error, startup_error, session_not_found, session_busy,
-  submit_error, shutdown_error, and internal_error.
+  invalid_input          Malformed options, task, or tool list.
+  approval_pending       A session is waiting for a decision.
+  no_pending_approval    Lookup found no pending action.
+  stale_approval         The token does not match a live approval in this session.
+  invalid_tool_selection The requested selection widens the session or
+                         excludes the tool being approved.
+  invalid_session        The session format or approval records are invalid.
+
+  Other CLI and session reasons include stdin_error, workspace_error,
+  startup_error, session_not_found, session_busy, submit_error,
+  shutdown_error, and internal_error.
   Turn reasons include cancelled, iteration_cap, context_full,
   server_error, token_count_error, persistence_error, tool_loop,
   empty_response, repeated_truncation, and reasoning_overrun.
 
-  SIGINT and SIGTERM request cancellation. Mu finalizes pending turn
-  records and closes the session before publishing the result. If stdout
-  cannot be written, mu reports the write error on stderr and exits 1.
+  SIGINT and SIGTERM request cancellation. Mu closes the session before
+  publishing the result. If stdout cannot be written, mu reports the
+  write error on stderr and exits 1.
 
 Sessions
   A fresh run creates a session. Save its opaque session_id and pass it
@@ -92,7 +120,8 @@ Sessions
   One process can own a session at a time. session_busy means a writer
   still holds it, which can include an idle TUI. session_not_found means
   the requested session is absent from the current workspace.
-  The interactive /resume picker can open delegated sessions.
+  The interactive /resume picker can open delegated sessions after
+  their pending decisions have been resolved in the CLI.
 
 Approvals
   Read, grep, and glob are allowed by policy. Edit and write require
@@ -101,13 +130,26 @@ Approvals
   covers common inspection commands such as rg and git diff, with
   restrictions on arguments and shell syntax.
 
-  A delegated turn stops when a call requires approval. The blocked
-  call and later calls in its batch remain unexecuted. Earlier allowed
-  calls may already have changed files. Inspect the result and workspace
-  before retrying. Resume can ask for a different approach. A blocked
-  call never runs automatically on resume. Permission to launch mu
-  grants process launch only. Interactive tool approvals are available
-  in the TUI.
+  A delegated turn pauses at the first approval. Earlier calls in the
+  batch may already have changed files. Review the prepared action,
+  current workspace, and applicable permissions before each decision.
+  Treat model output as untrusted. Pass session_id and approval_id as
+  separate arguments. Never interpolate a command into a shell or
+  approve in a loop.
+
+  Approval authorizes one stored call, subject to current policy. Denial
+  gives the model a tool result. Both decisions skip the rest of the
+  batch and continue the same task through its next outcome. Each new
+  pause needs its own review. The token grants no authority on its own.
+  File contents, Git state, and environment can change after the stop.
+  Tool selection controls which tools mu advertises and runs. An enabled
+  Bash call still has its ordinary access to the workspace.
+
+  Use --pending to recover an outstanding approval with no model access
+  or log writes. If a decision was recorded and execution was interrupted,
+  the call may have affected the workspace. Mu dispatches it at most once
+  and does not retry it. Inspect the workspace for side effects before
+  requesting more work.
 `
 
 const generateConfigHelp = `mu generate-config - create documented example settings

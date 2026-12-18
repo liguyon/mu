@@ -51,7 +51,12 @@ func TestToolSelectionHelp(t *testing.T) {
 			}
 		})
 	}
-	for _, phrase := range []string{"--resume ID | --tools LIST", "mutually exclusive", "Use -- before a task"} {
+	for _, phrase := range []string{
+		"--resume ID [--tools LIST] [--] [TASK]", "--resume ID --pending", "--approve TOKEN",
+		"--deny TOKEN [--reason TEXT]", "Use -- before a task", "skip stdin", "approval_id",
+		"invalid_input", "approval_pending", "no_pending_approval", "stale_approval",
+		"invalid_tool_selection", "invalid_session", "Inspect the workspace for side effects",
+	} {
 		if !strings.Contains(runHelp, phrase) {
 			t.Errorf("run help is missing %q", phrase)
 		}
